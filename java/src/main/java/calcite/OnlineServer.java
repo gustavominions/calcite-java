@@ -470,9 +470,11 @@ final class OnlineServer {
         System.out.println("Parallel regional reads requested: "+(scheduling.parallelRegions()?"on":"off")+" (ordinary stock worlds; single-owner world mutations)");
         factory.holdFailedFunction(opts.holdFailedFunction);
         factory.recoverFunctionFaults(opts.recoverFunctionCrashes);
-        factory.ordinaryEntityCheckpoints(holder==null&&opts.rescueJournal==null&&opts.recordReplay==null
+        boolean ordinaryLocal=holder==null&&opts.recordReplay==null
                 &&opts.holdFailedFunction==null&&!opts.recoverFunctionCrashes&&Set.of("127.0.0.1","::1").contains(opts.host)
-                &&opts.plugins.isEmpty()&&opts.wasm.isEmpty()&&opts.nativePlugins.isEmpty()&&localPack==null);
+                &&opts.plugins.isEmpty()&&opts.wasm.isEmpty()&&opts.nativePlugins.isEmpty()&&localPack==null;
+        factory.ordinaryEntityCheckpoints(ordinaryLocal&&opts.rescueJournal==null);
+        factory.ordinaryTraderCheckpoints(ordinaryLocal);
         String cpuRoomSetting=calciteProperties.get("leave-cpu-for-ticks");
         factory.reserveGenerationCpu((cpuRoomSetting==null||Boolean.parseBoolean(cpuRoomSetting))
                 &&opts.recordReplay==null&&opts.plugins.isEmpty()&&opts.wasm.isEmpty()&&opts.nativePlugins.isEmpty());

@@ -408,6 +408,21 @@ final class StockWorldRescue implements AutoCloseable {
                 new RescueJournalFrames.Record(1,tick,spatial(folder+"/entities",pos),compressed(entityDeflate))));
     }
 
+    /** Native Save.Data of the canonical ordinary peer-free trader bank. */
+    synchronized void ordinaryTraderData(WorldTimeFiles.Staged stage,byte[] exact)throws IOException{
+        String key="data/minecraft/wandering_trader.dat";Path expected=world.resolve(key);
+        if(!stage.target().equals(expected)||stage.temporary().equals(expected)
+                ||!stage.temporary().getParent().equals(expected.getParent()))
+            throw new IOException("ordinary wandering trader journal target changed");
+        var image=WorldTimeFiles.Image.capture(stage.temporary());
+        if(image.bytes()==null||!java.util.Arrays.equals(image.bytes(),exact))
+            throw new IOException("ordinary wandering trader exact staged source differs");
+        StockWanderingTraderData.canonical(image);
+        RescueJournalPlan.validateCheckpointRecord(1,key,image.bytes());
+        var entry=new RescueJournalRotation.Entry(new RescueJournalFrames.Record(1,tick,key,image.bytes()),generation,true);
+        if(!rotation.append(tick,List.of(entry)))throw new IOException("ordinary wandering trader durable journal receipt missing");
+    }
+
     /** Exact ordinary already-owned canonical map files, not allocation,
      * provider records or a generic saved-data path. The actual forced stage
      * images of the whole captured dirty prefix are the durable intent. */

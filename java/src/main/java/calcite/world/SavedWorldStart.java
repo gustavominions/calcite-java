@@ -170,6 +170,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private StockRandomSequenceSave ordinaryRandomSequenceOwner;
     private StockFunctionSchedule ordinaryScheduleOwner;
     private StockStopwatchSave ordinaryStopwatchOwner;
+    private StockWanderingTraderSave ordinaryTraderOwner;
     private volatile StockWorldRescue rescue;
     private FirstLevelOwner firstLevel; // established before this world lease escapes open()
     private record RescueSetup(Path directory,String level,long maxBytes,ManagedRealmPartialChunks.JournalBinding managed) {
@@ -179,7 +180,7 @@ public final class SavedWorldStart implements AutoCloseable {
     /** A save reached publication, so the disk may contain only some of its changes. */
     public static final class SaveWriteUncertain extends IOException {
         private static final long serialVersionUID=1L;
-        public enum Part { TERRAIN, ENTITIES, POI, PLAYER, WORLD_TIME, CHUNK_TICKETS, MAP_DATA, COMMAND_STORAGE, SCOREBOARD, STOPWATCHES }
+        public enum Part { TERRAIN, ENTITIES, POI, PLAYER, WORLD_TIME, CHUNK_TICKETS, MAP_DATA, COMMAND_STORAGE, SCOREBOARD, STOPWATCHES, TRADER_DATA }
         private final Part part;
 
         private SaveWriteUncertain(Part part,Throwable cause){
@@ -194,6 +195,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 case COMMAND_STORAGE -> "command storage write may be partial; inspect or recover saved data before reopening";
                 case SCOREBOARD -> "scoreboard write may be partial; inspect or recover saved scoreboard before reopening";
                 case STOPWATCHES -> "stopwatch write may be partial; inspect or recover saved stopwatches before reopening";
+                case TRADER_DATA -> "wandering trader data write may be partial; inspect or recover the saved data before reopening";
             },cause);
             this.part=part;
         }
@@ -6031,6 +6033,82 @@ public final class SavedWorldStart implements AutoCloseable {
     }
 
     /** Native CAL-170's ordinary level saved-data owner. */
+    private boolean ordinaryEmptyTraderScope(){
+        if(lock.isShared()||editableContinuity||!ticketedBootstrap||!stockStorageOpened.contains(OVERWORLD)
+                ||managedRuntime!=null||managedPlayerSource!=null||managedProviderQueue!=null
+                ||declaredRegistryPresent||declaredBlockStorage!=null||voidFrontier!=null
+                ||!dataPacks.enabled().equals(List.of("vanilla"))||dataPacks.hasWorldChanges())return false;
+        synchronized(playerSessions){
+            return playerSessions.isEmpty()&&pendingPlayerSaves.isEmpty()&&pendingReconnects.isEmpty()
+                    &&failedPlayerSessions.isEmpty()&&failedPlayerMigrations.isEmpty();
+        }
+    }
+
+    /** Current canonical ordinary peer-free Overworld trader saved data.
+     * The separate native-shaped seed comes from the actual online owner;
+     * a missing file stays missing until the first changed minute. */
+    public synchronized Optional<StockWanderingTraderSave> prepareOrdinaryWanderingTrader(long seed)throws IOException{
+        active();requireKnownSave();
+        if(!ordinaryEmptyTraderScope()||ordinaryTraderOwner!=null)return Optional.empty();
+        try{
+            directory("data/minecraft",true);
+            var source=WorldTimeFiles.OrdinaryTraderSource.capture(root);
+            if(source==null)return Optional.empty();
+            var state=StockWanderingTraderData.canonical(source.image());source.verify();
+            ordinaryTraderOwner=new StockWanderingTraderSave(source,new StockWanderingTraderData(state,seed));
+            return Optional.of(ordinaryTraderOwner);
+        }catch(IOException|IllegalArgumentException unsuitable){
+            // Unsupported historical/noncanonical sources retain their
+            // original physical name and contents; no partial-load rewrite.
+            return Optional.empty();
+        }
+    }
+
+    public final class StockWanderingTraderSave{
+        private WorldTimeFiles.OrdinaryTraderSource source;
+        private final StockWanderingTraderData data;
+        private boolean disabled;
+        private WorldTimeFiles.StagedWitness stagedWitness;
+        void observeStage(WorldTimeFiles.StagedWitness witness)throws IOException{
+            synchronized(SavedWorldStart.this){
+                if(disabled||stagedWitness!=null||!ordinaryEmptyTraderScope())throw new IOException("wandering trader witness is not owned");
+                stagedWitness=Objects.requireNonNull(witness);
+            }
+        }
+        private StockWanderingTraderSave(WorldTimeFiles.OrdinaryTraderSource source,StockWanderingTraderData data){this.source=source;this.data=data;}
+        /** Once any unsupported peer/managed/PREGEN owner is observed, do
+         * not project its future spawn decisions or publish a stale cut. */
+        public void disable(){synchronized(SavedWorldStart.this){disabled=true;}}
+        public void tickEmpty(boolean normal,boolean mobs,boolean traders)throws IOException{
+            synchronized(SavedWorldStart.this){
+                active();requireKnownSave();
+                if(disabled||!ordinaryEmptyTraderScope()){disabled=true;return;}
+                data.tickEmpty(normal,mobs,traders);
+            }
+        }
+        public void checkpoint()throws IOException{
+            synchronized(SavedWorldStart.this){
+                active();requireKnownSave();
+                if(disabled||!ordinaryEmptyTraderScope()){disabled=true;return;}
+                if(!data.dirty())return;
+                var publication=new SavePublication();
+                Path expected=directory("data/minecraft",true).resolve("wandering_trader.dat");
+                if(!source.image().path().equals(expected))throw new IOException("ordinary wandering trader source changed");
+                try{
+                    source=WorldTimeFiles.writeOrdinaryTraderData(source,data.pack(),(stage,exact)->{
+                        publication.part=SaveWriteUncertain.Part.TRADER_DATA;
+                        if(rescue!=null)rescue.ordinaryTraderData(stage,exact);
+                        if(stagedWitness!=null)stagedWitness.staged(List.of(stage));
+                    });
+                    data.checkpointed();
+                }catch(IOException|RuntimeException failure){
+                    if(publication.part==null)throw failure;
+                    var uncertain=new SaveWriteUncertain(publication.part,failure);uncertainSave=uncertain;throw uncertain;
+                }
+            }
+        }
+    }
+
     public synchronized StockStopwatchSave prepareStockStopwatches()throws IOException{
         active();requireNoStockSavedDataCheckpoint();boolean constructing=constructingStockBoot();
         if(constructing)requireBootConstructionRead();else requireKnownSave();

@@ -1,0 +1,120 @@
+// Native ordinary empty-player trader minute source and real Save.Data
+// writer. No living player means no shared level-random draws or spawn.
+module test.stock_wandering_trader_data_fixture
+import nbt.tag.{Accounter}
+import random.taped.{TapedRandom}
+import server.saving.{Saving,Save}
+import server.log.{Entry}
+import server.play.{level_random_seed}
+import storage.players.{PlayerFiles}
+import storage.world.{read_compressed}
+import storage.rescue.{JournalSetup,journal_files,read_journal}
+import world.spawners.{SpawnRules,SpawnerView,SpawnerPlayer,Spawners,TraderData,trader_id}
+import std.env.{args}
+import std.fs.{make_dir_all,write,read,remove_dir_all,temp_dir}
+import std.path.{join}
+import std.net.{Net}
+import std.zlib.{decompress,Format}
+import std.hash.{sha256}
+import java.uuid.{Uuid}
+fn hex(b:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var s=String();for v in b{s.push(digits[usize(v/16)]);s.push(digits[usize(v%16)])};return s
+}
+fn view(traders:bool)->SpawnerView{
+    return SpawnerView{rules:SpawnRules{traders:traders},sky_darken:0,sky_light:true,bright:true,siege_roll:false,players:List<SpawnerPlayer>()}
+}
+fn step(spawner:mut Spawners,random:mut TapedRandom,n:i32,normal:bool=true,mobs:bool=true,traders:bool=true){
+    for _ in 0..n{
+        if normal and mobs {assert(spawner.traders(view(traders),mut random)==none,"no living player must not get a trader")}
+    }
+}
+fn load(path:String)->TraderData{
+    var quota=Accounter.with_quota(1048576)
+    let fields=read_compressed(path,mut quota)!
+    var lines=List<Entry>()
+    let result=TraderData.load(fields,mut lines)
+    assert(lines.is_empty(),"native canonical trader source diagnostics")
+    return result
+}
+fn checkpoint(saving:mut Saving,spawner:mut Spawners,world:String,logs:String,witness:String,label:String,
+        phase:String,tick:u64,number:usize){
+    assert(spawner.trader.dirty,"native trader cut must be dirty")
+    spawner.trader.dirty=false
+    saving.tick=tick
+    saving.save(Save.Data(trader_id(),spawner.trader.pack()))
+    saving.wait()
+    let done=saving.take_done();assert(done.len()==1 and done[0].is_empty(),"native trader physical save receipt")
+    let path=join(world,"data/minecraft/wandering_trader.dat")
+    let physical=decompress(read(path)!,Format.Gzip,1048576)!
+    let java=decompress(read(join(witness,"{label}/{phase}.dat"))!,Format.Gzip,1048576)!
+    assert(physical==java,"exact complete native trader envelope differs {label} {phase}")
+    let files=journal_files(logs,String("journal"));assert(files.len()==1,"native trader durable source absent")
+    let parsed=read_journal(read(files[0].1.copy())!)
+    assert(parsed.problem==none and parsed.torn==0 and parsed.batches.len()==number,"native complete trader bank cut")
+    let batch=parsed.batches[number-1].copy()
+    assert(batch.tick==tick and batch.records.len()==1,"native trader exact saved tick")
+    let row=batch.records[0].copy()
+    assert(row.key=="data/minecraft/wandering_trader.dat" and row.tick==tick and
+            decompress(row.payload,Format.Gzip,1048576)! == physical,"native trader source exact body")
+    println("{label}\t{phase}\t{spawner.trader.spawn_delay}\t{spawner.trader.spawn_chance}\t{physical.len()}\t{hex(sha256(physical))}")
+}
+fn scenario(root:String,witness:String,name:String){
+    let world=join(root.copy(),name.copy())
+    let logs=join(world.copy(),"rescue")
+    let players=join(world.copy(),"players/data")
+    make_dir_all(logs.copy())!;make_dir_all(players.copy())!;make_dir_all(join(world.copy(),"data/minecraft"))!
+    write(join(world.copy(),"level.dat"),[1u8,2u8,3u8])!
+    let start=join(world.copy(),"data/minecraft/wandering_trader.dat")
+    let seed=if name=="absence"{5i64}else{22i64}
+    var initial=TraderData()
+    if name=="reset"{
+        write(start.copy(),read(join(witness.copy(),"reset/before.dat"))!)!
+        initial=load(start.copy())
+    }
+    var spawner=Spawners.new(seed,initial)
+    var random=TapedRandom.new(81);random.tape(String("minecraft:overworld"))
+    let net=Net.new()!
+    var saving=Saving.start(PlayerFiles{folder:players},world.copy(),net.waker()!)
+    saving.open_journal(JournalSetup{folder:logs.copy(),level:String("world"),max_bytes:16<<20,
+        id:String("trader"),started_ms:1,prefix:String("journal")})
+    saving.wait();for lines in saving.take_done(){assert(lines.is_empty(),"native trader journal open")}
+    step(mut spawner,mut random,1200,false)
+    step(mut spawner,mut random,1200,true,false)
+    step(mut spawner,mut random,1200,true,true,false)
+    step(mut spawner,mut random,1199)
+    assert(not spawner.trader.dirty,"gated counts cannot dirty before minute")
+    step(mut spawner,mut random,1)
+    checkpoint(mut saving,mut spawner,world.copy(),logs.copy(),witness.copy(),name.copy(),"first",1200,1)
+    var count:usize=1
+    var tick:u64=1200
+    if name=="absence"{
+        step(mut spawner,mut random,1200*19)
+        checkpoint(mut saving,mut spawner,world.copy(),logs.copy(),witness.copy(),name.copy(),"due",24000,2)
+        step(mut spawner,mut random,1200*20)
+        checkpoint(mut saving,mut spawner,world.copy(),logs.copy(),witness.copy(),name.copy(),"again",48000,3)
+        count=3;tick=48000
+    }
+    // An elapsed partial minute was never saved. Reload the actual payload
+    // and make the native independent spawner clock and seed afresh.
+    step(mut spawner,mut random,600)
+    assert(not spawner.trader.dirty,"partial minute did not change data")
+    spawner=Spawners.new(22,load(start.copy()))
+    step(mut spawner,mut random,1199)
+    assert(not spawner.trader.dirty,"native restart must reset private countdown")
+    step(mut spawner,mut random,1)
+    checkpoint(mut saving,mut spawner,world.copy(),logs.copy(),witness.copy(),name.copy(),"cold",tick+1200,count+1)
+    assert(random.take_lines().is_empty(),"native empty trader drew the shared level random")
+}
+pub fn main(){
+    assert(args().len()==1,"actual Java ordinary trader witness")
+    let input=args()[0].copy()
+    let root=join(temp_dir()!,"stock_trader_data_{Uuid.random().to_string()}")
+    make_dir_all(root.copy())!
+    let seed=level_random_seed(47,trader_id())
+    assert(i64.parse(String.from_utf8(read(join(input.copy(),"seed.txt"))!)!)==some(seed),"native explicit trader seed differs")
+    println("explicit-seed\t{seed}")
+    scenario(root.copy(),input.copy(),String("absence"))
+    scenario(root.copy(),input.copy(),String("reset"))
+    remove_dir_all(root)!
+}

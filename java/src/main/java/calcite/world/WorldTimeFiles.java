@@ -827,6 +827,66 @@ final class WorldTimeFiles {
         return writeSingleSavedData(source,data,()->{},observer,beforeMove);
     }
 
+    /** Only the native ordinary trader bank: hold its actual existing
+     * parent identities and either its exact original regular source or
+     * the witnessed absent name. No generic save-data behavior changes. */
+    record OrdinaryTraderSource(Image image,RandomSequenceParents parents,ExactRandomSequenceFile identity){
+        static OrdinaryTraderSource capture(Path world)throws IOException{
+            Path target=world.resolve("data/minecraft/wandering_trader.dat");
+            var parents=RandomSequenceParents.capture(world);
+            if(parents==null||!Files.getFileStore(target.getParent()).supportsFileAttributeView("unix"))return null;
+            parents.verify();
+            var image=Image.capture(target);
+            ExactRandomSequenceFile identity=null;
+            if(image.bytes()!=null){
+                if(StockMapCheckpointCut.Identity.file(target)==null)return null;
+                identity=ExactRandomSequenceFile.capture(target,image.bytes());
+                if(identity==null)return null;
+            }
+            var source=new OrdinaryTraderSource(image,parents,identity);
+            source.verify();return source;
+        }
+        void verify()throws IOException{
+            try{
+                parents.verify();
+                if(identity!=null){
+                    if(StockMapCheckpointCut.Identity.file(image.path())==null)
+                        throw new IOException("wandering trader source has no unique identity");
+                    identity.verify(image.path(),image.bytes());
+                }
+                image.verifyWritable();
+                if(identity!=null)identity.verify(image.path(),image.bytes());
+                parents.verify();
+            }catch(IOException changed){throw new IOException("ordinary wandering trader source identity changed",changed);}
+        }
+    }
+    @FunctionalInterface interface OrdinaryTraderJournal {void durable(Staged stage,byte[] exact)throws IOException;}
+
+    /** Force and bind the single typed trader stage across its complete
+     * optional durable journal receipt and exact original name replacement. */
+    static OrdinaryTraderSource writeOrdinaryTraderData(OrdinaryTraderSource source,CompoundTag data,
+            OrdinaryTraderJournal journal)throws IOException{
+        var before=source.image;
+        var encoded=AnvilCompression.GZIP.compress(savedDataBytes(before,data));
+        source.verify();
+        if(Arrays.equals(before.bytes(),encoded))return source;
+        try(var stage=Stage.copyExisting(before.path(),encoded)){
+            var identity=ExactRandomSequenceFile.capture(stage.temporary(),encoded);
+            if(identity==null||!identity.key().equals(stage.heldKey())
+                    ||StockMapCheckpointCut.Identity.file(stage.temporary())==null)
+                throw new IOException("ordinary wandering trader stage identity missing");
+            source.verify();identity.verify(stage.temporary(),encoded);
+            journal.durable(new Staged(stage.target(),stage.temporary()),encoded.clone());
+            source.verify();identity.verify(stage.temporary(),encoded);
+            stage.publish(ignored->{});
+            source.parents.verify();identity.verify(stage.target(),encoded);
+            if(!Files.notExists(stage.temporary(),NOFOLLOW_LINKS)
+                    ||StockMapCheckpointCut.Identity.file(stage.target())==null)
+                throw new IOException("ordinary wandering trader moved identity changed");
+            return new OrdinaryTraderSource(new Image(stage.target(),encoded,SavedWorldWritePlan.digest(encoded)),source.parents,identity);
+        }
+    }
+
     @FunctionalInterface interface OrdinaryMapJournal {void durable(List<Image> exact)throws IOException;}
     private record OwnedMapStage(StockMapCheckpointCut cut,Stage stage,Image image){
         Staged witness(){return new Staged(stage.target(),stage.temporary());}

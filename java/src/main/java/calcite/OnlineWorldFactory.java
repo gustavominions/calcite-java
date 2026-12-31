@@ -64,6 +64,11 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         if(runtimeSeedsIssued)throw new IllegalStateException("entity checkpoint policy after world open");
         ordinaryEntityCheckpoints=enabled;
     }
+    private boolean ordinaryTraderCheckpoints;
+    void ordinaryTraderCheckpoints(boolean enabled){
+        if(runtimeSeedsIssued)throw new IllegalStateException("wandering trader policy after world open");
+        ordinaryTraderCheckpoints=enabled;
+    }
     private calcite.runtime.PlayerChunkView.Rate stockChunkRate=calcite.config.StockChunkSendSettings.load(new calcite.config.OrderedProperties());
     private calcite.config.StockSchedulingSettings scheduling=calcite.config.StockSchedulingSettings.here(new calcite.config.OrderedProperties(),false);
 
@@ -335,8 +340,14 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             world.bindStockReadyCapture(replaySeeds);
         world.bindRules(rules);
         world.bindRandomTicks(levelRandoms);
-        try{world.restoreSavedTickets(save);if(replaySeeds==null)world.restoreStockPregen();}
-        catch(IOException|RuntimeException failure){
+        try{
+            world.restoreSavedTickets(save);if(replaySeeds==null)world.restoreStockPregen();
+            if(ordinaryTraderCheckpoints&&ordinaryScheduling&&!recoverFunctionFaults&&selectedFunctionHold==null)
+                // Native level_random_seed(base,trader_id) or the same
+                // independent eight-byte entropy provider as each realm.
+                save.prepareOrdinaryWanderingTrader(levelSeeds.applyAsLong("minecraft:wandering_trader"))
+                        .ifPresent(world::bindOrdinaryWanderingTrader);
+        }catch(IOException|RuntimeException failure){
             if(generationCpuRoom!=null)generationCpuRoom.stop();
             try{world.close();}catch(IOException|RuntimeException close){failure.addSuppressed(close);}
             throw failure;
@@ -825,6 +836,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             }
             private void checkpointStock(long nowNanos,boolean deferredEntities,boolean ordinaryPeriodicQueues)throws IOException {
                     drainStockCheckpoint(); // no overlapping metadata bases
+                    world.checkpointOrdinaryWanderingTrader();
                     boolean savedDataHanded=deferredEntities&&!deferredSequences&&!world.hasOrdinaryEntityCheckpointWork()
                             &&save.beginStockSavedDataCheckpoint(scheduleSave,sequenceSave,stopwatchSave,metadataLane);
                     if(!savedDataHanded){
@@ -855,7 +867,8 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 var difficulty=world.difficulty().orElseThrow().difficulty();
                 var finalWeather=weather.snapshot();
                 var finalBorders=save.borderSettings();
-                try(world){drainStockCheckpoint();if(deferredSequences)metadataCheckpoint.forceLevelRetry(clockSave,metadataLane);save.checkpointStockPois();save.checkpointStockMapFrames();}
+                try(world){drainStockCheckpoint();if(deferredSequences)metadataCheckpoint.forceLevelRetry(clockSave,metadataLane);
+                    world.checkpointOrdinaryWanderingTrader();save.checkpointStockPois();save.checkpointStockMapFrames();}
                 // A previously admitted halo read can discover a repair while the
                 // generator is draining. Fence the remaining POI plans only after
                 // every dimension's workers and resident/chunk stores have stopped.

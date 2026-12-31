@@ -1550,6 +1550,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         tickAt(normal);
     }
 
+    @FunctionalInterface private interface EmptyTraderTurn{void tick(boolean normal)throws IOException;}
+    private EmptyTraderTurn emptyTraderTurn;
+
     private void tickAt(boolean normal)throws IOException {
         if(items!=null)items.finishRankedFullRetirement();
         if(normal)border.tick();
@@ -1561,6 +1564,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         if(items!=null)items.finishRankedFullRetirement();
         simulation.runNaturalSpawn(turn,this::runNaturalTurn);
         simulation.runWeather(turn);
+        if(emptyTraderTurn!=null)emptyTraderTurn.tick(normal);
         simulation.runOwnerBodies(turn,this::runResidentTurn);
         simulation.runBlockEntities(turn,()->finishResidentTurn(normal));
         simulation.finishTurn(turn);
@@ -2571,6 +2575,30 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 }
                 public void unavailable(calcite.world.ChunkPos chunk,IOException failure){throw new java.io.UncheckedIOException(failure);}
             };
+        }
+
+        private SavedWorldStart.StockWanderingTraderSave ordinaryTrader;
+        private boolean ordinaryTraderRoster(){
+            return managed.isEmpty()&&(pregen==null||!pregen.pending())&&emptyPregenRoster();
+        }
+        /** Run the exact independent empty-player custom spawner branch
+         * after chunk weather/random work and before the resident turn. */
+        public void bindOrdinaryWanderingTrader(SavedWorldStart.StockWanderingTraderSave owner){
+            check();var overworld=dimensions.get("minecraft:overworld");
+            if(overworld==null||ordinaryTrader!=null||overworld.emptyTraderTurn!=null)
+                throw new IllegalStateException("ordinary wandering trader owner already bound");
+            ordinaryTrader=Objects.requireNonNull(owner);
+            overworld.emptyTraderTurn=normal->{
+                if(!ordinaryTraderRoster()){owner.disable();return;}
+                var rules=overworld.timeline.rules;
+                owner.tickEmpty(normal,overworld.border.spawning(rules.flag("spawn_mobs")),rules.flag("spawn_wandering_traders"));
+            };
+        }
+        public void checkpointOrdinaryWanderingTrader()throws IOException{
+            check();
+            if(ordinaryTrader==null)return;
+            if(!ordinaryTraderRoster())ordinaryTrader.disable();
+            ordinaryTrader.checkpoint();
         }
 
         private boolean emptyPregenRoster(){
