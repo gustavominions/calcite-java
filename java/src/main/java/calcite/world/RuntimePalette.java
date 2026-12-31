@@ -37,6 +37,9 @@ public final class RuntimePalette {
     private Map<Integer, Integer> reverse = new HashMap<>();
     private BitStorage values;
     private boolean global;
+    // Set only by a generator that assigned slots on first encounter and
+    // emitted a minimal disk-width word array. Never inferred from unpack().
+    private boolean generatedCompact;
 
     public RuntimePalette(Kind kind, int registry, int initialValue) {
         this.kind = Objects.requireNonNull(kind, "kind");
@@ -54,6 +57,7 @@ public final class RuntimePalette {
         var p=new RuntimePalette(Kind.BLOCK_STATES,registry,keys[0]);
         for(int i=1;i<count;i++){p.checkValue(keys[i]);p.add(keys[i]);}
         p.values=new BitStorage(bits,4096,words);
+        p.generatedCompact=bits==diskBits(Kind.BLOCK_STATES,count);
         return p;
     }
 
@@ -81,6 +85,7 @@ public final class RuntimePalette {
                 }
                 for(int j=1;j<n;j++)result.add(keys[j]);
                 result.values=new BitStorage(bits,4096,words);
+                result.generatedCompact=true;
                 return result;
             }
         }
@@ -95,6 +100,7 @@ public final class RuntimePalette {
         result.palette=new ArrayList<>(palette);result.reverse=new HashMap<>(reverse);
         result.values=values==null?null:new BitStorage(values.bits(),entries,values.words());
         result.global=global;
+        result.generatedCompact=generatedCompact;
         return result;
     }
 
@@ -118,6 +124,10 @@ public final class RuntimePalette {
     public int getAndSet(int index, int value) {
         int before = get(index);
         checkValue(value);
+        if (generatedCompact) {
+            if (kind == Kind.BLOCK_STATES && value == before) return before;
+            generatedCompact = false;
+        }
         if (global) {
             values.set(index, value);
             return before;
@@ -162,6 +172,12 @@ public final class RuntimePalette {
 
     public DiskData pack() {
         if (values == null) return new DiskData(new int[]{palette.getFirst()}, null);
+        if (generatedCompact) {
+            // Native pack_direct: the words already encode the disk palette.
+            int[] keys = new int[palette.size()];
+            for (int i = 0; i < keys.length; i++) keys[i] = palette.get(i);
+            return new DiskData(keys, values.words());
+        }
         if(!global)return packLocal();
         Map<Integer, Integer> firstSeen = new LinkedHashMap<>();
         int[] remapped = new int[entries];
