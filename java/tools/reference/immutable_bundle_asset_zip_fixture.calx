@@ -1,0 +1,77 @@
+/// Native explicitly selected local immutable bundle snapshots and stored
+/// resource-pack ZIP, with many small entries and both sides of the 64KiB
+/// Java writer buffer boundary. No plugin code loaded or network involved.
+module test.immutable_bundle_asset_zip_fixture
+
+import plugin.bundle.{Artifact, Kind, read_bundle}
+import plugin.resource_assets.{Assets, snapshot, merge}
+import std.env.{args}
+import std.fs.{make_dir_all, write}
+import std.path.{join}
+import std.zip.{Writer}
+import std.hash.{sha256}
+import std.bytes.{hex}
+
+fn data(n: usize, seed: u32) -> List<u8> {
+    var out = List<u8>()
+    for j in 0..n { out.push(u8.wrap(u32.wrap(j)*31u32+seed*17u32)) }
+    return out
+}
+
+fn manifest(id: str) -> String {
+    return "id = \"{id}\"\nversion = \"1.0.0\"\napi_version = \"1.0\"\n[directory]\ndescription_file = \"assets/demo/page/about.md\"\n"
+}
+
+fn entry(i: usize) -> String {
+    return "assets/demo/textures/a_{i}.bin"
+}
+
+fn make(root: String,id: str,first: bool) -> Artifact {
+    var zip = Writer.new()
+    zip.add("plugin.toml",manifest(id).to_bytes(),level:0)
+    zip.add("assets/demo/page/about.md","not served".to_bytes(),level:0)
+    zip.add("assets/about.md","root ignored".to_bytes(),level:0)
+    // Native bundle snapshot preserves central record order, unlike the
+    // sorted final merged ZIP. Reverse the latter source's overlaps.
+    for j in 0usize..6144 {
+        let i = if first { j } else { 9215-j }
+        zip.add(entry(i),data(i%41, u32.wrap(i)+(if first { 0u32 } else { 117u32 })),level:0)
+    }
+    zip.add("assets/demo/items/front.json",if first { #"{}"#.to_bytes() } else { #"{"model":"demo:front"}"#.to_bytes() },level:0)
+    if first {
+        let a=String("assets/demo/textures/edge_before.bin")
+        let b=String("assets/demo/textures/edge_after.bin")
+        zip.add(a.copy(),data(65536usize-30-a.len(),1),level:0)
+        zip.add(b.copy(),data(65536usize-30-b.len()+1,2),level:0)
+        zip.add("assets/demo/textures/large.bin",data(196731,3),level:0)
+        zip.add("assets/demo/textures/empty.bin",[],level:0)
+    }
+    let path=join(root,"{id}.calcite")
+    write(path.copy(),zip.finish())!
+    return read_bundle(path)!
+}
+
+fn output(root: String,name: str,inputs: List<(String,Assets)>) {
+    var conflicts=List<(String,String,String)>()
+    let pack=merge(inputs,mut conflicts)!!
+    assert(pack.has_item_model("two","demo:front"),"native final model")
+    var transcript=String()
+    for (asset,winner,previous) in conflicts { transcript.push_str("{asset}\t{winner}\t{previous}\n") }
+    write(join(root,"{name}.zip"),pack.bytes.value.copy())!
+    println("{name}\t{pack.bytes.value.len()}\t{pack.hash}\t{hex(sha256(pack.bytes.value))}\t{conflicts.len()}\t{hex(sha256(transcript.to_bytes()))}")
+}
+
+pub fn main() {
+    let root=args()[0].copy()
+    make_dir_all(root.copy())!
+    let one=snapshot(make(root.copy(),"one",true))!!
+    let two=snapshot(make(root.copy(),"two",false))!!
+    output(root.copy(),"bundles",[(String("one"),one.copy()),(String("two"),two.copy())])
+    let source=join(root.copy(),"source")
+    make_dir_all(join(source.copy(),"assets/demo/textures"))!
+    let text=manifest("source")
+    write(join(source.copy(),"plugin.toml"),text.to_bytes())!
+    write(join(source.copy(),"assets/demo/textures/loose.bin"),data(747,19))!
+    let loose=snapshot(Artifact{kind:Kind.Source,path:source,manifest:some(text)})!!
+    output(root,"mixed",[(String("one"),one),(String("source"),loose),(String("two"),two)])
+}

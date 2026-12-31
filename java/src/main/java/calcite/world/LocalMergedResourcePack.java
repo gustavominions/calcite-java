@@ -162,7 +162,11 @@ public final class LocalMergedResourcePack {
         Path stage=Files.createTempFile(parent,".calcite-assets-",".pending");
         try{
             var models=new TreeMap<String,String>();
-            try(var file=FileChannel.open(stage,StandardOpenOption.READ,StandardOpenOption.WRITE,NOFOLLOW_LINKS);var writer=new StoredZip(file)){
+            // Native Writer already knows the CRC before appending a local
+            // header. Only these private immutable-spool winners carry that
+            // exact checked CRC; loose source winners keep the existing path.
+            boolean forward=chosen.values().stream().allMatch(Source::spooled);
+            try(var file=FileChannel.open(stage,StandardOpenOption.READ,StandardOpenOption.WRITE,NOFOLLOW_LINKS);var writer=new StoredZip(file,forward)){
                 writer.entry("pack.mcmeta",META);
                 for(Source source:chosen.values()){
                     writer.entry(source);
@@ -198,22 +202,36 @@ public final class LocalMergedResourcePack {
 
     private static final class StoredZip implements AutoCloseable {
         private final FileChannel file;
+        private final boolean forward;
         private final ByteArrayOutputStream central=new ByteArrayOutputStream();
-        private final ByteBuffer payload=ByteBuffer.allocate(65536);
+        private final ByteBuffer payload=ByteBuffer.allocate(65536).order(ByteOrder.LITTLE_ENDIAN);
         private final Map<Path,FileChannel> spools=new HashMap<>();
         private int count;
-        StoredZip(FileChannel file){this.file=file;}
-        private void write(ByteBuffer b)throws IOException{while(b.hasRemaining())if(file.write(b)<=0)throw new IOException("short stored asset ZIP write");}
+        private long forwardAt;
+        StoredZip(FileChannel file,boolean forward){this.file=file;this.forward=forward;}
+        private long end()throws IOException{return forward?forwardAt:file.position();}
+        private void write(ByteBuffer b)throws IOException{
+            while(b.hasRemaining()){
+                int n=file.write(b);if(n<=0)throw new IOException("short stored asset ZIP write");
+                if(forward)forwardAt+=n;
+            }
+        }
         private static ByteBuffer bytes(int length){return ByteBuffer.allocate(length).order(ByteOrder.LITTLE_ENDIAN);}
-        private int start(String name,int size)throws IOException{
-            byte[] spelling=name.getBytes(US_ASCII);int offset=Math.toIntExact(file.position());
-            var header=bytes(30+spelling.length).putInt(0x04034b50).putShort((short)20).putShort((short)0x800)
-                .putShort((short)0).putShort((short)0).putShort((short)33).putInt(0).putInt(size).putInt(size)
+        private static void local(ByteBuffer into,byte[] spelling,int size,int crc){
+            into.putInt(0x04034b50).putShort((short)20).putShort((short)0x800)
+                .putShort((short)0).putShort((short)0).putShort((short)33).putInt(crc).putInt(size).putInt(size)
                 .putShort((short)spelling.length).putShort((short)0).put(spelling);
+        }
+        private int start(String name,int size,int crc)throws IOException{
+            byte[] spelling=name.getBytes(US_ASCII);int offset=Math.toIntExact(end());
+            var header=bytes(30+spelling.length);
+            local(header,spelling,size,forward?crc:0);
             write(header.flip());return offset;
         }
         private void close(String name,int size,int offset,int crc)throws IOException{
-            long end=file.position();file.position(offset+14L);write(bytes(4).putInt(crc).flip());file.position(end);
+            if(!forward){
+                long end=file.position();file.position(offset+14L);write(bytes(4).putInt(crc).flip());file.position(end);
+            }
             byte[] spelling=name.getBytes(US_ASCII);
             var header=bytes(46+spelling.length).putInt(0x02014b50).putShort((short)0x0314).putShort((short)20)
                 .putShort((short)0x800).putShort((short)0).putShort((short)0).putShort((short)33)
@@ -223,20 +241,52 @@ public final class LocalMergedResourcePack {
             central.writeBytes(header.array());count++;
         }
         void entry(String name,byte[] contents)throws IOException{
-            var crc=new CRC32();crc.update(contents);int offset=start(name,contents.length);write(ByteBuffer.wrap(contents));
-            close(name,contents.length,offset,(int)crc.getValue());
+            var crc=new CRC32();crc.update(contents);int value=(int)crc.getValue();
+            int offset;
+            if(forward&&contents.length<=payload.capacity()-30-name.length()){
+                offset=Math.toIntExact(end());
+                payload.clear();local(payload,name.getBytes(US_ASCII),contents.length,value);
+                payload.put(contents);write(payload.flip());
+            }else{
+                offset=start(name,contents.length,value);write(ByteBuffer.wrap(contents));
+            }
+            close(name,contents.length,offset,value);
         }
         void entry(Source source)throws IOException{
             parents(source.file.getParent());if(!same(source.pin,attrs(source.file)))throw new IOException("asset changed before read: "+source.name);
-            int size=Math.toIntExact(source.size),offset=start(source.name,size);var crc=new CRC32();
+            int size=Math.toIntExact(source.size),offset;var crc=new CRC32();
             if(source.spooled()){
                 var in=spools.get(source.file);
                 if(in==null){in=FileChannel.open(source.file,StandardOpenOption.READ,NOFOLLOW_LINKS);spools.put(source.file,in);}
-                stream(source,in,size,crc);
+                // The spool carries a verified CRC, but recheck all its
+                // bytes during this read as the previous owner did.
+                if(forward&&size<=payload.capacity()-30-source.name.length()){
+                    offset=Math.toIntExact(end());payload.clear();
+                    local(payload,source.name.getBytes(US_ASCII),size,(int)source.crc);
+                    int first=payload.position();payload.limit(first+size);
+                    long at=source.offset;
+                    while(payload.hasRemaining()){
+                        interrupt();int n=in.read(payload,at);
+                        if(n<=0)throw new IOException("truncated asset: "+source.name);
+                        at+=n;
+                    }
+                    crc.update(payload.array(),first,size);
+                    if(crc.getValue()!=source.crc)throw new IOException("private bundle asset CRC differs: "+source.name);
+                    // The same local header and small payload now need one
+                    // sequential output write rather than separate writes
+                    // and a seek/backpatch.
+                    write(payload.flip());
+                }else{
+                    offset=start(source.name,size,(int)source.crc);
+                    stream(source,in,size,crc);
+                }
                 if(crc.getValue()!=source.crc)throw new IOException("private bundle asset CRC differs: "+source.name);
-            }else try(var in=FileChannel.open(source.file,StandardOpenOption.READ,NOFOLLOW_LINKS)){
-                stream(source,in,size,crc);
-                if(in.size()!=size)throw new IOException("asset grew while reading: "+source.name);
+            }else{
+                offset=start(source.name,size,0);
+                try(var in=FileChannel.open(source.file,StandardOpenOption.READ,NOFOLLOW_LINKS)){
+                    stream(source,in,size,crc);
+                    if(in.size()!=size)throw new IOException("asset grew while reading: "+source.name);
+                }
             }
             parents(source.file.getParent());if(!same(source.pin,attrs(source.file)))throw new IOException("asset changed while reading: "+source.name);
             close(source.name,size,offset,(int)crc.getValue());
@@ -255,7 +305,7 @@ public final class LocalMergedResourcePack {
             spools.clear();if(failure!=null)throw failure;
         }
         void finish()throws IOException{
-            int at=Math.toIntExact(file.position());write(ByteBuffer.wrap(central.toByteArray()));
+            int at=Math.toIntExact(end());write(ByteBuffer.wrap(central.toByteArray()));
             write(bytes(22).putInt(0x06054b50).putShort((short)0).putShort((short)0).putShort((short)count)
                 .putShort((short)count).putInt(central.size()).putInt(at).putShort((short)0).flip());
         }
