@@ -20,8 +20,11 @@ final class StockPoiUpdates {
     }
     private record Change(Pos pos,int before,int after) {}
     private record RecordKey(int x,int y,int z,String type) {}
-    record Plan(Path directory,ChunkPos pos,byte[] before,byte[] after,boolean ordinaryCheckpoint) {
-        Plan(Path directory,ChunkPos pos,byte[] before,byte[] after){this(directory,pos,before,after,false);}
+    record Plan(Path directory,ChunkPos pos,byte[] before,byte[] after,boolean ordinaryCheckpoint,boolean ordinaryAddition) {
+        Plan(Path directory,ChunkPos pos,byte[] before,byte[] after){this(directory,pos,before,after,false,false);}
+        Plan(Path directory,ChunkPos pos,byte[] before,byte[] after,boolean ordinaryCheckpoint){
+            this(directory,pos,before,after,ordinaryCheckpoint,false);
+        }
         void write(int timestamp,Runnable beginWrite)throws IOException {
             if(java.nio.file.Files.notExists(directory.resolve(pos.regionFilename()),java.nio.file.LinkOption.NOFOLLOW_LINKS))
                 beginWrite.run();
@@ -177,6 +180,11 @@ final class StockPoiUpdates {
     static Optional<Plan> prepare(Path directory,ChunkNbtDocument before,ChunkNbtDocument after,
                                   int minSection,int sectionCount,List<ChunkSectionNbt> diskSections,
                                   Plan staged)throws IOException {
+        return prepare(directory,before,after,minSection,sectionCount,diskSections,staged,false);
+    }
+    static Optional<Plan> prepare(Path directory,ChunkNbtDocument before,ChunkNbtDocument after,
+                                  int minSection,int sectionCount,List<ChunkSectionNbt> diskSections,
+                                  Plan staged,boolean proveAddition)throws IOException {
         var pos=before.position();
         var changes=new ArrayList<Change>();
         var oldSections=sections(before);
@@ -231,7 +239,66 @@ final class StockPoiUpdates {
             rows.remove(at.key());
             if(change.after>=0)rows.putNew(StockPoiStates.record(at.x,at.y,at.z,change.after));
         }
-        return Optional.of(new Plan(directory,pos,original,encode(root,minSection,sectionCount,records)));
+        byte[] target=encode(root,minSection,sectionCount,records);
+        boolean addition=proveAddition&&staged==null&&changes.size()==1&&changes.getFirst().before()<0
+                &&StockPoiStates.dryWorkstation(changes.getFirst().after())
+                &&exactOrdinaryAddition(original,target,minSection,sectionCount,before,after,changes.getFirst());
+        return Optional.of(new Plan(directory,pos,original,target,false,addition));
+    }
+
+    /** Existing current inline canonical POI section, exactly one positive
+     * workstation row, no extension, new section, replacement or clear.
+     * An ordinary source outside this proof keeps its previous save route. */
+    private static boolean exactOrdinaryAddition(byte[] before,byte[] after,int min,int count,
+                                                  ChunkNbtDocument beforeTerrain,ChunkNbtDocument afterTerrain,Change change) {
+        if(before==null||before.length>256*1024||after.length>256*1024)return false;
+        try{
+            var original=ChunkSidecarNbt.read(before);var next=ChunkSidecarNbt.read(after);
+            if(PoiChunkData.storedVersion(original)!=calcite.wire.MinecraftProtocol.DATA_VERSION
+                    ||PoiChunkData.storedVersion(next)!=calcite.wire.MinecraftProtocol.DATA_VERSION)return false;
+            var a=PoiChunkData.readCurrent(min,count,original);var b=PoiChunkData.readCurrent(min,count,next);
+            if(!a.diagnostics().isEmpty()||!b.diagnostics().isEmpty()
+                    ||!a.chunk().sections().keySet().equals(b.chunk().sections().keySet())
+                    ||!a.chunk().sections().containsKey(change.pos().y()>>4)
+                    ||!Arrays.equals(before,ChunkSidecarNbt.write(PoiChunkData.writeCurrent(a.chunk())))
+                    ||!Arrays.equals(after,ChunkSidecarNbt.write(PoiChunkData.writeCurrent(b.chunk()))))return false;
+            var prior=healthyRows(a.chunk(),beforeTerrain);var updated=healthyRows(b.chunk(),afterTerrain);
+            if(prior==null||updated==null||prior.containsKey(change.pos()))return false;
+            var at=change.pos();
+            return StockPoiStates.record(at.x(),at.y(),at.z(),change.after()).equals(updated.remove(at))
+                    &&updated.equals(prior);
+        }catch(IOException|IllegalArgumentException invalid){return false;}
+    }
+
+    private static Map<Pos,PoiChunkData.Record> healthyRows(PoiChunkData.Chunk chunk,ChunkNbtDocument terrain){
+        var position=terrain.position();
+        var out=new HashMap<Pos,PoiChunkData.Record>();
+        for(var section:chunk.sections().entrySet()){
+            if(!section.getValue().valid())return null;
+            for(var record:section.getValue().records()){
+                if((record.x()>>4)!=position.x()||(record.z()>>4)!=position.z()||(record.y()>>4)!=section.getKey()
+                        ||record.freeTickets()<0||record.freeTickets()>StockPoiStates.tickets(record.type())
+                        ||out.put(new Pos(record.x(),record.y(),record.z()),record)!=null)return null;
+            }
+        }
+        // Validate the actual already held stock block palette in both
+        // before/after documents. No unlisted or stale POI can borrow
+        // this healthy existing-file checkpoint.
+        int found=0;
+        for(var section:terrain.sections()){
+            int y=section.y();
+            if(y<chunk.minSection()||y>=chunk.minSection()+chunk.sectionCount())continue;
+            var states=palette(section);
+            if(states==null||states.counts().stream().noneMatch(c->StockPoiStates.type(c.value())>=0))continue;
+            for(int i=0;i<4096;i++){
+                int type=StockPoiStates.type(states.get(i));if(type<0)continue;
+                var at=new Pos((position.x()<<4)+(i&15),(y<<4)+(i>>8),(position.z()<<4)+((i>>4)&15));
+                var saved=out.get(at);
+                if(saved==null||!StockPoiStates.name(type).equals(saved.type()))return null;
+                found++;
+            }
+        }
+        return found==out.size()?out:null;
     }
 
     private static byte[] encode(CompoundTag root,int minSection,int sectionCount,

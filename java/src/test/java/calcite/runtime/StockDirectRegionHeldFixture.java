@@ -74,6 +74,12 @@ public final class StockDirectRegionHeldFixture implements AutoCloseable {
         if(world.state(EDIT).orElseThrow()!=0||world.replace(EDIT,stone).isEmpty()||world.state(EDIT).orElseThrow()!=stone)
             throw new AssertionError("actual ordinary direct stone edit missing");
     }
+    /** Same existing ordinary held block mutation for a dry workstation. */
+    public void editOrdinary(BlockPos at,String name)throws IOException{
+        int state=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag(name));
+        if(world.state(at).orElseThrow()!=0||world.replace(at,state).isEmpty()||world.state(at).orElseThrow()!=state)
+            throw new AssertionError("actual ordinary direct block edit missing "+at+" "+name);
+    }
     @Override public void close()throws Exception{
         Exception first=null;
         for(var hold:holds)try{hold.close();}catch(Exception e){if(first==null)first=e;else first.addSuppressed(e);}

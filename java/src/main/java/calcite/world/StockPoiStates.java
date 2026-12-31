@@ -22,7 +22,17 @@ final class StockPoiStates {
     }
     static int type(int state){return TYPES[Objects.checkIndex(state,TYPES.length)];}
     static String name(int type){return "minecraft:"+NAMES[Objects.checkIndex(type,NAMES.length)];}
+    // The finite dry ordinary non-block-entity workstation insertion
+    // family. Stateful fluid/compost, beds, bells and other POIs keep
+    // their original independent save path.
+    static boolean dryWorkstation(int type){
+        return type==2||type==6||type==9||type==10||type==11||type==12;
+    }
     static int tickets(int type){return type<14?1:type==14?32:0;}
+    static int tickets(String name){
+        for(int type=0;type<NAMES.length;type++)if(name(type).equals(name))return tickets(type);
+        return -1;
+    }
     static PoiChunkData.Record record(int x,int y,int z,int type){
         return new PoiChunkData.Record(x,y,z,name(type),tickets(type));
     }

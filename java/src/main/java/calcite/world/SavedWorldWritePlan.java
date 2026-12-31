@@ -154,7 +154,21 @@ public final class SavedWorldWritePlan {
      * substitute for the storage owner's physical source/sidecar checks. */
     public static boolean ordinaryTerrainBody(ChunkNbtDocument before,ChunkNbtDocument after,
                                               SavedChunkFeed.Dimension dimension) {
-        if(ordinaryLightBody(before,after,dimension))return true;
+        return ordinaryTerrainBody(before,after,dimension,false);
+    }
+
+    /** Same exact ordinary FULL body bound, but require precisely one
+     * positive dry workstation change and no other block-state edit.
+     * The independently verified existing POI addition is still required
+     * before any paired durable checkpoint is selected. */
+    static boolean ordinaryWorkstationAdditionBody(ChunkNbtDocument before,ChunkNbtDocument after,
+                                                    SavedChunkFeed.Dimension dimension) {
+        return ordinaryTerrainBody(before,after,dimension,true);
+    }
+
+    private static boolean ordinaryTerrainBody(ChunkNbtDocument before,ChunkNbtDocument after,
+                                                SavedChunkFeed.Dimension dimension,boolean workstation) {
+        if(!workstation&&ordinaryLightBody(before,after,dimension))return true;
         if(before==null||after==null||!before.rootName().equals(after.rootName())
                 ||!before.position().equals(after.position()))return false;
         var a=new LinkedHashMap<>(before.tag().children());
@@ -181,9 +195,11 @@ public final class SavedWorldWritePlan {
                 for(int i=0;i<4096;i++){
                     int prior=from==null?0:from.get(i),updated=to==null?0:to.get(i);
                     if(prior==updated)continue;
-                    if(StockPoiStates.type(prior)>=0||StockPoiStates.type(updated)>=0
-                            ||BlockEntityStates.hasBlockEntity(prior)||BlockEntityStates.hasBlockEntity(updated))
-                        return false;
+                    if(BlockEntityStates.hasBlockEntity(prior)||BlockEntityStates.hasBlockEntity(updated))return false;
+                    int oldPoi=StockPoiStates.type(prior),newPoi=StockPoiStates.type(updated);
+                    if(workstation){
+                        if(changed||oldPoi>=0||!StockPoiStates.dryWorkstation(newPoi))return false;
+                    }else if(oldPoi>=0||newPoi>=0)return false;
                     changed=true;
                 }
             }

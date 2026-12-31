@@ -1,0 +1,142 @@
+/// Ordinary healthy workstation additions: actual native Pois.add,
+/// saved POI codec and spatial prepared journal/physical sync receipt.
+module test.stock_workstation_poi_journal_fixture
+
+import java.uuid.{Uuid}
+import nbt.snbt.{parse}
+import nbt.tag.{Accounter,Tag,read_unnamed}
+import registry.builtin.{builtin_entries,builtin_names}
+import registry.registry.{Registry}
+import registry.registries.{Registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.env.{args}
+import std.fs.{make_dir_all,remove_dir_all,temp_dir,read,write}
+import std.path.{join}
+import storage.poi.{PoiChunk,PoiFormat,PoiRecord,PoiSection}
+import storage.region.{Compression}
+import storage.regions.{RegionStorage,encode_tag}
+import storage.rescue.{Journal,JournalSetup,journal_files,read_journal,spatial_key}
+import world.poi.{Pois}
+import world.pos.{BlockPos,ChunkPos}
+
+const TERRAIN: str="dimensions/minecraft/overworld/region"
+const POI: str="dimensions/minecraft/overworld/poi"
+const AT: ChunkPos=ChunkPos{x:0,z:0}
+
+fn format()->PoiFormat {
+    var builtin=List<Registry>()
+    let names=builtin_names()
+    for i in 0..names.len(){
+        var r=Registry.new(Identifier{namespace:"minecraft",path:names[i].copy()},false)
+        for e in builtin_entries(i){
+            if let colon=e.find(":"){r.add(Identifier{namespace:e[..colon],path:e[colon+1..]},none)}
+            else {r.add(Identifier{namespace:"minecraft",path:e.copy()},none)}
+        }
+        builtin.push(r)
+    }
+    return PoiFormat.new(Registries{synced:[],builtin:builtin})!
+}
+fn bytes(t:Tag)->List<u8>{var b=List<u8>();t.write_unnamed(mut b);return b}
+fn hex(b:List<u8>)->String {
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String();for v in b{out.push(digits[usize(v/16)]);out.push(digits[usize(v%16)])}
+    return out
+}
+fn tag_of(path:String)->Tag {
+    let raw=read(path)!
+    var at:usize=0
+    var quota=Accounter.unlimited()
+    let tag=read_unnamed(raw,mut at,mut quota)!
+    return tag
+}
+fn terrain(i:usize,phase:str)->Tag {
+    if args().is_empty(){
+        let t=if phase=="before" { i } else { i+1 }
+        return parse("\{DataVersion:5141,xPos:0,zPos:0,LastUpdate:7L,InhabitedTime:{t}L,status:\"minecraft:full\"\}")!
+    }
+    return tag_of(join(args()[0].copy(),"terrain-{phase}-{i}.nbt"))
+}
+fn physical(folder:String,wanted:Tag) {
+    var lines=List<Entry>()
+    var store=RegionStorage.new(folder,false)
+    let found=store.read(AT,mut lines)! ?? panic("missing physical stock row")
+    store.close()!
+    assert(found==wanted and lines.is_empty(),"native physical row differs")
+}
+fn initial(fmt:PoiFormat)->Tag {
+    var s=PoiSection.new(true)
+    var lines=List<Entry>()
+    _=s.add(PoiRecord{pos:BlockPos{x:3,y:64,z:3},kind:2u32,free_tickets:1},mut lines)
+    var c=PoiChunk.empty(-4,24);c.sections[8]=some(s)
+    return c.write(fmt)
+}
+pub fn main(){
+    let dir=join(temp_dir()!,"native_workstation_poi_{Uuid.random().to_string()}")
+    let world=join(dir.copy(),"world")
+    let tc=join(world.copy(),TERRAIN)
+    let pc=join(world.copy(),POI)
+    let logs=join(dir.copy(),"logs")
+    make_dir_all(tc.copy())!;make_dir_all(pc.copy())!;make_dir_all(logs.copy())!
+    write(join(world.copy(),"level.dat"),[1u8,2u8,3u8])!
+    let fmt=format()
+    var lines=List<Entry>()
+    let first=initial(fmt)
+    var pois=Pois.new(-4,24)
+    let Tag.Compound(data)=first.copy() else panic("initial POI")
+    pois.load(AT,some(PoiChunk.read(fmt,-4,24,data,mut lines)))
+    assert(not pois.has_dirty(),"healthy valid existing POI")
+    var earlyTerrain=RegionStorage.new(tc.copy(),true)
+    var earlyPoi=RegionStorage.new(pc.copy(),true)
+    earlyTerrain.write([(AT,some(encode_tag(terrain(0,"before"),Compression.Deflate)))],1,mut lines)!
+    earlyPoi.write([(AT,some(encode_tag(first,Compression.Deflate)))],1,mut lines)!
+    earlyTerrain.close()!;earlyPoi.close()!
+    var journal=Journal.open(JournalSetup{folder:logs.copy(),level:String("world"),max_bytes:16<<20,id:String("workstations"),started_ms:1,prefix:String("journal")},world.copy(),mut lines)
+    var terrainStore=RegionStorage.new(tc.copy(),false)
+    var poiStore=RegionStorage.new(pc.copy(),false)
+    var terrainSync=Receiver<i64>();terrainStore.watch_syncs(terrainSync.sender())
+    var poiSync=Receiver<i64>();poiStore.watch_syncs(poiSync.sender())
+    let kinds:List<i32>=[2,6,9,10,11,12]
+    for i in 0..kinds.len(){
+        let pos=BlockPos{x:4+i32.wrap(i),y:64,z:3}
+        let before=pois.chunk(AT).write(fmt)
+        assert(pois.add(pos,kinds[i],mut lines) and pois.take_dirty_at(AT) and not pois.has_dirty(),"native ordinary POI addition/flush")
+        let after=pois.chunk(AT).write(fmt)
+        if not args().is_empty(){
+            assert(bytes(before)==bytes(tag_of(join(args()[0].copy(),"poi-before-{i}.nbt"))),"actual Java prior POI differs")
+            assert(bytes(after)==bytes(tag_of(join(args()[0].copy(),"poi-after-{i}.nbt"))),"actual Java POI addition differs")
+        }
+        let tb=terrain(i,"before");let ta=terrain(i,"after")
+        let tp=encode_tag(ta.copy(),Compression.Deflate);let pp=encode_tag(after.copy(),Compression.Deflate)
+        let Tag.Compound(fields)=ta.copy() else panic("terrain root")
+        let Tag.Long(saved)=fields["LastUpdate"] else panic("terrain time")
+        let tick=29u64+u64(i)
+        let keyT=spatial_key(String(TERRAIN),AT);let keyP=spatial_key(String(POI),AT)
+        journal.add(tick,[(keyT.copy(),u64.wrap(saved),tp.copy()),(keyP.copy(),tick,pp.copy())],mut lines)
+        let files=journal_files(logs.copy(),String("journal"))
+        assert(files.len()==1,"healthy native journal")
+        let source=read(files[0].1.copy())!
+        let parsed=read_journal(source.copy())
+        assert(parsed.problem==none and parsed.torn==0 and parsed.batches.len()==i+1,"complete native journal cut")
+        let batch=parsed.batches[i].copy()
+        assert(batch.tick==tick and batch.records.len()==2 and batch.records[0].key==keyT and batch.records[0].tick==u64.wrap(saved)
+             and batch.records[0].payload==tp and batch.records[1].key==keyP and batch.records[1].tick==tick and batch.records[1].payload==pp,
+             "exact native prepared spatial intents")
+        physical(tc.copy(),tb);physical(pc.copy(),before.copy())
+        terrainStore.write([(AT,some(tp))],2,mut lines)!
+        let ts=terrainStore.late();assert(ts.len()==1 and terrainSync.next()==none,"native terrain held before sync")
+        terrainStore.sync_late(ts[0])!
+        assert(terrainStore.late().is_empty() and terrainSync.next()==some(ts[0]),"native terrain explicit sync")
+        poiStore.write([(AT,some(pp))],2,mut lines)!
+        let ps=poiStore.late();assert(ps.len()==1 and poiSync.next()==none,"native POI held before sync")
+        poiStore.sync_late(ps[0])!
+        assert(poiStore.late().is_empty() and poiSync.next()==some(ps[0]),"native POI explicit sync")
+        assert(read(files[0].1.copy())! == source,"native journal unchanged through healthy force")
+        physical(tc.copy(),ta);physical(pc.copy(),after.copy())
+        println("{i}\t{pos.x}\t{kinds[i]}\t{hex(bytes(before))}\t{hex(bytes(after))}")
+    }
+    terrainStore.close()!;poiStore.close()!;journal.close()
+    physical(tc,terrain(kinds.len()-1,"after"));physical(pc,pois.chunk(AT).write(fmt))
+    assert(lines.is_empty(),"healthy native source diagnostics")
+    remove_dir_all(dir)!
+}

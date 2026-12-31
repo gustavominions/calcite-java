@@ -5146,8 +5146,44 @@ public final class SavedWorldStart implements AutoCloseable {
                         if(!Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS).isRegularFile())
                             throw new IOException("stock save region is not a regular file");
                         awaitPoiRegion(dimension,at);
+                        // One currently admitted dry non-BE workstation edit
+                        // may have an existing canonical POI addition as
+                        // well as the ordinary terrain save. The native
+                        // Save.Poi intent needs the same durable ready cut.
+                        boolean workstationScope=coalesceOrdinaryRegionSync&&rescue!=null&&transfer==null
+                                &&(dimension.equals(OVERWORLD)||dimension.equals(NETHER)||dimension.equals(END))
+                                &&!lock.isShared()&&!editableContinuity&&level.initialized()&&ticks.isStockOwner()
+                                &&feed.usesVanillaRegistries()&&dataPacks.enabled().equals(List.of("vanilla"))&&!dataPacks.hasWorldChanges()
+                                &&managedRuntime==null&&managedPlayerSource==null&&managedProviderQueue==null
+                                &&!declaredRegistryPresent&&declaredBlockStorage==null&&voidFrontier==null
+                                &&!sourceForPromotion.containsKey(expected)&&!normalizedForPoi.containsKey(expected)&&!pendingPois.containsKey(at)
+                                &&expected.status().filter(v->v.equals("full")||v.equals("minecraft:full")).isPresent()
+                                &&integer(expected.tag().children().get("DataVersion"),-1)==MinecraftProtocol.DATA_VERSION;
                         var poiUpdate=StockPoiUpdates.prepare(poi,normalizedForPoi.getOrDefault(expected,expected),updated,realm.bounds().minY()>>4,
-                                realm.bounds().sections(),readForPoi.getOrDefault(expected,List.of()),currentPendingPoi(pendingPois,at));
+                                realm.bounds().sections(),readForPoi.getOrDefault(expected,List.of()),currentPendingPoi(pendingPois,at),workstationScope);
+                        if(workstationScope&&poiUpdate.isPresent()&&poiUpdate.orElseThrow().ordinaryAddition()
+                                &&SavedWorldWritePlan.ordinaryWorkstationAdditionBody(expected,updated,realm.bounds())){
+                            awaitTerrainRegion(dimension,at);
+                            var held=StockJournaledPoiAddition.open(root,region,poi,at,before,compressed,poiUpdate.orElseThrow());
+                            if(held!=null){
+                                try(held){
+                                    if(!permitted.get())return;
+                                    writing=true;
+                                    held.journal(rescue,folder,updated.tag(),SavedWorldStart.this::witnessOrdinaryRegionFence);
+                                    held.writeTerrain((int)timestamp,SavedWorldStart.this::witnessOrdinaryRegionFence);
+                                    // The existing direct physical cut is
+                                    // terrain first, its matching POI second.
+                                    writingPoi=true;
+                                    held.writePoi((int)timestamp,SavedWorldStart.this::witnessOrdinaryRegionFence);
+                                    if(!permitted.get())throw new IOException("ordinary workstation save permit withdrawn during publication");
+                                }
+                                pendingPois.remove(at);
+                                readForPoi.remove(expected);normalizedForPoi.remove(expected);
+                                sourceForPromotion.remove(expected);pendingEntities.remove(expected);
+                                regionWriteEpoch++;
+                                return;
+                            }
+                        }
                         boolean candidate=coalesceOrdinaryRegionSync&&rescue!=null&&transfer==null&&poiUpdate.isEmpty()
                                 &&(dimension.equals(OVERWORLD)||dimension.equals(NETHER)||dimension.equals(END))
                                 &&(compressed.length+5L+AnvilRegionFile.SECTOR_BYTES-1)/AnvilRegionFile.SECTOR_BYTES<256

@@ -529,6 +529,29 @@ final class StockWorldRescue implements AutoCloseable {
         if(!rotation.append(tick,entries))throw new IOException("ordinary POI durable journal receipt missing");
     }
 
+    /** Actual already-owned direct workstation insertion. Same stock
+     * terrain and POI spatial codecs in one exact durable receipt, before
+     * either existing inline file publishes; no arbitrary mixed family. */
+    synchronized void ordinaryWorkstationAddition(String folder,ChunkPos pos,NbtCodec.CompoundTag root,
+                                                  byte[] terrain,byte[] poi)throws IOException{
+        if(!java.util.Set.of("dimensions/minecraft/overworld","dimensions/minecraft/the_nether",
+                "dimensions/minecraft/the_end").contains(folder)
+                ||terrain.length==0||poi.length==0
+                ||(terrain.length+5L+AnvilRegionFile.SECTOR_BYTES-1)/AnvilRegionFile.SECTOR_BYTES>=256
+                ||(poi.length+5L+AnvilRegionFile.SECTOR_BYTES-1)/AnvilRegionFile.SECTOR_BYTES>=256)
+            throw new IOException("invalid ordinary workstation journal family");
+        var terrainKey=spatial(folder+"/region",pos);
+        var poiKey=spatial(folder+"/poi",pos);
+        var terrainPayload=compressed(terrain);var poiPayload=compressed(poi);
+        RescueJournalPlan.validateCheckpointRecord(1,terrainKey,terrainPayload);
+        RescueJournalPlan.validateCheckpointRecord(1,poiKey,poiPayload);
+        var records=List.of(
+                new RescueJournalRotation.Entry(new RescueJournalFrames.Record(1,
+                        RescueJournalPlan.terrainTime(pos,root.children()),terrainKey,terrainPayload),generation,true),
+                new RescueJournalRotation.Entry(new RescueJournalFrames.Record(1,tick,poiKey,poiPayload),generation,true));
+        if(!rotation.append(tick,records))throw new IOException("ordinary workstation durable journal receipt missing");
+    }
+
     synchronized void entities(String folder, java.util.Map<ChunkPos, byte[]> compressed) throws IOException {
         var records = new ArrayList<RescueJournalFrames.Record>();
         for (var row : compressed.entrySet()) {
