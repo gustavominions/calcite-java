@@ -260,6 +260,82 @@ public final class WorldChunk {
         // Native pixel origins are multiples of their scale, which
         // always divides the chunk side. No hidden neighbor access.
         if(x<0||z<0||x>16-size||z>16-size||(x&(size-1))!=0||(z&(size-1))!=0)return Optional.empty();
+        // The measured direct scale-zero candidate cut allocation but
+        // its wall median worsened. Keep that scale on the original path.
+        if(area>1&&properties==ChunkProperties.vanilla26_4_1())return stockMapPixelDirect(x,z,size,area,facts);
+        return stockMapPixelScalar(x,z,size,area,facts);
+    }
+
+    /** Only the existing owner-local sample uses this scratch. No sample
+     * result, chunk reference or terrain state survives between calls. */
+    private static final class MapColorTally{
+        private static final ThreadLocal<MapColorTally> LOCAL=ThreadLocal.withInitial(MapColorTally::new);
+        private final int[] counts=new int[SavedMapColors.BLOCKS.length],order=new int[counts.length];
+        private int seen;
+        static MapColorTally begin(){
+            var t=LOCAL.get();
+            for(int i=0;i<t.seen;i++)t.counts[t.order[i]]=0;
+            t.seen=0;return t;
+        }
+        void add(int c){if(counts[c]++==0)order[seen++]=c;}
+        int most(){
+            int most=0,chosen=0;
+            for(int i=0;i<seen;i++){int c=order[i];if(counts[c]>most){most=counts[c];chosen=c;}}
+            return chosen;
+        }
+    }
+
+    /** Same already-held row as block(x,y,z), including the established
+     * normalization of empty sections to AIR. Inputs are the checked
+     * local pixel coordinates and its checked WORLD_SURFACE interval. */
+    private int mapBlock(int col,int y){
+        int section=(y>>4)-bottomSection;
+        return sectionOnlyAir(section)?0:sections[section].blocks.get(((y&15)<<8)|col);
+    }
+
+    private Optional<DryMapPixel> stockMapPixelDirect(int x,int z,int size,int area,StockFluidFacts facts){
+        var tally=area==1?null:MapColorTally.begin();
+        var surface=map(Heightmap.WORLD_SURFACE);
+        int waterDepth=0,chosen=0;double sampledHeight=0.0;
+        int bedrock=DryMapFacts.BEDROCK;
+        for(int dx=0;dx<size;dx++)for(int dz=0;dz<size;dz++){
+            int col=((z+dz)<<4)|(x+dx),y=minY+surface.get(col),state=bedrock;
+            if(y>minY){
+                state=mapBlock(col,--y);
+                while(y>minY&&SavedMapColors.stateNumber(state)==0){
+                    // Every block() read in a proved empty section is the
+                    // same pinned map-color-none AIR. Stop at minY exactly
+                    // when the native descent would; do not skip a mixed row.
+                    if(sectionOnlyAir((y>>4)-bottomSection))y=Math.max(minY,(y&~15)-1);
+                    else y--;
+                    state=mapBlock(col,y);
+                }
+            }
+            int color=SavedMapColors.stateNumber(state),fluid=mapFluid(state,facts);
+            if(fluid<0)return Optional.empty();
+            if(y>minY&&fluid!=0){
+                int solid=y-1,belowFluid;
+                do{
+                    belowFluid=mapFluid(mapBlock(col,solid--),facts);
+                    if(belowFluid<0)return Optional.empty();
+                    waterDepth++;
+                }while(solid>minY&&belowFluid!=0);
+                if(!facts.sturdy(state,1)){
+                    color=fluid==1?DryMapFacts.WATER_COLOR:DryMapFacts.LAVA_COLOR;
+                    if(color<0)return Optional.empty();
+                }
+            }
+            if(tally==null)chosen=color;else tally.add(color);
+            // Preserve native dx-outer/dz-inner f64 division/addition,
+            // even for the scalar scale-zero result.
+            sampledHeight+=(double)y/area;
+        }
+        if(tally!=null)chosen=tally.most();
+        return Optional.of(new DryMapPixel(chosen,sampledHeight,size,waterDepth/area));
+    }
+
+    /** Exact previous local traversal for rebound properties. */
+    private Optional<DryMapPixel> stockMapPixelScalar(int x,int z,int size,int area,StockFluidFacts facts){
         int[] counts=new int[SavedMapColors.BLOCKS.length],order=new int[counts.length];
         int seen=0,waterDepth=0;double sampledHeight=0.0;
         int bedrock=DryMapFacts.BEDROCK;

@@ -1,0 +1,83 @@
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") { return Identifier { namespace: name[..c], path: name[c + 1..] } }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) { r.add(full(e), none) }
+    return r
+}
+fn build_facts()->Facts{
+    var blocks=registry(5,"block")
+    let names=path_block_tag_names();let held=path_block_tag_blocks()
+    for i in 0..names.len(){blocks.tags.push(RegistryTag{name:full(names[i].copy()),values:held[i].copy()})}
+    var fluids=registry(2,"fluid")
+    let fnames=path_fluid_tag_names();let fheld=path_fluid_tag_fluids()
+    for i in 0..fnames.len(){fluids.tags.push(RegistryTag{name:full(fnames[i].copy()),values:fheld[i].copy()})}
+    return Facts.new(blocks,fluids,BlockStates.new([1],[1],1))!
+}
+fn named(f: Facts,name:str)->u32{return f.default_state(f.named_block(String(name))!)}
+fn prop(f:Facts,state:u32,key:str,value:String)->u32{return f.with_name(state,String(key),value)!}
+fn body(f:Facts,p:i32)->Chunk{
+    let table=BlockStates.new([1],[1],1)
+    var c=Chunk.new(table,-64,24,0u32)
+    let stone=named(f,"stone")
+    let dirt=named(f,"dirt")
+    let grass=named(f,"grass_block")
+    let sand=named(f,"sand")
+    let glass=named(f,"glass")
+    let water=named(f,"water")
+    let lava=named(f,"lava")
+    let slab=named(f,"oak_slab")
+    let wet=prop(f,slab,"waterlogged",String("true"))
+    let top=prop(f,wet,"type",String("top"))
+    let bottom=prop(f,wet,"type",String("bottom"))
+    for x in 0..16{for z in 0..16{
+        let n=(x*17+z*23+p*7)%32
+        let y=-56+n*2
+        let color=[stone,dirt,grass,sand][usize.wrap((x+2*z)%4)]
+        if p==0 {
+            if n%7!=0{_ = c.set_block(table,x,y,z,color)}
+        } else if p==1 {
+            _ = c.set_block(table,x,y,z,color)
+            _ = c.set_block(table,x,64+(n%4)*16,z,glass)
+        } else if p==2 {
+            if n%5==0{_ = c.set_block(table,x,-64,z,water)}
+            else{
+                let depth=1+n%9
+                for dy in 0..depth{
+                    let state=if n%3==0 {lava} else if n%4==0 and dy==1{lava}else{water}
+                    _ = c.set_block(table,x,y-dy,z,state)
+                }
+                if n%6==0{_ = c.set_block(table,x,y,z,top)}
+                if n%6==1{_ = c.set_block(table,x,y,z,bottom)}
+            }
+        } else if p==3 {
+            _ = c.set_block(table,x,-64,z,if n%3==0{glass}else{color})
+            if n%4==0{_ = c.set_block(table,x,-63,z,glass)}
+            if n%5==0{_ = c.set_block(table,x,-16,z,glass)}
+        } else {
+            _ = c.set_block(table,x,y,z,color)
+            for gy in y+1..(y+35){_ = c.set_block(table,x,gy,z,glass)}
+        }
+    }}
+    c.prime_heightmaps(table,[WORLD_SURFACE])
+    return c
+}
+pub fn main(){
+    let f=build_facts()
+    var maps=Maps()
+    let colors=maps.map_colors(f)
+    let dimension=String("minecraft:overworld")
+    for p in 0..5{
+        let level=Trap{body:body(f,p)}
+        for scale in 0..5{
+            var d=MapData.fresh(0.0,0.0,scale,true,false,dimension.copy())
+            d.center_x=0;d.center_z=0
+            let me=Carrier{entity:1,serial:1,name:String("fixture"),dimension:dimension.copy(),x:-3.25,z:9.75,y_rot:0.0f32,hidden:false,maps:[(String("minecraft:filled_map"),1)]}
+            for _ in 0..16{let need=d.update(f,level,colors,me.copy(),false,false)!;assert(need.is_empty(),"read-only body fully sampled")}
+            println("{p} {scale}")
+            for value in d.colors{println("{value}")}
+        }
+    }
+}
