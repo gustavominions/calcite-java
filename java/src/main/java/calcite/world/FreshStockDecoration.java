@@ -581,8 +581,11 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 if(strictFullHalo)region.withStrictImposterWrites();
                 if(sharedFresh)region.withSharedReadOnly();
                 var placement=placesStructures()?structureCheck.placement(pos,templates,facts,region,decorator.catalog()):null;
-                decorator.decorateRetained(region,pos.x(),pos.z(),seed,neighbors.stream().map(this::quart).toList(),
-                        step->{ if(placement!=null) placement.step(step); });
+                var localQuarts=neighbors.stream().map(this::quart).toList();
+                java.util.function.IntConsumer stepOwner=step->{if(placement!=null)placement.step(step);};
+                if(saved.isEmpty()&&!sharedFresh&&!positiveGap&&!strictFullHalo)
+                    decorator.decorateFresh(region,pos.x(),pos.z(),seed,localQuarts,stepOwner);
+                else decorator.decorateRetained(region,pos.x(),pos.z(),seed,localQuarts,stepOwner);
                 decorationNext++;
                 return true;
             }

@@ -1,0 +1,134 @@
+/// Native stock Decoration order, Decorator seed owner, and actual FULL outputs.
+module test.stock_decoration_schedule_fixture
+import json.tree.{Json,as_string,parse}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import world.pos.{ChunkPos}
+import worldgen.facts.{Facts}
+import worldgen.features.{Catalog,Decoration,Decorating,Gen}
+import worldgen.biome_manager.{Zoom}
+import worldgen.region.{Region,RegionChunk}
+import worldgen.survive.{Env}
+import worldgen.temperature.{Temperatures}
+import worldgen.terrain.{air_filled}
+import worldgen.providers.{GenContext}
+import worldgen.predicates.{Readers,list_of}
+import worldgen.codec.{map_of,field}
+import worldgen.density.{data_json}
+import worldgen.generator.{GenSetup,source_of}
+import worldgen.scheduler.{Generator}
+import random.any.{AnyRandom}
+import storage.chunk.{ChunkFormat,ChunkData}
+import storage.region.{Compression,encode,unpack}
+import storage.regions.{RegionStorage}
+import std.env.{args}
+import std.fs.{write,make_dir_all}
+import std.path.{join}
+import std.hash.{sha256}
+
+fn hex(b:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var s=String();for v in b{s.push(digits[usize(v/16)]);s.push(digits[usize(v%16)])};return s
+}
+fn physical(folder:String,raw:List<u8>,at:ChunkPos,logs:mut List<Entry>){
+    make_dir_all(folder.copy())!;write(join(folder.copy(),"raw.nbt"),raw.copy())!
+    let path=join(folder,"region");make_dir_all(path.copy())!
+    var files=RegionStorage.new(path.copy(),true)
+    files.write([(at,some(encode(raw.copy(),Compression.Deflate)))],1,mut logs)!
+    files.close()!
+    var cold=RegionStorage.new(path,true)
+    let body=cold.read_stored(at,mut logs)! ?? panic("native cold full")
+    assert((unpack(at,body,mut logs)! ?? panic("native full raw"))==raw,"native cold decoration FULL bytes")
+    cold.close()!
+}
+pub fn main(){
+    assert(args().len()>=2 and args().len()<=3,"pinned vanilla jar and output folder")
+    let folder=args()[1].copy();var logs=List<Entry>()
+    let jar=vanilla_jar(args()[0].copy())!
+    let regs=load_registries(vanilla_only(jar.copy()),none,mut logs)!
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let fluids=regs.builtin[regs.find_builtin(String("fluid"))!].copy()
+    let biomes=regs.synced[regs.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let f=Facts.new(blocks.copy(),fluids.copy(),table.copy())!
+    let rd=Readers{blocks:blocks.copy(),fluids:fluids.copy(),biomes:biomes.copy()}
+    let format=ChunkFormat.new(regs)!
+    let data=Data.of_zip(jar.copy())
+    for dimension in ["overworld","nether","end"]{
+        if args().len()==3 and args()[2]!=dimension{continue}
+        let source=if dimension=="end"{parse(String(#"{"type":"minecraft:the_end"}"#))}else if dimension=="nether"{parse(String(#"{"type":"minecraft:multi_noise","preset":"minecraft:nether"}"#))}else{parse(String(#"{"type":"minecraft:multi_noise","preset":"minecraft:overworld"}"#))}
+        let seed=42i64
+        let min=if dimension=="overworld"{-64}else{0};let height=if dimension=="overworld"{384}else{256}
+        let setup=GenSetup{settings:"minecraft:{dimension}",blocks:blocks.copy(),fluids:fluids.copy(),biomes:biomes.copy(),table:table.copy(),uncarvable:blocks.tag_values(String("uncarvable")),seed:seed,source:source,min_y:min,height:height,sky_light:dimension=="overworld",structures:false}
+        let st=source_of(data,setup)!
+        let possible=st.possible()
+        var cat=Catalog.new();let dec=Decoration.of_biomes(mut cat,data,f,rd,possible)!
+        let possible_names=possible.map(|id|biomes.entries[usize.wrap(id)].to_string()).join(",")
+        println("source|{dimension}|{possible_names}")
+        var per_biome:Map<i32,List<List<usize>>>=Map<i32,List<List<usize>>>()
+        for b in possible{
+            let name=biomes.entries[usize.wrap(b)].to_string()
+            let fields=map_of(data_json(data,name.copy(),String("biome"))!)!
+            let value=field(fields,"features")!
+            var step_rows=List<List<usize>>()
+            for item in list_of(value)!{
+                let listed=match item{Json.Array(_)=>true,_=>(as_string(item)??String()).starts_with("#"),}
+                if listed{step_rows.push(cat.read_placed_set(data,f,rd,item,true)!)}
+            }
+            per_biome.insert(b,step_rows)
+        }
+        let temps=Temperatures.read(data,biomes,possible)!
+        let gen=Gen.new(Env{facts:f.copy(),ctx:GenContext{min_y:0,depth:16,sea:0},sky_light:true,gen_depth:16},cat,dec,temps)
+        for si in 0..gen.decoration.value.steps.len(){
+            for i in 0..gen.decoration.value.steps[si].len(){
+                let p=gen.decoration.value.steps[si][i]
+                let name=gen.catalog.value.placed[p].id.copy() ?? panic("only actual named vanilla holders")
+                println("rank|{si}|{i}|{name}")
+            }
+        }
+        // Every singleton, plus genuinely mixed nine-column views and a
+        // biome not in the source (must not become a scheduled feature).
+        for scene in 0..(possible.len()+16usize){
+            let cx=i32.wrap(scene)-33;let cz=11-i32.wrap(scene);let world_seed=i64(cx)*77051i64
+            var present=Set<i32>();var chunks=List<RegionChunk>();var zoomed=List<Shared<List<i32>>>()
+            for ci in 0..9usize{
+                var cells=List<i32>()
+                for cell in 0..64usize{
+                    var b=possible[if scene<possible.len(){scene}else{(scene*13usize+ci*17usize+cell/(1usize+scene%8usize)*31usize)%possible.len()}]
+                    if scene==possible.len()+15usize and ci==8usize and cell==63usize{
+                        for other in 0..biomes.entries.len(){if not possible.contains(i32.wrap(other)){b=i32.wrap(other);break}}
+                    }
+                    cells.push(b);present.insert(b)
+                }
+                chunks.push(RegionChunk.of(f,air_filled(0,16)));zoomed.push(Shared(cells))
+            }
+            let r=Region.around(cx,cz,chunks,Zoom{chunk_x:cx,chunk_z:cz,min_y:0,height:16,seed:world_seed,chunks:zoomed},world_seed,0,AnyRandom.of(true,world_seed))
+            var decorating=Decorating.new(gen,r,world_seed)!
+            println("case|{scene}|{cx}|{cz}|{world_seed}|{decorating.seed}")
+            for step in 0..gen.decoration.value.steps.len(){
+                var selected=Set<usize>()
+                for b in present{if let rows=per_biome.find(b){if step<rows.len(){for p in rows[step]{selected.insert(p)}}}}
+                for gi in 0..gen.decoration.value.steps[step].len(){
+                    let p=gen.decoration.value.steps[step][gi]
+                    if selected.contains(p){
+                        decorating.seed_feature(i32.wrap(gi),i32.wrap(step));let tail=decorating.random.next_long()
+                        println("picked|{step}|{gi}|{gen.catalog.value.placed[p].id!}|{tail}")
+                    }
+                }
+            }
+            println("end")
+        }
+        let at=if dimension=="overworld"{ChunkPos{x:-46,z:28}}else if dimension=="nether"{ChunkPos{x:0,z:0}}else{ChunkPos{x:70,z:17}}
+        var generator=Generator.new(data.copy(),setup)!
+        let (chunk,rest)=generator.full(at.x,at.z)!
+        var actual=List<u8>();ChunkData.generated_for_save(format,at,chunk,rest).write_bytes(format,mut actual)!
+        physical(join(folder.copy(),String(dimension)),actual.copy(),at,mut logs)
+        println("full|{dimension}|{seed}|{at.x}|{at.z}|{actual.len()}|{hex(sha256(actual))}")
+    }
+}

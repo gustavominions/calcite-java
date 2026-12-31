@@ -141,6 +141,7 @@ public final class SavedDryUpgrade {
         else if(StockTemplateJoins.stair(before))now=StockTemplateJoins.stairs(before,d->reads.neighbor(at,d));
         else if(name.endsWith("_door"))now=door(reads,at,before);
         else if(name.equals("minecraft:note_block"))now=note(reads,at,before);
+        else if(multiface(name))now=retainedMultiface(before,d->reads.neighbor(at,d));
         else if(name.endsWith("_fence_gate")){
             int side=FeaturePredicates.facing(before)<4?4:2;
             int a=reads.neighbor(at,side),b=reads.neighbor(at,side^1);
@@ -173,6 +174,31 @@ public final class SavedDryUpgrade {
         if(now<0||now==0||BlockEntityStates.hasBlockEntity(now))return false;
         if(now!=before)reads.change(at,before,now,changes);
         return true;
+    }
+    private static boolean multiface(String name){
+        return name.equals("minecraft:glow_lichen")||name.equals("minecraft:sculk_vein")||name.equals("minecraft:resin_clump");
+    }
+    /** Native SHAPE_MULTIFACE in the UpgradeData six-neighbor order.
+     * Only retained dry nonempty faces: an empty result requires native
+     * destruction and its side effects, outside this physical owner. */
+    static int retainedMultiface(int state,java.util.function.IntUnaryOperator read){
+        if(state<0||state>=R.blockStates().size()||!multiface(FeatureFacts.block(state))||
+                ChunkProperties.vanilla26_4_1().fluid(state))return -1;
+        int mask=0;
+        for(int d:DIRECTIONS)if(FeatureFacts.property(state,FeaturePredicates.direction(d),"true")==state)mask|=1<<d;
+        if(mask==0)return -1;
+        for(int d:DIRECTIONS){
+            int neighbor=read.applyAsInt(d);if(neighbor<0)return -1;
+            if((mask&(1<<d))==0)continue;
+            if(BlockEntityStates.hasBlockEntity(neighbor)||SavedPostJoinFacts.dynamic(neighbor))return -1;
+            int attached=SavedPostProcessing.attachmentMask(neighbor); // native sturdy OR collision-full static face
+            if(attached<0)return -1;
+            if((attached&(1<<(d^1)))==0){
+                mask&=~(1<<d);if(mask==0)return -1;
+                state=FeatureFacts.property(state,FeaturePredicates.direction(d),"false");if(state<=0)return -1;
+            }
+        }
+        return state;
     }
     /** Native SHAPE_NOTE recalculates the inert instrument enum on either
      * vertical notice, including its above-then-below reads. No playback,

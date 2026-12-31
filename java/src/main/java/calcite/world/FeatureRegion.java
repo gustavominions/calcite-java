@@ -558,13 +558,14 @@ final class FeatureRegion {
         for(var c:chunks)if(c.imposter||c.savedInput||c.wide||c.properties!=PROPERTIES)return false;
         return true;
     }
-    /** Native Grow.use_lists is detached only; retained, shared, live and
-     * nonstock registry bodies keep their original tree tracker. */
-    boolean stockDetachedTreeTracking(){
+    /** The native ordinary detached feature owners require the same held stock
+     * bodies; retained, shared, live and foreign state tables keep their paths. */
+    boolean stockDetachedFeatureBodies(){
         if(liveTree!=null||sharedReadOnly||belowZeroWrites)return false;
         for(var c:chunks)if(c.imposter||c.savedInput||c.wide||c.properties!=PROPERTIES)return false;
         return true;
     }
+    boolean stockDetachedTreeTracking(){ return stockDetachedFeatureBodies(); }
     Chunk stockPredicateColumn(int x,int z) {
         var c=chunk(x,z);
         return c!=null&&!c.imposter&&!c.savedInput&&!c.wide&&c.properties==PROPERTIES?c:null;

@@ -121,6 +121,22 @@ final class FeatureSchedule {
         return mask!=null&&id!=null&&mask.all.get(id);
     }
 
+    /** Native immutable step word rows. Inline or nonstock/wide sources keep
+     * the previous name-based dispatch; never interpret a foreign ID table. */
+    StockDecorationSchedule stockSchedule() {
+        if(!inline.isEmpty()||steps.size()>11||steps.stream().anyMatch(s->s.size()>512))return null;
+        var registry=VanillaWorldRegistries.v26_4_1().biomes();
+        if(registry.size()>256)return null;
+        var byId=new HashMap<Integer,List<BitSet>>();
+        try {
+            for(var source:selectors.entrySet()) {
+                int id=registry.decode(new calcite.wire.NbtCodec.StringTag(source.getKey()));
+                if(byId.put(id,source.getValue().perStep)!=null)return null;
+            }
+            return new StockDecorationSchedule(registry.size(),steps,byId);
+        }catch(IllegalArgumentException foreign){return null;}
+    }
+
     List<Entry> forBiomes(Set<String> local) {
         var items=new ArrayList<Entry>();
         var present=new ArrayList<BiomeMask>(local.size());

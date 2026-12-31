@@ -310,6 +310,10 @@ public final class ClimateBiomeSource {
 
     public Resolver resolver(ClimateRouter climate) { return new Resolver(climate); }
     public List<String> possibleBiomes() { return List.copyOf(new LinkedHashSet<>(names)); }
+    boolean stockDecorationScheduleEligible(){
+        return biomeRegistry==VanillaWorldRegistries.v26_4_1().biomes()
+                &&(kind==Kind.END||kind==Kind.MULTI_NOISE&&namedClimatePreset);
+    }
     boolean fixedBiome() { return kind==Kind.FIXED; }
     boolean multiNoise() { return kind==Kind.MULTI_NOISE; }
     List<Point> points() { return points; }

@@ -1,0 +1,170 @@
+/// Healthy retained dry stock multiface metadata, actual UpgradeData source, no destruction or new holder.
+module test.stock_saved_multiface_upgrade_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import storage.chunk.{Upgrade}
+import world.chunk.{BlockStates}
+import world.event_source.{EventSource}
+import world.level_writer.{UPDATE_LIMIT}
+import random.source.{RandomSource}
+import worldgen.access.{BlockAccess}
+import worldgen.shapes.{update_shape}
+import worldgen.interval.{Thrown}
+import nbt.tag.{Tag}
+import registry.songs.{JukeboxSong}
+import worldgen.facts.{Facts,DOWN,UP,NORTH,SOUTH,WEST,EAST,EMPTY_FLUID,SHAPE_MULTIFACE,clockwise,direction_name,direction_named,step_x,step_y,step_z}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env}
+import std.env.{args}
+
+pub interface BlockLevel {
+    fn set_block_limited(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32,limit:i32)->bool
+    fn swap_chest_items(mut self,x:i32,y:i32,z:i32,nx:i32,ny:i32,nz:i32)
+}
+fn destroy_block<L:BlockAccess+BlockLevel+RandomSource>(e:Env,level:mut L,x:i32,y:i32,z:i32,drop:bool,breaker:EventSource?,limit:i32)->bool!Thrown {
+    _=(drop,breaker,limit);level.schedule_block(e.facts.ids.air,x,y,z,0,0);panic("empty/destroyed multiface excluded")
+}
+/* EXACT_UPGRADE_SOURCE */
+struct Local {cells:List<u32>; facts:Facts; trace:bool=false}
+fn index(x:i32,y:i32,z:i32)->usize {
+    if x< -16 or x>=32 or z< -16 or z>=32 or y< -64 or y>=320 {panic("unheld coordinate")}
+    return usize.wrap((((z>>4)+1)*3+(x>>4)+1)*98304+(y+64)*256+(z&15)*16+(x&15))
+}
+impl BlockAccess for Local {
+    fn state(self,facts:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown {if y< -64 or y>=320{return facts.ids.void_air_state};return self.cells[index(x,y,z)]}
+    fn schedule_block(mut self,block:u32,x:i32,y:i32,z:i32,delay:i32,priority:i32){_=(self.facts.ids.air_state,block,x,y,z,delay,priority);panic("scheduled block")}
+    fn hive_fire(mut self,facts:Facts,state:u32,x:i32,y:i32,z:i32)!Thrown{_=(self.facts.ids.air_state,facts.ids.air_state,state,x,y,z);panic("hive")}
+    fn schedule_fluid(mut self,fluid:u32,x:i32,y:i32,z:i32){_=(self.facts.ids.air_state,fluid,x,y,z);panic("scheduled fluid")}
+    fn has_block_tick(self,block:u32,x:i32,y:i32,z:i32)->bool{_=(self.facts.ids.air_state,block,x,y,z);panic("tick read")}
+    fn block_entity(mut self,facts:Facts,x:i32,y:i32,z:i32)->String? ! Thrown{_=(self.facts.ids.air_state,facts.ids.air_state,x,y,z);panic("BE read")}
+    fn block_entity_tag(self,x:i32,y:i32,z:i32)->Tag?{_=(self.facts.ids.air_state,x,y,z);panic("BE tag")}
+    fn raw_brightness(self,sky_light:bool,x:i32,y:i32,z:i32)->i32{_=(self.facts.ids.air_state,sky_light,x,y,z);panic("light read")}
+    fn jukebox_song(self,record:Tag)->JukeboxSong?{_=(self.facts.ids.air_state,record.copy());panic("song")}
+    fn open_count(self,x:i32,y:i32,z:i32)->i32{_=(self.facts.ids.air_state,x,y,z);panic("open count")}
+    fn frame_signal(self,x:i32,y:i32,z:i32,dir:i32)->i32?{_=(self.facts.ids.air_state,x,y,z,dir);panic("frame")}
+    fn detector_output(self,x:i32,y:i32,z:i32)->i32{_=(self.facts.ids.air_state,x,y,z);panic("detector")}
+    fn shulker_lid_open(self,x:i32,y:i32,z:i32)->bool{_=(self.facts.ids.air_state,x,y,z);panic("dynamic lid")}
+    fn moving_pieces_at(self,x:i32,y:i32,z:i32)->List<(u32,f64,f64,f64)>?{_=(self.facts.ids.air_state,x,y,z);panic("dynamic piston")}
+}
+impl RandomSource for Local {
+    fn set_seed(mut self,seed:i64){_=(self.facts.ids.air_state,seed);panic("RNG")}
+    fn next_int(mut self)->i32{_=self.facts.ids.air_state;panic("RNG")}
+    fn next_int_below(mut self,bound:i32)->i32{_=(self.facts.ids.air_state,bound);panic("RNG")}
+    fn next_long(mut self)->i64{_=self.facts.ids.air_state;panic("RNG")}
+    fn next_boolean(mut self)->bool{_=self.facts.ids.air_state;panic("RNG")}
+    fn next_float(mut self)->f32{_=self.facts.ids.air_state;panic("RNG")}
+    fn next_double(mut self)->f64{_=self.facts.ids.air_state;panic("RNG")}
+    fn next_gaussian(mut self)->f64{_=self.facts.ids.air_state;panic("RNG")}
+}
+
+impl BlockLevel for Local {
+    fn set_block_limited(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32,limit:i32)->bool {
+        assert(flags==18 and limit==UPDATE_LIMIT and x>=0 and x<16 and z>=0 and z<16)
+        let i=index(x,y,z);let old=self.cells[i]
+        assert(self.facts.shape_kind(self.facts.block(old))==SHAPE_MULTIFACE and self.facts.block(old)==self.facts.block(state))
+        assert(old!=state and not self.facts.has_block_entity(old) and not self.facts.has_block_entity(state))
+        if self.trace {println("W\t{x}\t{y}\t{z}\t{old}\t{state}\t{flags}")}
+        self.cells[i]=state;return true
+    }
+    fn swap_chest_items(mut self,x:i32,y:i32,z:i32,nx:i32,ny:i32,nz:i32){_=(self.facts.ids.air_state,x,y,z,nx,ny,nz);panic("inventory excluded")}
+}
+fn named(f:Facts,name:str)->u32{return f.default_state(f.named_block(String(name))!)}
+fn masked(f:Facts,base:u32,mask:i32)->u32 {
+    var s=f.with_bool(base,"waterlogged",false)!
+    for d in 0..6{s=f.with_bool(s,direction_name(d),mask&(1<<d)!=0)!}
+    return s
+}
+fn put(level:mut Local,x:i32,y:i32,z:i32,state:u32){level.cells[index(x,y,z)]=state}
+fn supports(mask:i32,stone:u32,air:u32)->List<u32>{
+    var out=List<u32>();for d in 0..6{out.push(if mask&(1<<d)!=0{stone}else{air})};return out
+}
+fn set_neighbors(level:mut Local,x:i32,y:i32,z:i32,neighbors:List<u32>){
+    for d in 0..6{put(mut level,x+step_x(d),y+step_y(d),z+step_z(d),neighbors[usize.wrap(d)])}
+}
+fn seed_face(level:mut Local,sites:mut List<(i32,i32,i32)>,x:i32,y:i32,z:i32,state:u32,neighbors:List<u32>){
+    assert(level.cells[index(x,y,z)]==level.facts.ids.air_state)
+    put(mut level,x,y,z,state);set_neighbors(mut level,x,y,z,neighbors)
+    sites.push((x,y,z));println("C\t{x}\t{y}\t{z}\t{state}\t{neighbors[0]}\t{neighbors[1]}\t{neighbors[2]}\t{neighbors[3]}\t{neighbors[4]}\t{neighbors[5]}")
+}
+fn mark(rows:mut List<List<i32>>,x:i32,y:i32,z:i32){rows[usize.wrap((y+64)>>4)].push(((y&15)<<8)|(z<<4)|x)}
+// Empty-face controls take the original update_shape method without
+// invoking destruction. Positive rows take the original upgrade_block.
+fn projected(e:Env,level:mut Local,state:u32,neighbors:List<u32>,retained:bool)->u32{
+    let x=8;let y=0;let z=8
+    put(mut level,x,y,z,state);set_neighbors(mut level,x,y,z,neighbors)
+    if retained{upgrade_block(e,mut level,x,y,z)!;return level.cells[index(x,y,z)]}
+    var now=state
+    for d in [DOWN,UP,NORTH,SOUTH,WEST,EAST]{now=update_shape(e,mut level,now,x,y,z,d,neighbors[usize.wrap(d)])!}
+    return now
+}
+fn low_face(mask:i32)->i32{for d in 0..6{if mask&(1<<d)!=0{return d}};panic("empty mask")}
+fn pair_neighbors(face:i32,material:u32,stone:u32,air:u32)->List<u32>{
+    var n=supports(1<<((face+1)%6),stone,air);n[usize.wrap(face)]=material;return n
+}
+fn main(){
+    let argv=args();var logs=List<Entry>();let jar=vanilla_jar(argv[0].copy())!
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)??panic("registries")
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let fluids=regs.builtin[regs.find_builtin(String("fluid"))!].copy()
+    let biomes=regs.synced[regs.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let count=u32.wrap(blocks.entries.len());let f=Facts.new(blocks,fluids,BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len())))!
+    let e=Env {facts:f.copy(),ctx:GenContext {min_y:-64,depth:384,sea:63},sky_light:true,gen_depth:384}
+    let stone=named(f,"stone");let air=f.ids.air_state;println("T\t{stone}\t{air}")
+    let slab=named(f,"stone_slab")
+    let materials:List<u32>=[named(f,"oak_leaves"),f.with_name(slab,"type","top")!,f.with_name(slab,"type","bottom")!,named(f,"glass"),stone,air]
+    var owners=List<u32>()
+    for block in 0u32..count{if f.shape_kind(block)==SHAPE_MULTIFACE{owners.push(f.default_state(block))}}
+    assert(owners.len()==3)
+    var local=Local{cells:[air;9usize*98304],facts:f.copy()}
+    for base in owners{
+        for mask in 0..64{for support in 0..64{
+            let state=masked(f,base,mask);let neighbors=supports(support,stone,air)
+            let next=projected(e,mut local,state,neighbors,mask&support!=0)
+            assert((next==air)==(mask&support==0))
+            println("N\t{mask}\t{support}\t{state}\t{next}")
+        }}
+        for face in 0..6{for material in materials{
+            let state=masked(f,base,(1<<face)|(1<<((face+1)%6)))
+            let neighbors=pair_neighbors(face,material,stone,air)
+            let next=projected(e,mut local,state,neighbors,true)
+            println("P\t{face}\t{material}\t{state}\t{next}")
+        }}
+    }
+    let columns=[2,6,10,13]
+    var level=Local{cells:[air;9usize*98304],facts:f.copy(),trace:true}
+    var rows=List<List<i32>>();for _ in 0..24{rows.push([])}
+    var sites=List<(i32,i32,i32)>();var i=0i32
+    for base in owners{
+        for mask in 1..64{for scene in 0..2{
+            let x=columns[usize.wrap(i%4)];let z=columns[usize.wrap((i/4)%4)];let y=-48+4*(i/16)
+            let support=if scene==0{63}else{1<<low_face(mask)}
+            seed_face(mut level,mut sites,x,y,z,masked(f,base,mask),supports(support,stone,air));mark(mut rows,x,y,z)
+            if i%5==0{mark(mut rows,x,y,z)};i+=1
+        }}
+        for face in 0..6{for j in 0usize..4{
+            let x=columns[usize.wrap(i%4)];let z=columns[usize.wrap((i/4)%4)];let y=-48+4*(i/16)
+            let state=masked(f,base,(1<<face)|(1<<((face+1)%6)))
+            seed_face(mut level,mut sites,x,y,z,state,pair_neighbors(face,materials[j],stone,air));mark(mut rows,x,y,z)
+            if i%5==0{mark(mut rows,x,y,z)};i+=1
+        }}
+    }
+    assert(i==450)
+    let sides:List<(i32,i32,i32)>=[(6,0,NORTH),(15,0,EAST),(15,6,EAST),(15,15,SOUTH),(6,15,SOUTH),(0,15,WEST),(0,6,WEST),(0,0,NORTH)]
+    for s in 0usize..8{
+        let (x,z,face)=sides[s];let y=180+i32.wrap(s)*4
+        seed_face(mut level,mut sites,x,y,z,masked(f,owners[s%3],63),supports(1<<face,stone,air))
+    }
+    var indices=List<List<i32>?>()
+    for s in 0usize..24{
+        let marks=rows[s].copy();for offset in marks{println("I\t{s}\t{offset}")}
+        indices.push(if marks.is_empty(){none}else{some(marks.copy())})
+    }
+    let upgrade=Upgrade{indices:indices,sides:255u8,neighbor_block_ticks:[],neighbor_fluid_ticks:[]}
+    upgrade_chunk(e,mut level,0,0,-64,384,upgrade)!
+    for (x,y,z) in sites{println("Q\t{x}\t{y}\t{z}\t{level.cells[index(x,y,z)]}")}
+}
