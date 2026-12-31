@@ -157,6 +157,7 @@ public final class StockResidentPrimaryMeleeTcpTest {
             var cow=disk.read(column).entities().stream().filter(m->COW.equals(calcite.game.EntityUuids.read(m.children().get("UUID")))).findFirst().orElseThrow();
             eq(new FloatTag(4),cow.children().get("Health"));eq(B.id(),calcite.game.EntityUuids.read(cow.children().get("last_hurt_by_player")));
             var source=saves.load(B.id()).orElseThrow().data();var target=saves.load(A.id()).orElseThrow().data();
+            eq(new ShortTag((short)-20),source.children().get("Fire"));eq(new ShortTag((short)-20),target.children().get("Fire"));
             eq(new FloatTag(20),target.children().get("Health"));
             eq(new FloatTag(.1F),source.children().get("foodExhaustionLevel"));
             var slots=(ListTag)source.children().get("Inventory");

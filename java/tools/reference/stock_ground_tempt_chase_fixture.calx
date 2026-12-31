@@ -1,0 +1,128 @@
+module test.stock_ground_tempt_chase_fixture
+import std.env.{args}
+import std.fs.{read}
+
+import random.legacy.{LegacyRandom}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry, Tag}
+import resources.identifier.{Identifier}
+import world.chunk.{BlockStates}
+import world.collision.{Aabb, CollisionBlocks}
+import world.entity_facts.{path_block_tag_blocks, path_block_tag_names, path_fluid_tag_fluids, path_fluid_tag_names}
+import world.movement.{MovementStates}
+import world.navigation.{NavFacts, Navigation, Walker, NavLevel, SentBlock}
+import world.living.{LivingFacts}
+import world.paths.{PathTypeCache}
+import worldgen.facts.{Facts}
+
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+// The block facts, from the built-in block and fluid registries (5 and 2), with the tags
+// `getPathTypeFromState` reads and `#entity_floatable`, as vanilla's data has them.
+fn facts() -> Facts {
+    var blocks = Registry.new(full("block"), false)
+    for e in builtin_entries(5) {
+        blocks.add(full(e), none)
+    }
+    let names = path_block_tag_names()
+    let held = path_block_tag_blocks()
+    for i in 0..names.len() {
+        blocks.tags.push(Tag { name: full(names[i].copy()), values: held[i].copy() })
+    }
+    var fluids = Registry.new(full("fluid"), false)
+    for e in builtin_entries(2) {
+        fluids.add(full(e), none)
+    }
+    let fluid_names = path_fluid_tag_names()
+    let fluid_held = path_fluid_tag_fluids()
+    for i in 0..fluid_names.len() {
+        fluids.tags.push(Tag { name: full(fluid_names[i].copy()), values: fluid_held[i].copy() })
+    }
+    fluids.tags.push(Tag { name: full("entity_floatable"), values: [1] })
+    return match Facts.new(blocks, fluids, BlockStates.new([1], [1], 1)) {
+        ok(f) => f,
+        err(e) => panic("the block facts: {e}"),
+    }
+}
+
+fn default_of(f: Facts, name: str) -> u32 {
+    let b = f.block_named(String(name)) else panic("no block {name}")
+    return f.default_state(b)
+}
+
+
+
+struct Ground{stone:u32;mode:i32;time:i64}
+impl CollisionBlocks for Ground {
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        return some(if y==63 or (self.mode==1 and x==11 and z>=5 and z<=11 and y>=64 and y<=66){self.stone}else{0u32})
+    }
+}
+impl NavLevel for Ground {
+    fn level_time(self)->i64{return self.time}
+    fn top_y(self)->i32{return 319}
+    fn sent_first(self)->u64{return 0}
+    fn sent_total(self)->u64{return 0}
+    fn sent_at(self,i:u64)->SentBlock{return SentBlock{x:i32.wrap(i),y:0,z:0,old:0,now:0}}
+}
+struct Row{mode:i32;turn:i32;time:i64;xb:u64;yb:u64;zb:u64;ground:bool;command:i32;tx:u64;ty:u64;tz:u64}
+fn observations()->List<Row>{
+    let a=args()
+    let text=String.from_utf8(read(a[0].copy())!)!
+    var out=List<Row>()
+    for line in text.split("\n"){
+        if line.is_empty(){continue}
+        let fields=line.split(" ")
+        let pos=fields[3].split(",")
+        let target=fields[6].split(",")
+        out.push(Row{mode:i32.parse(fields[0])!,turn:i32.parse(fields[1])!,time:i64.parse(fields[2])!,
+            xb:u64.parse(pos[0])!,yb:u64.parse(pos[1])!,zb:u64.parse(pos[2])!,ground:fields[4]=="true",
+            command:i32.parse(fields[5])!,tx:u64.parse(target[0])!,ty:u64.parse(target[1])!,tz:u64.parse(target[2])!})
+    }
+    return out
+}
+fn triple(x:f64,y:f64,z:f64)->String{return "{x.to_bits()},{y.to_bits()},{z.to_bits()}"}
+fn cell(at:(i32,i32,i32)?)->String{if let (x,y,z)=at{return "{x},{y},{z}"}
+    return String("-")}
+pub fn main(){
+    let f=facts();let m=MovementStates.new(f);let lf=LivingFacts.new(f);let stone=default_of(f,"minecraft:stone")
+    var mode=-1
+    var nav=Navigation.new(16.0);nav.can_float=true
+    var random=LegacyRandom.new(69);var cache=PathTypeCache.new();var speed=0.0f32
+    for row in observations(){
+        if mode!=row.mode{mode=row.mode;nav=Navigation.new(16.0);nav.can_float=true;cache=PathTypeCache.new();speed=0.0f32}
+        let (x,y,z)=(f64.from_bits(row.xb),f64.from_bits(row.yb),f64.from_bits(row.zb))
+        let (tx,ty,tz)=(f64.from_bits(row.tx),f64.from_bits(row.ty),f64.from_bits(row.tz))
+        let (width,height,base,modifier)=if mode<=1{(0.9f32,0.9f32,0.25,1.2)}else if mode==2{(0.9f32,1.3f32,f64(0.23f32),1.1)}else{(0.4f32,0.7f32,0.25,1.0)}
+        let half=f64(width)/2.0
+        let bounds=Aabb{min_x:x-half,min_y:y,min_z:z-half,max_x:x+half,max_y:y+f64(height),max_z:z+half}
+        let w=Walker{x:x,y:y,z:z,bounds:bounds,width:width,height:height,eyes:1.3f32,on_ground:row.ground,in_liquid:false,floating:false,fall:0.0,step:0.6f32,speed:speed,follow_range:16.0,movement_speed:base}
+        let nf=NavFacts{min_y:-64,top_y:319,time:row.time,floatable:2u32}
+        let blocks=Ground{stone:stone,mode:mode,time:row.time}
+        if row.command==1{_=nav.move_to_entity(lf,f,nf,m,blocks,mut cache,mut random,w,tx,ty,tz,modifier)}
+        else if row.command==2{nav.stop()}
+        var wanted=String("-")
+        if let (ax,ay,az,mod)=nav.tick(lf,f,nf,m,blocks,mut cache,mut random,w){
+            wanted=triple(ax,ay,az)
+            let (dx,dy,dz)=(ax-x,ay-y,az-z)
+            // MoveControl's speed register is the next navigation tick's
+            // input. Position itself remains the actual physical observation.
+            if dx*dx+dy*dy+dz*dz>=f64(2.5000003e-7f32){speed=f32.nearest(mod*base)}
+        }
+        let id=if let n=nav.path_id(){"{n}"}else{String("-")}
+        var remaining=String("")
+        if let p=nav.path{
+            for i in nav.next..p.nodes.len(){
+                if not remaining.is_empty(){remaining.push_str(";")}
+                let n=p.nodes[i];remaining.push_str("{n.x},{n.y},{n.z}")
+            }
+        }
+        if remaining.is_empty(){remaining=String("-")}
+        println("{row.mode} {row.turn} {row.time} {triple(x,y,z)} {row.ground} {row.command} {triple(tx,ty,tz)} {nav.next} {nav.stuck_countdown()} {nav.stuck} {nav.is_done()} {nav.paths_made()} {id} {cell(nav.target_block())} {nav.max_distance_to_waypoint().to_bits()} {speed.to_bits()} {wanted} {remaining}")
+    }
+}

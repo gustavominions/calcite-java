@@ -2377,13 +2377,42 @@ final class LiveResidentMobs {
     }
     private static void retireGroundFollow(Mob m){m.groundFollow=null;m.groundFollowFence=null;retireGroundMotion(m);}
     private boolean groundFollowBody(Mob m){
-        return (m.name.equals("minecraft:cow")||m.name.equals("minecraft:mooshroom"))
-                &&m.growth!=null&&m.growth.age()==0&&m.growth.inLove()==0&&m.panicTicks==0
+        // Same ordinary TemptGoal/GroundPathNavigation owner for the
+        // remaining stock farm species. Pig riding, chicken jockeys and
+        // nonstock movement attributes cannot use the detached receipt.
+        boolean eligible=switch(m.name){
+            case "minecraft:cow","minecraft:mooshroom" -> true;
+            case "minecraft:pig","minecraft:sheep","minecraft:chicken" -> {
+                var fields=m.original.children();
+                yield !m.jockey&&!fields.containsKey("Saddle")&&!fields.containsKey("saddle")
+                        &&!fields.containsKey("saddle_item")&&!fields.containsKey("boost_time")
+                        &&plainLifecycle(fields)&&m.equipment.isEmpty();
+            }
+            default -> false;
+        };
+        return eligible&&m.growth!=null&&m.growth.age()==0&&m.growth.inLove()==0&&m.panicTicks==0
                 &&m.followRange==16&&!m.noAi()&&m.health==m.type.health()&&m.fireTicks==0
                 &&m.air==300&&m.frozenTicks==0&&m.impulse==null&&m.lastLivingAttacker==null&&m.lastPlayer==null
                 &&m.stuck==LiveItemEntities.ResidentStuck.NONE&&!m.pendingLidMove&&knownCarryPeer(m)
                 &&!world.residentInWater(m.box())&&!world.residentInLava(m.box())
                 &&world.fluid(m.pos)==LiveItemEntities.Fluid.NONE;
+    }
+    // Native registerGoals supplies these distinct stock modifiers;
+    // the speed register is the stock attribute, not legacy steering.
+    private static double groundTemptModifier(Mob m){
+        return switch(m.name){
+            case "minecraft:pig" -> 1.2;
+            case "minecraft:sheep" -> 1.1;
+            case "minecraft:chicken" -> 1.0;
+            default -> 1.25;
+        };
+    }
+    private static double groundTemptBase(Mob m){
+        return switch(m.name){
+            case "minecraft:pig","minecraft:chicken" -> .25;
+            case "minecraft:sheep" -> (double).23F;
+            default -> .2;
+        };
     }
     private boolean requestGroundFollow(Mob m,Vec3 target){
         if(m.groundFollow==null){
@@ -2405,8 +2434,8 @@ final class LiveResidentMobs {
                 if(nativePath==null){retireGroundFollow(m);return false;}
                 var fence=world.nativeGroundFollowFence(m.pos);
                 if(fence==null){retireGroundFollow(m);return false;}
-                m.groundFollowFence=fence;nav.request(nativePath,m.pos,1.25);
-            }else nav.request(null,m.pos,1.25);
+                m.groundFollowFence=fence;nav.request(nativePath,m.pos,groundTemptModifier(m));
+            }else nav.request(null,m.pos,groundTemptModifier(m));
         }
         m.nativeGroundEntityPath=true;m.stockEntityPath=true;
         return true;
@@ -2419,11 +2448,10 @@ final class LiveResidentMobs {
             Double y=world.nativeGroundFollowY(wanted,(float)m.height());if(y==null)return false;
             candidate.groundedWanted(y);
         }
-        // Native Cow/ordinary Mooshroom stock movement_speed base 0.2,
-        // TemptGoal modifier 1.25. Track MoveControl's logical speed for
-        // the next native stuck/timeout check. General locomotion's
-        // existing movement, collision and publication owner stays intact.
-        candidate.controls(m.pos,.2);m.groundFollow=candidate;
+        // Track MoveControl's source stock species speed for the
+        // next native stuck/timeout check. The existing actual movement,
+        // collision and publication owner stays intact.
+        candidate.controls(m.pos,groundTemptBase(m));m.groundFollow=candidate;
         candidate.publishRemaining(m.path);m.pathTarget=candidate.target();
         m.nativeGroundEntityPath=true;m.stockEntityPath=true;
         m.groundMotionEntryYaw=m.yaw;
