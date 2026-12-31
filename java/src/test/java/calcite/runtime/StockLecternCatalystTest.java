@@ -93,8 +93,28 @@ public final class StockLecternCatalystTest {
     private static int output(LivePlayWorld world){
         return ((IntTag)world.blockEntity(C).orElseThrow().children().get("OutputSignal")).value();
     }
+    private record NativeComparator(int initialOutput,int finalOutput,long due,int priority){}
+    private static NativeComparator nativeComparator()throws IOException{
+        List<String> rows;
+        try(var in=Objects.requireNonNull(StockLecternCatalystTest.class.getResourceAsStream("stock-lectern-recheck-native.tsv"));
+            var reader=new java.io.BufferedReader(new java.io.InputStreamReader(in,java.nio.charset.StandardCharsets.US_ASCII))){rows=reader.lines().toList();}
+        check(rows.equals(List.of(
+                "support|"+state("stone")+"|true|"+R.blockType(COMP),
+                "refresh|1|4|true|-1|0|O:4,W:"+comparator(true)+":2,F:5:6:7,A:5",
+                "recheck|3|4|true|5|0|N:6:6:7,Q:2:0:5,N:6:6:7,Q:2:0:5",
+                "refresh|5|15|true|-1|0|O:15,F:5:6:7,A:5",
+                "collected|6|15|true|-1|0|N:6:6:7",
+                "invalid|false")),"exact native ordinary support/notification/comparator source rows "+rows);
+        var first=rows.get(1).split("[|]");var queued=rows.get(2).split("[|]");var last=rows.get(3).split("[|]");
+        return new NativeComparator(Integer.parseInt(first[2]),Integer.parseInt(last[2]),Long.parseLong(queued[4]),Integer.parseInt(queued[5]));
+    }
     public static void main(String[] args)throws Exception{
-        table();var dir=Files.createTempDirectory("lectern-catalyst-owner");var disk=new Columns(dir);
+        table();var nativeComparator=nativeComparator();
+        String asset=System.getenv("CALCITE_TEST_FEATURE_FACTS");
+        if(asset==null||asset.isBlank())asset=Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_PLAY_ASSETS"),"pinned stock feature facts")).resolve("features.gz").toString();
+        var facts=StockFluidFacts.open(Path.of(asset));
+        check(facts.rigidSupport(state("stone"),Direction.UP.ordinal())&&!facts.rigidSupport(0,Direction.UP.ordinal()),"native ordinary stone/air rigid support");
+        var dir=Files.createTempDirectory("lectern-catalyst-owner");var disk=new Columns(dir);
         var age=new AtomicLong();var edits=new ArrayList<Edit>();var effects=new AtomicInteger();
         try{
             for(int pass=0;pass<2;pass++){
@@ -112,21 +132,30 @@ public final class StockLecternCatalystTest {
                     var world=new LivePlayWorld(level,false,e->{
                         if(e.block()==null)return;
                         var p=calcite.world.BlockPos.unpack(e.block().packedPosition());
-                        edits.add(new Edit(new BlockPos(p.x(),p.y(),p.z()),e.block().stateId()));
+                        var at=new BlockPos(p.x(),p.y(),p.z());
+                        edits.add(new Edit(at,e.block().stateId()));
+                        if(at.equals(C))check(wref[0].updateFlags()==2,"native comparator powered-state publication flags");
                         bref[0].changed(e,wref[0].updateFlags());
                     });wref[0]=world;world.bind(sim);
-                    var fluids=new LiveFluidWorld(world,MovementShapeCatalog.builtin(),new LiveFluidWorld.Effects(){
+                    var localEffects=new LiveFluidWorld.Effects(){
                         public void destroyWithDrops(BlockPos p,int n){effects.incrementAndGet();}
                         public void event(BlockPos p,int id,int data){effects.incrementAndGet();}
                         public void sound(BlockPos p,String id){effects.incrementAndGet();}
                         public void blockChanged(BlockPos p){effects.incrementAndGet();}
-                    },new RandomGenerator(){public long nextLong(){throw new AssertionError("no source draws");}},1,2,false,false,false);
+                    };
+                    var noDraw=new RandomGenerator(){public long nextLong(){throw new AssertionError("no source draws");}};
+                    var unknown=new LiveFluidWorld(world,MovementShapeCatalog.builtin(),localEffects,noDraw,1,2,false,false,false);
+                    var unknownBlocks=new LiveBlockUpdates(world,n->R.blockStates().decode(new StringTag(n)),unknown,512);
+                    check(unknown.rigidSupport(C.offset(0,-1,0),world.state(C.offset(0,-1,0)).orElseThrow())==-1,"unproved support stays UNKNOWN");
+                    var fluids=new LiveFluidWorld(world,MovementShapeCatalog.builtin(),facts,localEffects,noDraw,1,2,false,false,false);
+                    check(fluids.rigidSupport(C.offset(0,-1,0),world.state(C.offset(0,-1,0)).orElseThrow())==1,"physical native rigid support");
                     var blocks=new LiveBlockUpdates(world,n->R.blockStates().decode(new StringTag(n)),fluids,512);
                     bref[0]=blocks;sim.bindRandomTicks(()->0,new Random(0));sim.tickAt(false,age.get(),0);
                     check(level.blocksTicking(CENTER),"held ticking column");directions(blocks);
                     if(pass==0){
                         age.set(1);sim.tickAt(true,age.get(),0);
                         check(output(world)==4&&world.state(C).orElseThrow()==comparator(true),"real comparator from page 1 of 5");
+                        check(output(world)==nativeComparator.initialOutput(),"actual first native comparator output");
                         check(world.state(P).orElseThrow()==lectern("east",true,true)&&world.state(K).orElseThrow()==catalyst(true),"later scheduled blocks not due");
                         check(world.blockEntity(P).orElseThrow().equals(LECTERN_ROW),"lectern content unchanged");
                         check(edits.equals(List.of(new Edit(C,comparator(true)))),"first actual comparator publication");
@@ -138,10 +167,26 @@ public final class StockLecternCatalystTest {
                         check(world.state(K).orElseThrow()==catalyst(false)&&world.blockEntity(K).orElseThrow().equals(CATALYST_ROW),"catalyst cursors intact");
                         // The existing local block-entity owner can update a held saved page;
                         // no menu or player ingress is introduced by this test.
-                        check(world.blockEntityField(P,"Page",new IntTag(4)),"real saved page edit");blocks.analogChanged(P);
+                        check(world.blockEntityField(P,"Page",new IntTag(4)),"real saved page edit");
+                        check(!world.willBlockTickThisTick(COMP,C),"ordinary comparator not in collected batch");
+                        // The exact former incomplete fixture must still refuse
+                        // the receiver; never turn UNKNOWN support into a guess.
+                        unknownBlocks.analogChanged(P);
+                        check(!world.hasBlockTick(COMP,C)&&output(world)==4,"UNKNOWN support cannot schedule the comparator");
+                        blocks.analogChanged(P);
                         check(world.hasBlockTick(COMP,C),"ordinary comparator recheck");
+                        blocks.analogChanged(P); // same pending key must not create a second tick or change delay
+                        sim.checkpoint(3);
+                        var intermediate=disk.read(CENTER).orElseThrow();var pending=TICKS.read(CENTER,intermediate.tag());
+                        check(pending.blocks().contains(new Saved(COMP,C,(int)(nativeComparator.due()-age.get()),nativeComparator.priority())),"native physical comparator delay/priority");
+                        check(pending.blocks().size()==2&&pending.blocks().contains(new Saved(COMP,C,2,0))&&
+                                pending.blocks().contains(new Saved(LAMP_KIND,LAMP,3,0))&&pending.fluids().isEmpty(),"physical page recheck and existing lamp queue");
+                        var intermediateRows=(ListTag)intermediate.tag().children().get("block_entities");
+                        check(((CompoundTag)intermediateRows.elements().get(0)).children().get("Page").equals(new IntTag(4))&&
+                                ((CompoundTag)intermediateRows.elements().get(2)).children().get("OutputSignal").equals(new IntTag(4)),"physical page saved before comparator due");
                         age.set(5);sim.tickAt(true,age.get(),0);
                         check(output(world)==15&&world.state(C).orElseThrow()==comparator(true)&&world.state(LAMP).orElseThrow()==lamp(true),"last page output, lamp still pending");
+                        check(output(world)==nativeComparator.finalOutput(),"actual final native comparator output");
                         age.set(6);sim.tickAt(true,age.get(),0);
                         check(world.state(LAMP).orElseThrow()==lamp(false),"real below-neighbor lamp release");
                         check(edits.equals(List.of(new Edit(C,comparator(true)),new Edit(P,lectern("east",true,false)),new Edit(K,catalyst(false)),new Edit(LAMP,lamp(false)))),"ordered real publications "+edits);
@@ -157,7 +202,7 @@ public final class StockLecternCatalystTest {
                 check(rows.elements().equals(List.of(finalLectern,CATALYST_ROW,finalComp)),"physical saved book, catalyst and comparator rows");
             }
         }finally{try(var files=Files.walk(dir)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(file);}}
-        System.out.println("stock lectern/catalyst: 11110 source float page outputs, 192 directional strengths, actual comparator 4→15, lectern below-neighbor lamp and bloom release, physical Anvil queues/rows");
+        System.out.println("stock lectern/catalyst: 11110 source float page outputs, 192 directional strengths, actual comparator 4→15, lectern below-neighbor lamp and bloom release, physical Anvil queues/rows, native actual comparator notification and UNKNOWN support refusal");
     }
     private static final class Columns implements TicketedStockChunks.Storage {
         private final Path dir;

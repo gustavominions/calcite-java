@@ -1,0 +1,151 @@
+/// Native ordinary lectern comparator notification/check/refresh, held local trace adapter.
+module stock_lectern_recheck_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts,UP,NEIGH_DIODE,SIGNAL_COMPARATOR,SIGNAL_REPEATER,clockwise,horizontal,opposite,step_x,step_y,step_z}
+import world.blocks.{STATE_COUNT}
+import worldgen.interval.{Thrown}
+import worldgen.access.{BlockAccess}
+import worldgen.signals.{comparator_output,control_input,redstone_conductor_at,repeater_locked,signal}
+import worldgen.survive.{diode_survives,facing_of}
+import world.analog_output.{BLOCK_ENTITY_WAITING,LOOT_TO_COME,analog_output}
+import world.callbacks.{BLOCK_CONTAINER}
+import world.orientation.{Orientation}
+import world.pos.{BlockPos}
+import nbt.tag.{Tag}
+import registry.songs.{JukeboxSong}
+import std.env.{args}
+
+const UPDATE_LIMIT:i32=512
+const EXTREMELY_HIGH:i32=-3
+const VERY_HIGH:i32=-2
+const HIGH:i32=-1
+const NORMAL:i32=0
+interface BlockLevel{
+    type NoticeLevel
+    fn will_tick_this_tick(mut self,block:u32,x:i32,y:i32,z:i32)->bool
+    fn promote_block_entity(mut self,x:i32,y:i32,z:i32)->bool
+    fn unpack_cart_loot(mut self,f:Facts,id:i32)! Thrown
+    fn unpack_container_loot(mut self,f:Facts,x:i32,y:i32,z:i32)! Thrown
+    fn set_comparator_output(mut self,x:i32,y:i32,z:i32,output:i32)
+    fn set_block_limited(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32,limit:i32)->bool
+    fn has_nearby_comparator(self,x:i32,y:i32,z:i32)->bool
+    fn is_loaded(self,x:i32,y:i32,z:i32)->bool
+    fn container_changed(mut self,f:Facts,state:u32,x:i32,y:i32,z:i32,source:u32,from:(i32,i32,i32))
+    fn initial_orientation(mut self,front:i32?,up:i32?)->Orientation?
+    fn neighbour_changed_as_with_notice<F:FnMut(Self.NoticeLevel)>(mut self,state:u32,x:i32,y:i32,z:i32,source:u32,origin:BlockPos,moved:bool,o:Orientation?,notify:F)
+    fn neighbour_changed_oriented_with_notice<F:FnMut(Self.NoticeLevel)>(mut self,x:i32,y:i32,z:i32,source:u32,origin:BlockPos,o:Orientation?,notify:F)
+    fn update_neighbours_except_with_notice<F:FnMut(Self.NoticeLevel)>(mut self,x:i32,y:i32,z:i32,source:u32,skip:i32,o:Orientation?,notify:F,origin:i64?)
+}
+@NATIVE_COMPARATOR_FUNCTIONS@
+@NATIVE_NOTIFY_FUNCTIONS@
+fn native_receiver<L:BlockAccess+BlockLevel>(f:Facts,level:mut L,state:u32,x:i32,y:i32,z:i32)! Thrown {
+    let block=f.block(state)
+    let nk=f.neighbour_kind(block)
+@NATIVE_DIODE_POSITIVE@
+        panic("invalid support/drop owner outside fixture")
+    }
+    panic("non-diode receiver")
+}
+struct Fixture{
+    facts:Shared<Facts>
+    lectern:u32
+    comp:u32
+    stone:u32
+    air:u32
+    lectern_row:Tag
+    comp_row:Tag
+    time:i64=0
+    due:i64=-1
+    priority:i32=0
+    running:bool=false
+    trace:List<String>=List<String>()
+    forbidden:i32=0
+    checks:i32=0
+}
+impl BlockAccess for Fixture{
+    fn state(self,facts:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown{
+        _=facts
+        if (x,y,z)==(7,6,7){return self.lectern}
+        if (x,y,z)==(6,6,7){return self.comp}
+        if (x,y,z)==(7,5,7) or (x,y,z)==(6,5,7){return self.stone}
+        return self.air
+    }
+    fn schedule_block(mut self,block:u32,x:i32,y:i32,z:i32,delay:i32,priority:i32){
+        assert((x,y,z)==(6,6,7) and self.facts.value.block(self.comp)==block)
+        self.trace.push("Q:{delay}:{priority}:{self.time+i64(delay)}")
+        if self.due<0{self.due=self.time+i64(delay);self.priority=priority}
+    }
+    fn hive_fire(mut self,facts:Facts,state:u32,x:i32,y:i32,z:i32)! Thrown{_=facts;_=state;_=x+y+z;self.forbidden+=1;panic("hive")}
+    fn schedule_fluid(mut self,fluid:u32,x:i32,y:i32,z:i32){_=fluid;_=x+y+z;self.forbidden+=1;panic("fluid")}
+    fn has_block_tick(self,block:u32,x:i32,y:i32,z:i32)->bool{return (x,y,z)==(6,6,7) and block==self.facts.value.block(self.comp) and self.due>=0}
+    fn block_entity(mut self,facts:Facts,x:i32,y:i32,z:i32)->String? ! Thrown{_=facts;_=x+y+z;self.forbidden+=1;panic("creation")}
+    fn block_entity_tag(self,x:i32,y:i32,z:i32)->Tag?{if (x,y,z)==(7,6,7){return some(self.lectern_row.copy())};if (x,y,z)==(6,6,7){return some(self.comp_row.copy())};return none}
+    fn raw_brightness(self,sky_light:bool,x:i32,y:i32,z:i32)->i32{_=sky_light;_=x+y+z;_=self.forbidden;panic("brightness")}
+    fn jukebox_song(self,record:Tag)->JukeboxSong?{_=record;_=self.forbidden;panic("jukebox")}
+    fn open_count(self,x:i32,y:i32,z:i32)->i32{_=x+y+z;_=self.forbidden;panic("open count")}
+    fn frame_signal(self,x:i32,y:i32,z:i32,dir:i32)->i32?{_=x+y+z+dir;_=self.forbidden;return none}
+    fn detector_output(self,x:i32,y:i32,z:i32)->i32{_=x+y+z;_=self.forbidden;panic("detector")}
+}
+impl BlockLevel for Fixture{
+    type NoticeLevel=Fixture
+    fn will_tick_this_tick(mut self,block:u32,x:i32,y:i32,z:i32)->bool{
+        assert((x,y,z)==(6,6,7) and block==self.facts.value.block(self.comp));self.checks+=1;return self.running
+    }
+    fn promote_block_entity(mut self,x:i32,y:i32,z:i32)->bool{_=x+y+z;self.forbidden+=1;panic("waiting entity")}
+    fn unpack_cart_loot(mut self,f:Facts,id:i32)! Thrown{_=f;_=id;self.forbidden+=1;panic("cart loot")}
+    fn unpack_container_loot(mut self,f:Facts,x:i32,y:i32,z:i32)! Thrown{_=f;_=x+y+z;self.forbidden+=1;panic("container loot")}
+    fn set_comparator_output(mut self,x:i32,y:i32,z:i32,output:i32){
+        assert((x,y,z)==(6,6,7));let Tag.Compound(m)=mut self.comp_row else panic("comparator row");m.insert("OutputSignal",Tag.Int(output));self.trace.push("O:{output}")
+    }
+    fn set_block_limited(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32,limit:i32)->bool{
+        assert((x,y,z)==(6,6,7) and flags==2 and limit==512 and self.facts.value.block(state)==self.facts.value.block(self.comp));self.comp=state;self.trace.push("W:{state}:{flags}");return true
+    }
+    fn has_nearby_comparator(self,x:i32,y:i32,z:i32)->bool{_=self.comp;return (x,y,z)==(7,6,7)}
+    fn is_loaded(self,x:i32,y:i32,z:i32)->bool{_=self.comp;return x>>4==0 and z>>4==0 and y>=0 and y<32}
+    fn container_changed(mut self,f:Facts,state:u32,x:i32,y:i32,z:i32,source:u32,from:(i32,i32,i32)){_=f;_=state;_=x+y+z;_=source;_=from;self.forbidden+=1;panic("custom callback")}
+    fn initial_orientation(mut self,front:i32?,up:i32?)->Orientation?{_=front;_=up;self.checks+=1;return none}
+    fn neighbour_changed_as_with_notice<F:FnMut(Fixture)>(mut self,state:u32,x:i32,y:i32,z:i32,source:u32,origin:BlockPos,moved:bool,o:Orientation?,notify:F){
+        _=notify;assert((x,y,z)==(6,6,7) and origin.x==7 and origin.y==6 and origin.z==7 and not moved and o==none)
+        assert(source==self.facts.value.block(self.lectern));self.trace.push("N:{x}:{y}:{z}")
+        let shared=self.facts.copy();native_receiver(shared.value,mut self,state,x,y,z)!
+    }
+    fn neighbour_changed_oriented_with_notice<F:FnMut(Fixture)>(mut self,x:i32,y:i32,z:i32,source:u32,origin:BlockPos,o:Orientation?,notify:F){
+        _=notify;assert((x,y,z)==(5,6,7) and origin.x==6 and origin.y==6 and origin.z==7 and o==none and source==self.facts.value.block(self.comp));self.trace.push("F:{x}:{y}:{z}")
+    }
+    fn update_neighbours_except_with_notice<F:FnMut(Fixture)>(mut self,x:i32,y:i32,z:i32,source:u32,skip:i32,o:Orientation?,notify:F,origin:i64?){
+        _=notify;assert((x,y,z)==(5,6,7) and source==self.facts.value.block(self.comp) and o==none and origin!=none);self.trace.push("A:{skip}")
+    }
+}
+fn rows()->(Tag,Tag){
+    var pages=List<Tag>();for i in 0..5{pages.push(Tag.Str("page {i}"))}
+    var content=JavaHashMap<String,Tag>();content.insert("pages",Tag.List(pages))
+    var patch=JavaHashMap<String,Tag>();patch.insert("minecraft:writable_book_content",Tag.Compound(content))
+    var book=JavaHashMap<String,Tag>();book.insert("id",Tag.Str("minecraft:writable_book"));book.insert("count",Tag.Int(1));book.insert("components",Tag.Compound(patch))
+    var lectern=JavaHashMap<String,Tag>();lectern.insert("id",Tag.Str("minecraft:lectern"));lectern.insert("Book",Tag.Compound(book));lectern.insert("Page",Tag.Int(1))
+    var comp=JavaHashMap<String,Tag>();comp.insert("id",Tag.Str("minecraft:comparator"));comp.insert("OutputSignal",Tag.Int(0))
+    return (Tag.Compound(lectern),Tag.Compound(comp))
+}
+fn set_page(level:mut Fixture,page:i32){let Tag.Compound(m)=mut level.lectern_row else panic("lectern");m.insert("Page",Tag.Int(page))}
+fn show(f:Facts,level:Fixture,label:str){
+    println("{label}|{level.time}|{comparator_output(level,6,6,7)}|{f.get_bool(level.comp,"powered")}|{level.due}|{level.priority}|{level.trace.join(",")}")
+}
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!;var logs=List<Entry>();let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)!
+    let f=Facts.new(regs.builtin[regs.find_builtin(String("block"))!].copy(),regs.builtin[regs.find_builtin(String("fluid"))!].copy(),BlockStates.new([1],[1],1))!
+    var lectern=f.default_state(f.named_block(String("lectern"))!);lectern=f.with_name(lectern,"facing","east")!;lectern=f.with_bool(f.with_bool(lectern,"has_book",true)!,"powered",true)!
+    var comp=f.default_state(f.named_block(String("comparator"))!);comp=f.with_name(f.with_name(comp,"facing","east")!,"mode","compare")!;comp=f.with_bool(comp,"powered",false)!
+    let stone=f.default_state(f.named_block(String("stone"))!);let air=f.ids.air_state
+    let (lrow,crow)=rows();var level=Fixture{facts:Shared(f.copy()),lectern:lectern,comp:comp,stone:stone,air:air,lectern_row:lrow,comp_row:crow}
+    println("support|{stone}|{diode_survives(f,level,6,6,7)!}|{f.block(comp)}")
+    level.time=1;let start_comp=level.comp;comparator_refresh(f,mut level,start_comp,6,6,7)!;show(f,level,"refresh")
+    level.time=3;level.lectern=f.with_bool(level.lectern,"powered",false)!;set_page(mut level,4);level.trace.clear()
+    update_output_signal(f,mut level,f.block(lectern),7,6,7)!;update_output_signal(f,mut level,f.block(lectern),7,6,7)!;show(f,level,"recheck")
+    level.time=5;assert(level.due==5);level.due=-1;level.trace.clear();let due_comp=level.comp;comparator_refresh(f,mut level,due_comp,6,6,7)!;show(f,level,"refresh")
+    level.time=6;level.running=true;set_page(mut level,0);level.trace.clear()
+    update_output_signal(f,mut level,f.block(lectern),7,6,7)!;show(f,level,"collected")
+    level.stone=air;println("invalid|{diode_survives(f,level,6,6,7)!}")
+}
