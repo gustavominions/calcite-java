@@ -1,0 +1,112 @@
+/// Ordinary mushroom source density, draw and read order with native stock Facts.
+module test.stock_mushroom_walk_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts,UP,CENTER}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env,sturdy_there}
+import worldgen.access.{BlockAccess}
+import worldgen.interval.{Thrown}
+import random.taped.{TapedRandom}
+import registry.songs.{JukeboxSong}
+import nbt.tag.{Tag}
+import std.env.{args}
+
+struct Plot{
+    plant:u32
+    other:u32
+    air:u32
+    dirt:u32
+    podzol:u32
+    fence:u32
+    slab:u32
+    stone:u32
+    scene:i32
+    random:TapedRandom
+}
+impl Plot{
+    fn cell(self,x:i32,y:i32,z:i32)->u32{
+        if y==8{
+            if x==8 and z==8{return self.plant}
+            if z==7 and x>=5 and x<=8{
+                if self.scene==1{return self.plant}
+                if self.scene==2{return self.other}
+            }
+            if self.scene==7 and z==8 and (x==7 or x==9){return self.stone}
+        }
+        if y==7{
+            if self.scene==4{return self.podzol}
+            if self.scene==5{return self.fence}
+            if self.scene==6{return self.slab}
+            return self.dirt
+        }
+        return self.air
+    }
+    fn spawn_state(self,x:i32,y:i32,z:i32)->u32{
+        println("R\t{x}\t{y}\t{z}");return self.cell(x,y,z)
+    }
+    fn set_block(self,x:i32,y:i32,z:i32,state:u32,flags:i32)->bool{
+        _=self;println("W\t{x}\t{y}\t{z}\t{state}\t{flags}");return true
+    }
+    fn next_int_below(mut self,bound:i32)->i32{
+        let v=self.random.next_int_below(bound)
+        println("D\t{bound}\t{v}");return v
+    }
+}
+impl BlockAccess for Plot{
+    fn state(self,facts:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown{
+        _=facts;println("S\t{x}\t{y}\t{z}");return self.cell(x,y,z)
+    }
+    fn raw_brightness(self,sky_light:bool,x:i32,y:i32,z:i32)->i32{
+        _=sky_light;println("L\t{x}\t{y}\t{z}")
+        return if self.scene==3 or self.scene==4{13}else{0}
+    }
+    fn schedule_block(mut self,block:u32,x:i32,y:i32,z:i32,delay:i32,priority:i32){panic("unexpected block tick")}
+    fn hive_fire(mut self,facts:Facts,state:u32,x:i32,y:i32,z:i32)!Thrown{panic("unexpected hive")}
+    fn schedule_fluid(mut self,fluid:u32,x:i32,y:i32,z:i32){panic("unexpected fluid tick")}
+    fn has_block_tick(self,block:u32,x:i32,y:i32,z:i32)->bool{return false}
+    fn block_entity(mut self,facts:Facts,x:i32,y:i32,z:i32)->String? ! Thrown{return none}
+    fn block_entity_tag(self,x:i32,y:i32,z:i32)->Tag?{return none}
+    fn jukebox_song(self,record:Tag)->JukeboxSong?{return none}
+    fn open_count(self,x:i32,y:i32,z:i32)->i32{return 0}
+    fn frame_signal(self,x:i32,y:i32,z:i32,dir:i32)->i32?{return none}
+    fn detector_output(self,x:i32,y:i32,z:i32)->i32{return 0}
+}
+// source bodies inserted by reproduction script
+fn main(){
+    let argv=args();var logs=List<Entry>();let jar=vanilla_jar(argv[0].copy())!
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)??panic("registries")
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let fluids=regs.builtin[regs.find_builtin(String("fluid"))!].copy()
+    let f=Facts.new(blocks,fluids,BlockStates.new([1],[1],1))!
+    let e=Env{facts:f.copy(),ctx:GenContext{min_y:0,depth:16,sea:0},sky_light:true,gen_depth:16}
+    let brown=f.default_state(f.named_block("brown_mushroom")!)
+    let red=f.default_state(f.named_block("red_mushroom")!)
+    let dirt=f.default_state(f.named_block("dirt")!)
+    let podzol=f.default_state(f.named_block("podzol")!)
+    let fence=f.default_state(f.named_block("oak_fence")!)
+    let slab=f.default_state(f.named_block("stone_slab")!)
+    let stone=f.default_state(f.named_block("stone")!)
+    for kind in 0..2{
+        let plant=if kind==0{brown}else{red}
+        let other=if kind==0{red}else{brown}
+        for scene in 0..8{
+            var selected=0
+            for index in 0..1500{
+                let seed=i64(index*4093+17)
+                var probe=TapedRandom.new(seed)
+                if probe.next_int_below(25)!=0 and index>=3{continue}
+                var level=Plot{plant:plant,other:other,air:f.ids.air_state,dirt:dirt,podzol:podzol,
+                    fence:fence,slab:slab,stone:stone,scene:scene,random:TapedRandom.new(seed)}
+                println("C\t{kind}\t{scene}\t{seed}\t{plant}")
+                spread_mushroom(e,mut level,plant,8,8,8)!
+                println("Q\t{level.random.raw_seed_if_untaped()!}")
+                selected+=1
+                if selected>=32{break}
+            }
+        }
+    }
+}
