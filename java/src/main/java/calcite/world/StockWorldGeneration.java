@@ -197,6 +197,13 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         return ordinary?Optional.of(new BiomeSearch()):Optional.empty();
     }
 
+    /** Resolve the actual generator's authenticated stock structure-holder
+     * identities only. The answer cannot authorize a search, a start, or
+     * a chunk read; absence of the verified bundle stays unowned. */
+    Optional<StockStructureHolders.Resolved> resolveStockStructureHolders(StockStructureHolders.Wanted wanted){
+        return structureAssets==null?Optional.empty():structureAssets.assets().stockHolders().map(owner->owner.resolve(wanted));
+    }
+
     /** Positive-only native proof for the stock nether-complexes placement, with both passes.
      * Reject missing/unknown starts here; the separate explicit starts owner is not yet
      * integrated with the locate's ordered STRUCTURE_STARTS publication. */

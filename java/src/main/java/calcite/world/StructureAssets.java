@@ -26,6 +26,7 @@ public final class StructureAssets {
     private final Map<?,?> classes;
     private final Map<?,?> biomeTags, templateSizes;
     private Map<String,Object> setTags=Map.of();
+    private StockStructureHolders stockHolders;
     private Set<String> stockProcessors=Set.of(),stockPlacedFeatures=Set.of();
     private volatile JigsawPools.SavedCampCatalog savedCampCatalog;
     private final List<StructurePlacements.Entry> sets;
@@ -75,7 +76,11 @@ public final class StructureAssets {
     public static StructureAssets open(Path local,VerifiedVanillaBundle bundle)throws IOException {
         var result=open(local);
         String prefix="data/minecraft/tags/worldgen/structure_set/";
+        String structureTagPrefix="data/minecraft/tags/worldgen/structure/",
+                structurePrefix="data/minecraft/worldgen/structure/";
         var tags=new HashMap<String,Object>();
+        var structureTags=new HashMap<String,List<Object>>();
+        var structureNames=new HashSet<String>();
         var processors=new HashSet<String>();var features=new HashSet<String>();
         final String processorPrefix="data/minecraft/worldgen/processor_list/",
                 featurePrefix="data/minecraft/worldgen/placed_feature/";
@@ -85,14 +90,27 @@ public final class StructureAssets {
                 if(name.endsWith(".json")){
                     if(name.startsWith(processorPrefix))processors.add("minecraft:"+name.substring(processorPrefix.length(),name.length()-5));
                     if(name.startsWith(featurePrefix))features.add("minecraft:"+name.substring(featurePrefix.length(),name.length()-5));
+                    if(name.startsWith(structurePrefix))structureNames.add("minecraft:"+name.substring(structurePrefix.length(),name.length()-5));
                 }
-                if(!name.startsWith(prefix)||!name.endsWith(".json"))continue;
+                if(!name.endsWith(".json"))continue;
+                if(name.startsWith(structureTagPrefix)){
+                    byte[] raw=zip.readNBytes(LIMIT+1);
+                    if(raw.length>LIMIT)throw new IOException("structure tag exceeds limit");
+                    String tag="minecraft:"+name.substring(structureTagPrefix.length(),name.length()-5);
+                    if(structureTags.putIfAbsent(tag,List.of(JsonReader.parseTreeFirstRootMembers(new String(raw,StandardCharsets.UTF_8))))!=null)
+                        throw new IOException("duplicate verified structure tag");
+                    continue;
+                }
+                if(!name.startsWith(prefix))continue;
                 byte[] raw=zip.readNBytes((1<<20)+1);
                 if(raw.length>1<<20)throw new IOException("structure-set tag exceeds limit");
                 tags.put("minecraft:"+name.substring(prefix.length(),name.length()-5),
                         JsonReader.parseTree(new String(raw,StandardCharsets.UTF_8)));
             }
         }
+        if(!structureNames.equals(Set.copyOf(result.order))||structureTags.isEmpty())
+            throw new IOException("verified structure holder registry differs");
+        result.stockHolders=new StockStructureHolders(structureNames,structureTags);
         result.setTags=Map.copyOf(tags);
         result.stockProcessors=Set.copyOf(processors);result.stockPlacedFeatures=Set.copyOf(features);
         return result;
@@ -108,6 +126,10 @@ public final class StructureAssets {
     JigsawPools.SavedCampCatalog savedCampCatalog(){return savedCampCatalog;}
     boolean stockProcessor(String id){return stockProcessors.contains(id);}
     boolean stockPlacedFeature(String id){return stockPlacedFeatures.contains(id);}
+
+    /** Available only from the same verified stock bundle as this structure
+     * owner; asset-only fixture tables never invent a tag registry. */
+    java.util.Optional<StockStructureHolders> stockHolders(){return java.util.Optional.ofNullable(stockHolders);}
 
     List<String> setTag(String name) {
         var out=new java.util.LinkedHashSet<String>();

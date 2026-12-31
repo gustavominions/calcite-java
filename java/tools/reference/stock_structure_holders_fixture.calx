@@ -1,0 +1,87 @@
+/// Original native holder resolution over the complete pinned stock registry.
+/// Detached malformed/optional/layer controls only; no runtime custom pack use.
+module stock_structure_holders_fixture
+import pack.data.{Data,Place}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import worldgen.structures.{Structures}
+import worldgen.locate.{Wanted,wanted_structures}
+import std.env.{args}
+
+fn emit(zip:Data,s:Structures,kind:String,query:String,wanted:Wanted){
+    let (names,problem)=wanted_structures(zip,s,wanted)
+    var out=List<String>()
+    var status="absent"
+    if let list=names{
+        status="ok"
+        for i in list{out.push(s.structures[i].id.copy())}
+    }
+    if problem!=none{status="error"}
+    println("{kind}\t{query}\t{status}\t{out.join(",")}\t{problem ?? String()}")
+}
+fn row(name:String,body:String)->(String,Place){
+    return ("data/minecraft/tags/worldgen/structure/{name}.json",Place.Bytes(body.to_bytes()))
+}
+pub fn main(){
+    let argv=args();assert(argv.len()==1)
+    let jar=vanilla_jar(argv[0])!
+    var logs=List<Entry>()
+    let registry=load_registries(vanilla_only(jar.copy()),none,mut logs)!
+    let biomes=registry.synced[registry.find(String("worldgen/biome"))!].copy()
+    let data=Data.of_zip(jar)
+    let s=Structures.read(data,biomes)!
+    println("kind\tquery\tstatus\tnames\tproblem")
+    let prefix="data/minecraft/tags/worldgen/structure/"
+    for i in 0..data.len(){
+        let file=data.name(i)
+        if file.starts_with(prefix) and file.ends_with(".json"){
+            let name="minecraft:{file[prefix.len()..file.len()-5]}"
+            emit(data,s,"tag",name.copy(),Wanted.Tag(name))
+        }
+    }
+    for structure in s.structures{
+        if not structure.id.is_empty(){
+            emit(data,s,"one",structure.id.copy(),Wanted.One(structure.id.copy()))
+        }
+    }
+    for name in ["shipwreck",":shipwreck","missing","minecraft:missing","minecraft:","Minecraft:shipwreck","minecraft:Shipwreck","..:shipwreck","minecraft:ship:wreck"]{
+        emit(data,s,"one",name,Wanted.One(String(name)))
+    }
+    for name in ["dolphin_located",":dolphin_located","missing","minecraft:Missing","..:shipwreck"]{
+        emit(data,s,"tag",name,Wanted.Tag(String(name)))
+    }
+    var many=List<String>()
+    for name in ["shipwreck","minecraft:buried_treasure","minecraft:shipwreck","missing","Minecraft:shipwreck",":mineshaft"]{many.push(String(name))}
+    emit(data,s,"many",many.join("|"),Wanted.Many(many))
+    emit(data,s,"many","",Wanted.Many([]))
+    emit(data,s,"many","missing|Minecraft:shipwreck",Wanted.Many(["missing","Minecraft:shipwreck"]))
+    // Test-only Data: the same actual stock registry, tiny detached tag files
+    // for the native failure and ordered optional/replace controls.
+    let synthetic=Data.new([],[
+        row("holder_inner",String(##"{"values":["shipwreck","minecraft:shipwreck","mineshaft"]}"##)),
+        row("holder_outer",String(##"{"values":["#holder_inner",{"id":"missing","required":false},{"id":"#missing","required":false},"village_plains"]}"##)),
+        row("holder_layer",String(##"{"values":["mineshaft"]}"##)),
+        row("holder_layer",String(##"{"replace":true,"values":["shipwreck_beached","#holder_inner"]}"##)),
+        row("holder_layer",String(##"{"values":["village_plains","shipwreck"]}"##)),
+        row("holder_missing",String(##"{"values":["missing"]}"##)),
+        row("holder_nested_missing",String(##"{"values":["#missing"]}"##)),
+        row("holder_bad_id",String(##"{"values":[{"id":"Minecraft:shipwreck","required":false}]}"##)),
+        row("holder_cycle_a",String(##"{"values":["#holder_cycle_b"]}"##)),
+        row("holder_cycle_b",String(##"{"values":["#holder_cycle_a"]}"##)),
+        row("holder_partial",String(##"{"values":["shipwreck","missing"]}"##)),
+        row("holder_optional_partial",String(##"{"values":[{"id":"#holder_partial","required":false},"mineshaft"]}"##)),
+        row("holder_repeat_partial",String(##"{"values":[{"id":"#holder_partial","required":false},"#holder_partial"]}"##)),
+        row("holder_bad_values",String(##"{"values":9}"##)),
+        row("holder_no_values",String(##"{}"##)),
+        row("holder_bad_entry",String(##"{"values":[false]}"##)),
+        row("holder_bad_root",String(##"[]"##)),
+        row("holder_nonbool_required",String(##"{"values":[{"id":"missing","required":0}]}"##)),
+        row("holder_empty",String(##"{"values":[]}"##))
+    ])
+    for name in ["holder_inner","holder_outer","holder_layer","holder_missing","holder_nested_missing",
+        "holder_bad_id","holder_cycle_a","holder_optional_partial","holder_repeat_partial","holder_bad_values",
+        "holder_no_values","holder_bad_entry","holder_bad_root","holder_nonbool_required","holder_empty"]{
+        emit(synthetic,s,"control",name,Wanted.Tag(String(name)))
+    }
+}
