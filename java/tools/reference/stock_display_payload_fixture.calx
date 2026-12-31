@@ -1,0 +1,107 @@
+// Actual pinned Prop own data load/save; unresolved content is never set or resolved.
+module test.stock_display_payload_fixture
+import nbt.tag.{Tag,Accounter,read_unnamed}
+import nbt.snbt.{parse}
+import server.log.{Entry}
+import world.display.{Prop,prop_type,BLOCK_DISPLAY,ITEM_DISPLAY,TEXT_DISPLAY}
+import world.entity_data.{DISPLAY_INTERPOLATION_DELAY,DISPLAY_TRANSLATION,DISPLAY_LEFT_ROTATION,DISPLAY_SCALE,DISPLAY_RIGHT_ROTATION}
+import world.uuids.{uuid_tag}
+fn bytes(t:Tag)->List<u8>{var b=List<u8>();t.write_unnamed(mut b);return b}
+fn hex(b:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String();for v in b {out.push(digits[usize(v/16)]);out.push(digits[usize(v%16)])};return out
+}
+fn compound(t:Tag)->JavaHashMap<String,Tag>{let Tag.Compound(m)=t else panic("compound");return m.copy()}
+fn ts(s:str)->Tag{return parse(String(s))!}
+fn fs(xs:List<f32>)->Tag{return Tag.List(xs.map(|x| Tag.Float(x)))}
+fn transform(case:i32)->Tag?{
+    if case==0{return none}
+    if case==1{return some(ts(#"{translation:[1.25f,-2.5f,3.75f,9f],left_rotation:[2f,-3f,4f,5f],scale:[I;2,-3,4],right_rotation:[0.25d,0.5d,0.75d,1d]}"#))}
+    if case==2{return some(ts(#"{translation:[B;1,-2,3],left_rotation:{angle:-3.2f,axis:[2f,3f,-4f]},scale:[L;2,3,-4],right_rotation:{angle:14.75d,axis:[0f,1f,0f]}}"#))}
+    if case==3{return some(ts(#"{translation:[1f,2f,3f,"bad"],left_rotation:[0f,0f,0f,1f],scale:[1f,1f,1f],right_rotation:[0f,0f,0f,1f]}"#))}
+    if case==4{return some(ts(#"{translation:[1f,2f,3f],left_rotation:[0f,0f,0f,1f],scale:[1f,1f,1f]}"#))}
+    if case==5{return some(ts(#"{translation:[1f,2f,3f],left_rotation:{angle:1f},scale:[1f,1f,1f],right_rotation:[0f,0f,0f,1f]}"#))}
+    if case==6{return some(fs([1.0f32,0.0f32,0.0f32,7.0f32,0.0f32,1.0f32,0.0f32,8.0f32,0.0f32,0.0f32,1.0f32,9.0f32,0.0f32,0.0f32,0.0f32,1.0f32]))}
+    if case==7{return some(fs([-2.0f32,0.0f32,0.0f32,-7.0f32,0.0f32,3.0f32,0.0f32,8.0f32,0.0f32,0.0f32,-4.0f32,-9.0f32,0.0f32,0.0f32,0.0f32,1.0f32]))}
+    if case==8{return some(fs([0.0f32,0.0f32,0.0f32,1.0f32,0.0f32,2.0f32,0.0f32,2.0f32,0.0f32,0.0f32,3.0f32,3.0f32,0.0f32,0.0f32,0.0f32,1.0f32]))}
+    if case==9{return some(fs([3.0f32,0.0f32,0.0f32,1.0f32,0.0f32,0.0f32,0.0f32,2.0f32,0.0f32,0.0f32,2.0f32,3.0f32,0.0f32,0.0f32,0.0f32,1.0f32]))}
+    if case==10{return some(fs([1.0f32,2.0f32,0.5f32,7.0f32,-3.0f32,4.0f32,2.0f32,8.0f32,5.0f32,-2.0f32,6.0f32,9.0f32,0.0f32,0.0f32,0.0f32,-2.0f32,100.0f32]))}
+    if case==11{return some(ts(#"[I;1,0,0,4,0,2,0,5,0,0,3,6,0,0,0,1]"#))}
+    if case==12{return some(fs([1.0f32,0.0f32,0.0f32,0.0f32,0.0f32,1.0f32,0.0f32,0.0f32,0.0f32,0.0f32,1.0f32,0.0f32,0.0f32,0.0f32,0.0f32]))}
+    if case==13{return some(ts(#"{translation:[0f,0f,0f],left_rotation:[0f,0f,0f,0f],scale:[1f,1f,1f],right_rotation:[0f,0f,0f,1f]}"#))}
+    if case==14{return some(fs([1.0f32,0.0f32,0.0f32,0.0f32,0.0f32,1.0f32,0.0f32,0.0f32,0.0f32,0.0f32,1.0f32,0.0f32,0.0f32,0.0f32,0.0f32,0.0f32]))}
+    if case==15{return some(ts(#"{translation:[1b,2s,3d],left_rotation:{angle:6.2831855f,axis:[1f,0f,0f]},scale:[2.5d,3.5d,4.5d],right_rotation:[0f,1f,0f,-1f]}"#))}
+    if case==16{return some(ts(#"{translation:[1f,2f],left_rotation:[0f,0f,0f,1f],scale:[1f,1f,1f],right_rotation:[0f,0f,0f,1f]}"#))}
+    if case==17{return some(ts(#"[1f,2f,3f,"bad",4f,5f,6f,7f,8f,9f,10f,11f,12f,13f,14f,15f]"#))}
+    var a=List<f32>()
+    var r=u64.wrap(case)*0x9e3779b97f4a7c15u64
+    for _ in 0..16{
+        r=r*6364136223846793005u64+1442695040888963407u64
+        let n=i32.wrap((r>>32)&1023u64)-512
+        a.push(f32.nearest(n)/37.0f32)
+    }
+    // Native matrix code ignores bottom-row perspective except homogeneous w.
+    a[15]=if case%3==0{-2.0f32}else if case%3==1{0.75f32}else{1.0f32}
+    return some(fs(a))
+}
+fn given(p:Prop)->Tag?{return if p.kind==BLOCK_DISPLAY{p.block_given.copy()}else if p.kind==ITEM_DISPLAY{p.item_given.copy()}else{p.text_given.copy()}}
+fn line(kind:i32,case:i32){
+    var f=compound(ts(#"{Pos:[-20.5d,64.0d,65.5d],Motion:[0d,0d,0d],Rotation:[0f,0f],PortalCooldown:0,Air:300s,Fire:0s,OpaqueLocal:{retain:1}}"#))
+    f.insert(String("id"),Tag.Str(String(prop_type(kind))))
+    f.insert(String("UUID"),uuid_tag((484i64,i64(kind*1000+case+1))))
+    if let t=transform(case){f.insert(String("transformation"),t)}
+    if case%5!=0{
+        let bills:List<str>=["fixed","vertical","horizontal","center","not_a_billboard"]
+        f.insert(String("billboard"),Tag.Str(String(bills[usize.wrap(case%5)])))
+        f.insert(String("interpolation_duration"),Tag.Float(f32.nearest(case)-40.25f32))
+        f.insert(String("start_interpolation"),Tag.Long(i64(case)*4294967297i64-200i64))
+        f.insert(String("teleport_duration"),Tag.Double(if case%3==0{-3.5}else if case%3==1{79.9}else{f64(case%50)+0.75}))
+        f.insert(String("view_range"),Tag.Double(f64(case)/13.0))
+        f.insert(String("shadow_radius"),Tag.Int(case%4-1))
+        f.insert(String("shadow_strength"),Tag.Float(f32.nearest(case%11)/9.0f32))
+        f.insert(String("width"),Tag.Double(f64(case%7)/3.0))
+        f.insert(String("height"),Tag.Short(i16.wrap(case-90)))
+        f.insert(String("glow_color_override"),Tag.Long(i64(case)*4294967297i64))
+    }
+    if case%7==1{f.insert(String("brightness"),ts(#"{block:15.75d,sky:-0.5f}"#))}
+    if case%7==2{f.insert(String("brightness"),ts(#"{block:16,sky:0}"#))}
+    if case%7==3{f.insert(String("brightness"),ts(#"{block:8,sky:15}"#))}
+    if case%7==4{f.insert(String("brightness"),ts(#"{block:0}"#))}
+    if case%7==5{f.insert(String("brightness"),ts(#"{block:4294967297L,sky:4b}"#))}
+    if case%7==6{f.insert(String("brightness"),Tag.Str(String("unknown")))}
+    if kind==ITEM_DISPLAY and case%5!=0{
+        let context:List<str>=["none","thirdperson_lefthand","thirdperson_righthand","firstperson_lefthand","firstperson_righthand","head","gui","ground","fixed","on_shelf","unknown"]
+        f.insert(String("item_display"),Tag.Str(String(context[usize.wrap(case%11)])))
+    }
+    if kind==TEXT_DISPLAY and case%5!=0{
+        let align:List<str>=["center","left","right","unknown"]
+        f.insert(String("alignment"),Tag.Str(String(align[usize.wrap(case%4)])))
+        f.insert(String("line_width"),Tag.Float(f32.nearest(case)-2.5f32))
+        f.insert(String("background"),Tag.Long(4294967296i64+i64(case)))
+        f.insert(String("text_opacity"),Tag.Double(f64(case)-140.25))
+        f.insert(String("shadow"),Tag.Int(case*256+if case%2==0 {0}else{1}))
+        f.insert(String("see_through"),Tag.Float(if case%3==0{-0.1f32}else{0.75f32}))
+        f.insert(String("default_background"),Tag.Long(if case%4==0 {1i64}else{256i64}))
+    }
+    if case%3!=0{
+        if kind==BLOCK_DISPLAY{f.insert(String("block_state"),ts(#"{Name:"example:unknown",Opaque:5L}"#))}
+        if kind==ITEM_DISPLAY{f.insert(String("item"),ts(#"{id:"example:unknown",count:3,Opaque:[I;5,6]}"#))}
+        if kind==TEXT_DISPLAY{f.insert(String("text"),ts(#"{text:"raw",unresolved:{kept:1b}}"#))}
+    }
+    let raw=bytes(Tag.Compound(f));var at=0usize;var quota=Accounter.unlimited();let input=compound(read_unnamed(raw,mut at,mut quota)!)
+    var lines=List<Entry>();let p=Prop.loaded(kind,1,333i64,0u32,input,mut lines) ?? panic("native prop load")
+    let saved=compound(p.saved());var payload=JavaHashMap<String,Tag>()
+    for key in ["transformation","billboard","interpolation_duration","teleport_duration","view_range","shadow_radius","shadow_strength","width","height","glow_color_override","brightness","item_display","line_width","background","text_opacity","shadow","see_through","default_background","alignment"]{
+        if saved.contains(key){payload.insert(String(key),saved[key].copy())}
+    }
+    let (tx,ty,tz)=p.data.vector(DISPLAY_TRANSLATION)!
+    let (lx,ly,lz,lw)=p.data.quaternion(DISPLAY_LEFT_ROTATION)!
+    let (sx,sy,sz)=p.data.vector(DISPLAY_SCALE)!
+    let (rx,ry,rz,rw)=p.data.quaternion(DISPLAY_RIGHT_ROTATION)!
+    let nums=[tx,ty,tz,lx,ly,lz,lw,sx,sy,sz,rx,ry,rz,rw].map(|v| if v.is_nan(){0x7fc00000u32}else{v.to_bits()})
+    let content=if let t=given(p){hex(bytes(t))}else{String("-")}
+    var bit_text=String();for n in nums {bit_text.push_str(" {n}")}
+    assert(not saved.contains("start_interpolation"),"transient delay not saved")
+    println("{kind} {case} {p.data.number(DISPLAY_INTERPOLATION_DELAY)} {hex(raw)} {hex(bytes(Tag.Compound(payload)))} {content}{bit_text}")
+}
+pub fn main(){for k in [BLOCK_DISPLAY,ITEM_DISPLAY,TEXT_DISPLAY]{for n in 0..146{line(k,n)}}}

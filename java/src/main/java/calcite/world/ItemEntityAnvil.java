@@ -26,6 +26,16 @@ public final class ItemEntityAnvil {
             Objects.requireNonNull(position); Objects.requireNonNull(digest); Objects.requireNonNull(root);
             entities = List.copyOf(entities);
         }
+        /** Read-only own native display payloads of this actual cold
+         * sidecar. Original roots, body, unresolved contents and order
+         * remain authoritative; this is not an entity admission or saver. */
+        public List<StockDisplayPayload> stockDisplays(){
+            var out=new ArrayList<StockDisplayPayload>();
+            for(int i=0;i<entities.size();i++){
+                var view=StockDisplayPayload.read(i,entities.get(i));if(view!=null)out.add(view);
+            }
+            return List.copyOf(out);
+        }
     }
     private record Clear(boolean external,byte[] record) {
         boolean matches(Clear actual) {
