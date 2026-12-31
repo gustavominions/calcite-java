@@ -45,11 +45,11 @@ public final class StockRandomSequencePendingRetryTest {
             cadence(fixture(root.resolve("move"),null),false);cadence(fixture(root.resolve("sync"),null),true);
             compacted(fixture(root.resolve("compacted"),null));
             heldMetadata(fixture(root.resolve("held-metadata"),null));
-            for(var mode:List.of("journal-edited","target-edited","forced-close"))refused(fixture(root.resolve(mode),null),mode);
+            for(var mode:List.of("journal-edited","target-edited","refresh-target","forced-close"))refused(fixture(root.resolve(mode),null),mode);
             String assets=System.getenv("CALCITE_TEST_PLAY_ASSETS");
             if(assets!=null){actualTick(fixture(root.resolve("actual-tick"),Path.of(assets)),Path.of(assets),false);actualTick(fixture(root.resolve("actual-close"),Path.of(assets)),Path.of(assets),true);}
             else calcite.test.StandaloneSkip.missing("CALCITE_TEST_PLAY_ASSETS");
-            System.out.println("StockRandomSequencePendingRetryTest: exact 1/2/4/8/16/30/30 cadence, unchanged and fresh-newer raw journal, actual independent writes/compaction/held metadata union, actual online tick/early-close where assets available, exact cold and three refusal controls");
+            System.out.println("StockRandomSequencePendingRetryTest: exact 1/2/4/8/16/30/30 cadence, unchanged and fresh-newer raw journal, actual independent writes/compaction/held metadata union, actual online tick/early-close where assets available, exact cold and four refusal controls");
         }finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
     }
     private static void cadence(Fixture f,boolean moved)throws Exception{
@@ -77,10 +77,16 @@ public final class StockRandomSequencePendingRetryTest {
             for(int i=0;i<delays.length;i++){
                 deadline+=delays[i]*1_000_000_000L;
                 saver.retryDue(deadline-1);saver.checkpointPeriodic(deadline-1);check(attempts.get()==2+i,"pending native backoff retried early");
-                // The latest live draw must cause one new exact durable row,
-                // not overwrite from obsolete pending state.
-                if(i==1)data.draw(NAME,1000);
-                if(i==delays.length-1)succeed.set(true);
+                // An actual checkpoint during backoff must hand the
+                // newest state durably to the journal before trying the disk.
+                if(i==1){
+                    data.draw(NAME,1000);saver.checkpointPeriodic(deadline-1);
+                    check(attempts.get()==2+i&&records(f).size()==2,"new actual RNG save did not journal during backoff");
+                }
+                if(i==delays.length-1){
+                    data.draw(NAME,1000); // unhanded live successor
+                    succeed.set(true);
+                }
                 saver.retryDue(deadline);
                 check(attempts.get()==3+i,"pending retry did not fire once at exact native deadline "+i);
                 check(records(f).size()==(i==0?1:2),"duplicate or missing fresh newer pending RNG frame");
@@ -89,7 +95,9 @@ public final class StockRandomSequencePendingRetryTest {
                 if(!succeed.get())check(data.dirty()&&!owner.checkpointDrainedRescue(),"failed pending retry published success/pruned source");
                 independent(owner,f,2+i);
             }
-            latestState=data.packed();check(!data.dirty()&&Arrays.equals(intended.get(),Files.readAllBytes(f.target)),"pending exact final receipt differs");
+            check(data.dirty()&&records(f).size()==2&&Arrays.equals(intended.get(),Files.readAllBytes(f.target)),"younger unhanded RNG was acknowledged by retry");
+            saver.checkpointPeriodic(deadline+1);latestState=data.packed();
+            check(!data.dirty()&&records(f).size()==3&&Arrays.equals(intended.get(),Files.readAllBytes(f.target)),"next actual newest RNG save differs");
         }
         Files.delete(f.target);try(var cold=SavedWorldStart.openWithRescueJournal(f.world,f.logs,"world",16L<<20)){
             var saver=cold.prepareStockRandomSequences();check(saver.values().packed().equals(latestState)&&!saver.values().dirty(),"cold newest exact RNG state differs");
@@ -121,7 +129,9 @@ public final class StockRandomSequencePendingRetryTest {
             try(var held=clock.stageCheckpoint(start.metadata().time()+1,start.clocks().tick(true,true),50_000,Difficulty.HARD,null,null)){
                 check(logs(f).size()==2&&RescueJournalFrames.read(Files.readAllBytes(logs(f).getLast())).header().levelHash().isEmpty(),"actual unnamed held base absent");
                 saver.retryDue(1_000_000_000L);check(attempts.get()==2&&data.dirty(),"pending retry read across unnamed held base");
-                data.draw(NAME,1000);independent(owner,f,5);check(!owner.checkpointDrainedRescue(),"held pending world pruned");
+                data.draw(NAME,1000);
+                saver.checkpointPeriodic(1_000_000_000L); // actual newest cut, held until the base is named
+                independent(owner,f,5);check(!owner.checkpointDrainedRescue(),"held pending world pruned");
                 held.publish();
             }
             check(logs(f).size()==1&&logs(f).getFirst().getFileName().toString().equals("journal-5.bin"),"named union not published");latest(f,saved);
@@ -131,7 +141,7 @@ public final class StockRandomSequencePendingRetryTest {
         Files.delete(f.target);try(var cold=SavedWorldStart.openWithRescueJournal(f.world,f.logs,"world",24L<<20)){
             check(cold.prepareStockRandomSequences().values().packed().equals(expected),"held base union cold RNG state differs");
         }
-        System.out.println("actual >8MiB held metadata-base union retained exact pending RNG and resumed newest draw");
+        System.out.println("actual >8MiB held metadata-base union retained exact pending RNG and resumed newest handed draw");
     }
 
     private static void refused(Fixture f,String mode)throws Exception{
@@ -146,12 +156,19 @@ public final class StockRandomSequencePendingRetryTest {
                 Files.write(active,raw,StandardOpenOption.TRUNCATE_EXISTING);
             }else if(mode.equals("target-edited")){
                 var raw=f.prior.clone();raw[raw.length-1]^=1;Files.write(f.target,raw,StandardOpenOption.TRUNCATE_EXISTING);
+            }else if(mode.equals("refresh-target")){
+                Path foreign=Files.createTempFile(f.target.getParent(),"foreign-",".dat");
+                Files.write(foreign,f.prior);Files.move(foreign,f.target,StandardCopyOption.REPLACE_EXISTING);
+                data.draw(NAME,1000);expected=data.packed();
             }
             try{
-                if(mode.equals("forced-close"))saver.checkpoint();else saver.retryDue(1_000_000_000L);
+                if(mode.equals("forced-close"))saver.checkpoint();
+                else if(mode.equals("refresh-target"))saver.checkpointPeriodic(500_000_000L);
+                else saver.retryDue(1_000_000_000L);
                 throw new AssertionError("uncertain/failed forced pending save accepted");
             }catch(IOException refused){}
             check(attempts.get()==(mode.equals("forced-close")?3:2)&&data.dirty()&&data.packed().equals(expected),"pending invalid proof attempted or early state receipt");
+            if(mode.equals("refresh-target"))check(records(f).size()==1&&Arrays.equals(f.prior,Files.readAllBytes(f.target)),"foreign inode refresh changed target/journal");
             if(mode.equals("forced-close"))check(!owner.checkpointDrainedRescue(),"still pending explicit save allowed checkpoint");
             else try{independent(owner,f,77);throw new AssertionError("invalid pending proof did not fence owner");}catch(IOException fenced){}
         }finally{try{owner.close();throw new AssertionError("unresolved pending owner closed healthy");}catch(IOException refused){}}

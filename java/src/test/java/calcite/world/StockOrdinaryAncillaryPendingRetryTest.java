@@ -173,6 +173,66 @@ public final class StockOrdinaryAncillaryPendingRetryTest {
         }finally{try{save.close();throw new AssertionError("pending source retired on close");}catch(IOException expected){}}
         cold(f,exact);System.out.println("new actual checkpoint during physical backoff: newer exact dual journal records durable, both old targets unchanged, no target retry, cold latest recovery");
     }
+    /** All three real ordinary file owners receive a complete second
+     * checkpoint during physical backoff. The newest handed state is the
+     * one recovered after close, even if live state has advanced again. */
+    private static void allThreeBeforeRetryCold(Fixture f,Path witness)throws Exception{
+        final String rng="data/minecraft/random_sequences.dat";
+        final String stream="minecraft:quest";
+        try(var initial=SavedWorldStart.open(f.world)){
+            var sequences=initial.prepareStockRandomSequences();sequences.values().draw(stream,1000);sequences.checkpoint();
+        }
+        var keys=List.of(SCHEDULE,rng,WATCHES);var old=new LinkedHashMap<String,byte[]>(f.prior);
+        old.put(rng,Files.readAllBytes(f.world.resolve(rng)));
+        var exact=new LinkedHashMap<String,byte[]>();var attempts=new int[3];
+        var save=SavedWorldStart.openWithRescueJournal(f.world,f.logs,"world",16L<<20);
+        try{
+            var schedule=save.prepareStockFunctionSchedule();var watches=save.prepareStockStopwatches();
+            var sequences=save.prepareStockRandomSequences();check(sequences.enableOrdinaryPeriodicRetry(),"ordinary RNG owner absent");
+            var values=sequences.values();
+            save.enableOrdinaryAncillaryRetry(schedule,watches);
+            var events=schedule.events();watches.handedMillis(1000);
+            schedule.observeReissue((attempt,tmp,target,raw)->{attempts[0]++;throw new IOException("Resource temporarily unavailable");});
+            sequences.observeReissue((attempt,tmp,target,raw)->{attempts[1]++;throw new IOException("Resource temporarily unavailable");});
+            watches.observeReissue((attempt,tmp,target,raw)->{attempts[2]++;throw new IOException("Resource temporarily unavailable");});
+            event(events,"fixture:first",10001);values.draw(stream,1000);watches.create("fixture:first");
+            schedule.checkpointPeriodic(0);sequences.checkpointPeriodic(0);watches.checkpointPeriodic(0);
+            for(var key:keys)check(records(f,key).size()==1,"initial exact saved row "+key);
+            var first=Map.of(SCHEDULE,records(f,SCHEDULE).getLast(),rng,records(f,rng).getLast(),WATCHES,records(f,WATCHES).getLast());
+            event(events,"fixture:newest",10002);values.draw(stream,1000);watches.handedMillis(1050);watches.create("fixture:newest");
+            long cut=500_000_000L;
+            schedule.checkpointPeriodic(cut);sequences.checkpointPeriodic(cut);watches.checkpointPeriodic(cut);
+            check(Arrays.equals(attempts,new int[]{2,2,2}),"three-file newer cut changed retry deadlines");
+            for(var key:keys){
+                var rows=records(f,key);
+                check(rows.size()==2&&!Arrays.equals(first.get(key),rows.getLast()),"newest handed row not durable during backoff: "+key);
+                check(Arrays.equals(old.get(key),Files.readAllBytes(f.world.resolve(key))),"unexpected physical retry: "+key);
+                exact.put(key,rows.getLast());
+            }
+            check(body(exact.get(rng)).equals(values.packed())&&body(exact.get(SCHEDULE)).equals(events.packed()),"actual newest typed handed state");
+            if(witness!=null){
+                Files.createDirectories(witness);Files.copy(f.world.resolve("level.dat"),witness.resolve("level.dat"));
+                for(var key:keys){
+                    var file=Path.of(key).getFileName().toString();
+                    Files.write(witness.resolve("first-"+file),first.get(key));
+                    Files.write(witness.resolve("last-"+file),exact.get(key));
+                }
+            }
+            event(events,"fixture:unhanded",10003);values.draw(stream,1000);watches.handedMillis(1100);watches.create("fixture:unhanded");
+            schedule.retryDue(999_999_999L);sequences.retryDue(999_999_999L);watches.retryDue(999_999_999L);
+            check(Arrays.equals(attempts,new int[]{2,2,2}),"unhanded early retry");
+            check(!values.packed().equals(body(exact.get(rng))),"younger RNG draw did not change");
+            independent(save,f,1);check(!save.checkpointDrainedRescue(),"three-file pending journal retired");
+        }finally{try{save.close();throw new AssertionError("pending source retired on close");}catch(IOException expected){}}
+        for(var key:keys)check(Arrays.equals(old.get(key),Files.readAllBytes(f.world.resolve(key))),"retained physical before-image");
+        cold(f,exact); // verifies schedule and stopwatch, and replays the third durable file too
+        try(var recovered=SavedWorldStart.openWithRescueJournal(f.world,f.logs,"world",16L<<20)){
+            check(Arrays.equals(exact.get(rng),Files.readAllBytes(f.world.resolve(rng)))&&
+                    recovered.prepareStockRandomSequences().values().packed().equals(body(exact.get(rng))),"latest exact handed RNG cold recovery");
+        }
+        System.out.println("three real typed files: six durable handed raw rows, no physical retry before deadline, latest three recover cold, younger live state excluded");
+    }
+
     private static void changedIdentity(Fixture f)throws Exception{
         var save=SavedWorldStart.openWithRescueJournal(f.world,f.logs,"world",16L<<20);var attempts=new AtomicInteger();
         try{
@@ -219,8 +279,12 @@ public final class StockOrdinaryAncillaryPendingRetryTest {
     public static void main(String[] args)throws Exception{
         var root=Files.createTempDirectory("stock-ancillary-retry");
         try{
+            if(args.length==2&&args[0].equals("--three-file-witness")){
+                allThreeBeforeRetryCold(fixture(root.resolve("all-three"),null),Path.of(args[1]));return;
+            }
+            if(args.length!=0)throw new IllegalArgumentException("optional --three-file-witness <folder>");
             cadence(fixture(root.resolve("cadence"),null));compacted(fixture(root.resolve("compacted"),null));
-            newerBeforeRetryCold(fixture(root.resolve("new-before-retry"),null));changedIdentity(fixture(root.resolve("foreign"),null));
+            newerBeforeRetryCold(fixture(root.resolve("new-before-retry"),null));allThreeBeforeRetryCold(fixture(root.resolve("all-three"),null),null);changedIdentity(fixture(root.resolve("foreign"),null));
             String assets=System.getenv("CALCITE_TEST_PLAY_ASSETS");
             if(assets!=null)actualOnline(fixture(root.resolve("actual"),Path.of(assets)),Path.of(assets));
             else calcite.test.StandaloneSkip.missing("CALCITE_TEST_PLAY_ASSETS");

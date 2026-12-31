@@ -1,0 +1,88 @@
+// Native Saver.Save.Data actual refused file family and durable latest rows.
+// Input from StockOrdinaryAncillaryPendingRetryTest --three-file-witness.
+module test.ordinary_three_pending_files_fixture
+
+import java.uuid.{Uuid}
+import nbt.tag.{Tag, Accounter}
+import resources.identifier.{Identifier}
+import server.saving.{Saving, Save}
+import storage.players.{PlayerFiles}
+import storage.rescue.{JournalSetup, journal_files, read_journal}
+import storage.world.{read_gzipped}
+import std.env.{args}
+import std.fs.{make_dir_all, read, write, remove_file, remove_dir_all, temp_dir}
+import std.net.{Net}
+import std.path.{join}
+
+fn decoded(raw: List<u8>) -> Tag {
+    var counter=Accounter.unlimited()
+    return Tag.Compound(read_gzipped(raw,mut counter)!)
+}
+fn payload(source: String, prefix: str, file: str) -> Tag {
+    let Tag.Compound(root)=decoded(read(join(source,"{prefix}-{file}.dat"))!) else panic("saved envelope")
+    return root["data"].copy()
+}
+pub fn main(){
+    assert(args().len()==1,"expected Java three-file witness")
+    let source=args()[0].copy()
+    let base=join(temp_dir()!,"calcite-three-files-{Uuid.random().to_string()}")
+    let world=join(base.copy(),"world")
+    let players=join(world.copy(),"players/data")
+    let rescue=join(base.copy(),"rescue")
+    make_dir_all(players.copy())!
+    write(join(world.copy(),"level.dat"),read(join(source.copy(),"level.dat"))!)!
+    // Physical refusal, confined to the disposable fixture: the ancestor
+    // name is a regular file rather than a directory.
+    let block=join(world.copy(),"data")
+    write(block.copy(),[1u8])!
+    let net=Net.new()!
+    var saving=Saving.start(PlayerFiles{folder:players},world.copy(),net.waker()!,false)
+    saving.open_journal(JournalSetup{folder:rescue.copy(),level:String("world"),max_bytes:1<<30,id:String("three-files"),started_ms:5,prefix:String("journal")})
+    saving.wait()
+    _=saving.take_done()
+    let kind=["scheduled_events","random_sequences","stopwatches"]
+    for pass in 0..2{
+        let prefix=if pass==0 {"first"} else {"last"}
+        saving.tick=u64.wrap(pass+1)
+        saving.hold()
+        for name in kind {
+            saving.save(Save.Data(Identifier.parse("minecraft:{name}")!,payload(source.copy(),prefix,name)))
+        }
+        saving.wait()
+        _=saving.take_done()
+        let kept=saving.kept_for_test()
+        assert(kept.files==3 and kept.records==0,"the actual three files did not remain pending independently")
+        assert(read(block.copy())! == [1u8],"native saver altered the obstruction")
+    }
+    var latest=Map<String,Tag>()
+    var counts=Map<String,i32>()
+    for (_,path) in journal_files(rescue.copy(),String("journal")){
+        let parsed=read_journal(read(path)!)
+        assert(parsed.problem==none and parsed.torn==0usize,"native journal damaged")
+        for batch in parsed.batches {for row in batch.records {
+            for name in kind {
+                if row.key=="data/minecraft/{name}.dat"{
+                    let Tag.Compound(root)=decoded(row.payload) else panic("journal envelope")
+                    latest.insert(String(name),root["data"].copy())
+                    counts.insert(String(name),(counts.get(String(name)) ?? 0)+1)
+                }
+            }
+        }}
+    }
+    for name in kind{
+        assert(counts[String(name)]==2 and latest[String(name)]==payload(source.copy(),"last",name),"native newest journal differs: {name}")
+    }
+    remove_file(block)!
+    assert(saving.catch_up(),"native pending files did not retry")
+    saving.wait()
+    _=saving.take_done()
+    assert(saving.kept_for_test().files==0,"native pending file retained after exact write")
+    for name in kind {
+        assert(decoded(read(join(world.copy(),"data/minecraft/{name}.dat"))!) ==
+                decoded(read(join(source.copy(),"last-{name}.dat"))!),"native cold envelope differs: {name}")
+    }
+    println("native real saver: 6 durable handed rows, 3 withheld files, 3 exact decoded latest envelopes after retry")
+    saving.clean()
+    saving.wait()
+    remove_dir_all(base)!
+}

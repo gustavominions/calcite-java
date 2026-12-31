@@ -872,6 +872,17 @@ final class WorldTimeFiles {
     static PendingRandomSequence refreshPendingSavedData(PendingRandomSequence pending,CompoundTag latest,
             RandomSequenceJournal journal,RandomSequenceLease lease)throws IOException{
         if(pending.kind==RetrySavedKind.RANDOM_SEQUENCES)throw new IOException("ordinary ancillary refresh does not change RNG owner");
+        return refreshPendingKnownFile(pending,latest,journal,lease);
+    }
+
+    static PendingRandomSequence refreshPendingStockRandomSequence(PendingRandomSequence pending,CompoundTag latest,
+            RandomSequenceJournal journal,RandomSequenceLease lease)throws IOException{
+        if(pending.kind!=RetrySavedKind.RANDOM_SEQUENCES)throw new IOException("wrong ordinary random-sequence retry owner");
+        return refreshPendingKnownFile(pending,latest,journal,lease);
+    }
+
+    private static PendingRandomSequence refreshPendingKnownFile(PendingRandomSequence pending,CompoundTag latest,
+            RandomSequenceJournal journal,RandomSequenceLease lease)throws IOException{
         lease.verify();pending.parents.verify();pending.identity.verify(pending.before.path(),pending.before.bytes());pending.before.verifyWritable();
         if(pending.captured(latest))return pending;
         var raw=AnvilCompression.GZIP.compress(savedDataBytes(pending.before,latest));

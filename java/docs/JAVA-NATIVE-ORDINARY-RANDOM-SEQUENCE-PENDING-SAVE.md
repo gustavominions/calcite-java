@@ -40,9 +40,12 @@ receipts RNG dirty state or allows the drained journal to
 retire. Each next real tick checks one monotonic deadline
 (1,2,4,8,16,30,30... seconds, no timer or per-draw queue).
 An unchanged pending RNG state reissues its complete exact
-already-durable bytes without a new journal record. If live
-RNG advanced, the latest canonical complete state is freshly
-staged/forced and journaled before replacing the target.
+already-durable bytes without a new journal record. A newer actual
+periodic/explicit handoff stages and journals the canonical complete
+RNG state even if physical backoff is still in progress; a mere
+retry tick never captures an unhanded live draw. While an existing
+unnamed metadata base prevents exact pending-file proof, a new
+handed capture remains held until its normal named-base retry.
 There is no intermediate publication of obsolete pending
 state, no extra RNG draw, and no accumulating per-save list.
 One safe refused later attempt replaces the pending cut and
@@ -59,9 +62,9 @@ postmove refusal cases run two initial attempts and then
 seven exact deterministic deadline checks per case
 (1/2/4/8/16/30/30); each just-before deadline is silent,
 including an ordinary periodic checkpoint. The unchanged
-retry retains only its one journal row, a newer actual draw
-adds precisely one fresh row, and following refusals keep
-that latest row. Actual independent command saves proceed;
+retry retains only its one journal row; a newer actual checkpoint
+after a draw adds precisely one fresh row before any new write
+attempt, and following refusals keep that latest row. Actual independent command saves proceed;
 a stale duplicate RNG saver is clean-refused and journal
 retirement is blocked while even a moved pending image
 matches. Final receipt and cold recovery after removing the
@@ -71,12 +74,13 @@ A real optional journal compaction retains the pending row
 across 14 independent actual command saves. A separate
 actual >8MiB source and real level/clock stage hold an
 unnamed journal: retry at its deadline performs no write;
-ordinary independent command save and newer RNG draw occur;
+ordinary independent command save and newer RNG handoff occur;
 actual named journal-5 union retains the previous pending
 raw bytes. Resuming the same due retry journals and saves
-the newest exact draw; cold restoration matches. Three
-refusal controls cover CRC-valid same-sized source journal
-change, changed physical target and unresolved forced close;
+the newest exact handed state; cold restoration matches.
+Four refusal controls cover CRC-valid same-sized source journal
+change, changed physical target, same-byte foreign inode during
+newer backoff capture and unresolved forced close;
 no unsafe attempted replacement or healthy retirement, and
 forced-close retained journal restores exact newest bytes
 on cold startup.
