@@ -31,39 +31,82 @@ final class LiveTerrainSpread {
     private static int dampening(int from,int to){
         return LIGHT.occluded(from,to,Direction.UP.ordinal())?16:LIGHT.dampening(to);
     }
-    private static boolean survives(int from,int above,LiveFluidWorld fluids){
-        return above==0||above==SNOW_ONE||fluids.liquid(above).amount()!=8&&dampening(from,above)<15;
+    private static boolean survives(int from,int above,Plot plot){
+        return above==0||above==SNOW_ONE||plot.fluidAmount(above)!=8&&dampening(from,above)<15;
     }
-    static boolean tick(int state,BlockPos at,TicketedStockLevel level,LivePlayWorld world,
-                        LiveFluidWorld fluids,boolean sky,IntSupplier skyDarken,RandomGenerator random)throws IOException{
+    interface Plot{
+        int state(BlockPos p);
+        boolean inHeight(int y);
+        boolean bright(BlockPos p);
+        boolean flatAround();
+        int flatRow(int y);
+        int fluidAmount(int state);
+        boolean water(int state);
+        void write(BlockPos p,int state)throws IOException;
+    }
+    /** Native flat no-target cut; an unproved/mixed row falls through. */
+    private static boolean flatNoTarget(int spreading,int y,Plot plot){
+        for(int ty=y-3;ty<=y+1;ty++){
+            int target=plot.flatRow(ty);
+            if(target<0)return false;
+            if(target==DIRT){
+                int above=plot.flatRow(ty+1);
+                if(above<0||survives(spreading,above,plot)&&!plot.water(above))return false;
+            }
+        }
+        return true;
+    }
+    static boolean tickSource(int state,BlockPos at,Plot plot,RandomGenerator random)throws IOException{
         boolean grass=state==GRASS||state==GRASS_SNOW,mycelium=state==MYCELIUM||state==MYCELIUM_SNOW;
         boolean nylium=state==CRIMSON||state==WARPED;
         if(!grass&&!mycelium&&!nylium)return false;
-        var chunk=level.editable(new ChunkPos(at.x()>>4,at.z()>>4));
-        if(chunk.isEmpty())return true;
-        int min=chunk.get().world().minY(),max=chunk.get().world().maxYExclusive();
         var skyAt=at.offset(0,1,0);
-        int above=read(world,skyAt,min,max);
+        int above=plot.state(skyAt);
         if(above<0)return true;
         if(nylium){
-            if(dampening(state,above)>=15)world.replace(at,NETHERRACK,3);
+            if(dampening(state,above)>=15)plot.write(at,NETHERRACK);
             return true;
         }
-        if(!survives(state,above,fluids)){
-            world.replace(at,DIRT,3);
+        if(!survives(state,above,plot)){
+            plot.write(at,DIRT);
             return true;
         }
-        if(Math.max(level.light(skyAt,false),sky?level.light(skyAt,true)-skyDarken.getAsInt():0)<9)return true;
+        if(!plot.bright(skyAt))return true;
         int plain=grass?GRASS:MYCELIUM,covered=grass?GRASS_SNOW:MYCELIUM_SNOW;
+        int lx=at.x()&15,lz=at.z()&15;
+        if(lx>=1&&lx<=14&&lz>=1&&lz<=14&&plot.flatAround()&&flatNoTarget(plain,at.y(),plot)){
+            // Native consumes precisely the same four x/y/z attempts while
+            // avoiding coordinate/state reads when no row can propagate.
+            for(int i=0;i<4;i++){random.nextInt(3);random.nextInt(5);random.nextInt(3);}
+            return true;
+        }
         for(int i=0;i<4;i++){
-            // Native draws x, y then z, even if the previous try spread or this target is dirt-free.
             var target=at.offset(random.nextInt(3)-1,random.nextInt(5)-3,random.nextInt(3)-1);
-            if(target.y()<min||target.y()>=max||read(world,target,min,max)!=DIRT)continue;
-            int top=read(world,target.offset(0,1,0),min,max);
-            if(top<0||!survives(plain,top,fluids)||fluids.liquid(top).id()==fluids.waterFluid())continue;
-            world.replace(target,snowCover(top)?covered:plain,3);
+            if(!plot.inHeight(target.y())||plot.state(target)!=DIRT)continue;
+            int top=plot.state(target.offset(0,1,0));
+            if(top<0||!survives(plain,top,plot)||plot.water(top))continue;
+            plot.write(target,snowCover(top)?covered:plain);
         }
         return true;
+    }
+    static boolean tick(int state,BlockPos at,TicketedStockLevel level,LivePlayWorld world,
+                        LiveFluidWorld fluids,boolean sky,IntSupplier skyDarken,RandomGenerator random)throws IOException{
+        if(state!=GRASS&&state!=GRASS_SNOW&&state!=MYCELIUM&&state!=MYCELIUM_SNOW&&state!=CRIMSON&&state!=WARPED)return false;
+        var pos=new ChunkPos(at.x()>>4,at.z()>>4);
+        var chunk=level.editable(pos);
+        if(chunk.isEmpty())return true;
+        var column=chunk.get().world();
+        int min=column.minY(),max=column.maxYExclusive();
+        return tickSource(state,at,new Plot(){
+            public int state(BlockPos p){return read(world,p,min,max);}
+            public boolean inHeight(int y){return y>=min&&y<max;}
+            public boolean bright(BlockPos p){return Math.max(level.light(p,false),sky?level.light(p,true)-skyDarken.getAsInt():0)>=9;}
+            public boolean flatAround(){return level.dryFlatAround(pos);}
+            public int flatRow(int y){return inHeight(y)?column.stockUniformRow(y):0;}
+            public int fluidAmount(int s){return fluids.liquid(s).amount();}
+            public boolean water(int s){return fluids.liquid(s).id()==fluids.waterFluid();}
+            public void write(BlockPos p,int s)throws IOException{world.replace(p,s,3);}
+        },random);
     }
     private static int read(LivePlayWorld world,BlockPos p,int min,int max){
         return p.y()<min||p.y()>=max?0:world.state(p).orElse(-1);

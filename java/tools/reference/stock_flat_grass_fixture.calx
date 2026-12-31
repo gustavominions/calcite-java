@@ -1,0 +1,128 @@
+/// Reference stock grass/mycelium and exact native flat layer no-target shortcut.
+module test.stock_flat_grass_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import world.light.{LightStates,UP}
+import random.taped.{TapedRandom}
+import std.env.{args}
+
+const UPDATE_ALL:i32=3
+const RT_WATER:u8=1u8
+const RT_SNOWY:u8=2u8
+const RT_SNOW_LAYER_1:u8=4u8
+
+struct Owner{
+    light:LightStates
+    grass:u32
+    mycelium:u32
+    grass_plain:u32
+    grass_snowy:u32
+    mycelium_plain:u32
+    mycelium_snowy:u32
+    dirt:u32
+    dirt_state:u32
+    snow_layer_1:u32
+    dirt_single_state:bool
+    fast_flags:List<u8>
+}
+impl Owner{
+// source bodies inserted by reproduction script
+}
+
+struct Plot{
+    scene:i32
+    start:u32
+    air:u32
+    dirt:u32
+    stone:u32
+    snow:u32
+    random:TapedRandom
+    changed:List<(i32,i32,i32,u32)>
+}
+impl Plot{
+    fn layer(self,y:i32)->u32{
+        if y==8{return self.start}
+        if self.scene==1 and y>=5 and y<=7{return self.dirt}
+        if self.scene==2 and y==6{return self.dirt}
+        if self.scene==3 and y==9{return self.stone}
+        if self.scene==6 and y==9{return self.snow}
+        return self.air
+    }
+    fn spawn_state(self,x:i32,y:i32,z:i32)->u32{
+        println("R\t{x}\t{y}\t{z}")
+        for i in (0..self.changed.len()).rev(){
+            let c=self.changed[i]
+            if c.0==x and c.1==y and c.2==z{return c.3}
+        }
+        if self.scene==5 and x==9 and y==8 and z==8{return self.dirt}
+        return self.layer(y)
+    }
+    fn is_flat_around_chunk(self,x:i32,z:i32)->bool{
+        println("F\t{x}\t{z}")
+        return self.scene!=5
+    }
+    fn flat_layer_state_at(self,y:i32)->u32{
+        println("L\t{y}");return self.layer(y)
+    }
+    fn set_block(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32)->bool{
+        println("W\t{x}\t{y}\t{z}\t{state}\t{flags}");self.changed.push((x,y,z,state));return true
+    }
+    fn next_int_below(mut self,bound:i32)->i32{
+        let value=self.random.next_int_below(bound)
+        println("D\t{bound}\t{value}");return value
+    }
+}
+fn raw_brightness_at_least(level:Plot,x:i32,y:i32,z:i32,darken:i32,threshold:i32)->bool{
+    println("B\t{x}\t{y}\t{z}")
+    let light=if level.scene==4{8}else{15}
+    return light-darken>=threshold
+}
+fn main(){
+    let argv=args();var logs=List<Entry>();let jar=vanilla_jar(argv[0].copy())!
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)??panic("registries")
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let fluids=regs.builtin[regs.find_builtin(String("fluid"))!].copy()
+    let f=Facts.new(blocks,fluids,BlockStates.new([1],[1],1))!
+    let grass=f.named_block("grass_block")!
+    let mycelium=f.named_block("mycelium")!
+    let dirt=f.named_block("dirt")!
+    let snow=f.named_block("snow")!
+    let snow1=f.with_int(f.default_state(snow),"layers",1)!
+    let snowy=f.tag(String("minecraft:snow"))
+    var flags=List<u8>()
+    var dirt_count=0
+    for s in 0..f.table.len(){
+        let b=f.block(s)
+        if b==dirt{dirt_count+=1}
+        var flag=0u8
+        if f.fluid_in(s,"minecraft:water"){flag=flag|RT_WATER}
+        if s!=0 and f.in_set(s,snowy){flag=flag|RT_SNOWY}
+        if b==snow and f.get_int(s,"layers")==some(1){flag=flag|RT_SNOW_LAYER_1}
+        flags.push(flag)
+    }
+    let owner=Owner{light:LightStates.with_table(some(f.table.copy())),grass:grass,mycelium:mycelium,
+        grass_plain:f.with_bool(f.default_state(grass),"snowy",false)!,
+        grass_snowy:f.with_bool(f.default_state(grass),"snowy",true)!,
+        mycelium_plain:f.with_bool(f.default_state(mycelium),"snowy",false)!,
+        mycelium_snowy:f.with_bool(f.default_state(mycelium),"snowy",true)!,
+        dirt:dirt,dirt_state:f.default_state(dirt),snow_layer_1:snow1,dirt_single_state:dirt_count==1,fast_flags:flags}
+    for kind in 0..2{
+        let state=if kind==0{owner.grass_plain}else{owner.mycelium_plain}
+        for scene in 0..8{
+            let x=if scene==7{0}else{8}
+            for index in 0..48{
+                let seed=i64(index*4093+17)
+                var plot=Plot{scene:scene,start:state,air:f.ids.air_state,dirt:owner.dirt_state,
+                    stone:f.default_state(f.named_block("stone")!),snow:snow1,random:TapedRandom.new(seed),
+                    changed:List<(i32,i32,i32,u32)>()}
+                println("C\t{kind}\t{scene}\t{x}\t{seed}\t{state}")
+                owner.spread(f,mut plot,state,x,8,8,0)
+                println("Q\t{plot.random.raw_seed_if_untaped()!}")
+            }
+        }
+    }
+}
