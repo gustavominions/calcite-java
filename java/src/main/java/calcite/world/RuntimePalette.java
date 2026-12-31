@@ -1,9 +1,5 @@
 package calcite.world;
 
-import java.io.ByteArrayOutputStream;
-import java.io.DataOutputStream;
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -175,28 +171,36 @@ public final class RuntimePalette {
     public byte[] wireAligned() { return wire(true); }
 
     private byte[] wire(boolean alignBlockStates) {
-        try {
-            var bytes = new ByteArrayOutputStream();
-            var out = new DataOutputStream(bytes);
-            int width = bits();
-            boolean align = alignBlockStates && kind == Kind.BLOCK_STATES && !global && width > 4 && width < 8;
-            out.writeByte(align ? 8 : width);
-            if (!global) {
-                if (bits() != 0) writeVarInt(out, palette.size());
-                for (int value : palette) writeVarInt(out, value);
-            }
-            if (align) {
-                BitStorage widened = new BitStorage(8, entries);
-                for (int i = 0; i < entries; i++) widened.set(i, values.get(i));
-                for (long word : widened.words()) out.writeLong(word);
-            } else if(sub4()) Sub4BlockWords.write4(values,out);
-            else if (values != null) {
-                for (long word : values.words()) out.writeLong(word);
-            }
-            return bytes.toByteArray();
-        } catch (IOException impossible) {
-            throw new UncheckedIOException(impossible);
+        var out=new SectionWireBuffer(wireSize(alignBlockStates));
+        writeWire(out,alignBlockStates);
+        return out.finish();
+    }
+    private boolean alignBlocks(boolean requested,int width){
+        return requested&&kind==Kind.BLOCK_STATES&&!global&&width>4&&width<8;
+    }
+    int wireSize(boolean alignedBlocks){
+        int width=bits(),size=1;
+        if(!global){
+            if(width!=0)size+=SectionWireBuffer.varIntSize(palette.size());
+            for(int value:palette)size+=SectionWireBuffer.varIntSize(value);
         }
+        if(alignBlocks(alignedBlocks,width))return size+entries;
+        if(sub4())return size+(entries>>1);
+        return size+storageWords()*Long.BYTES;
+    }
+
+    /** The original palette order/width, directly appended into the
+     * owner's final section image. No storage words escape or mutate. */
+    void writeWire(SectionWireBuffer out,boolean alignedBlocks){
+        int width=bits();boolean align=alignBlocks(alignedBlocks,width);
+        out.u8(align?8:width);
+        if(!global){
+            if(width!=0)out.varInt(palette.size());
+            for(int value:palette)out.varInt(value);
+        }
+        if(align)out.alignedBlocks(values);
+        else if(sub4())Sub4BlockWords.write4(values,out);
+        else if(values!=null)for(int i=0,n=storageWords();i<n;i++)out.i64(values.wordAt(i));
     }
 
     public DiskData pack() {
@@ -364,8 +368,4 @@ public final class RuntimePalette {
     }
     private static int bitsFor(int distinct) { return Integer.SIZE - Integer.numberOfLeadingZeros(distinct - 1); }
     private static int diskBits(Kind kind, int distinct) { return distinct <= 1 ? 0 : Math.max(kind.minBits, bitsFor(distinct)); }
-    private static void writeVarInt(DataOutputStream out, int value) throws IOException {
-        while ((value & ~127) != 0) { out.writeByte((value & 127) | 128); value >>>= 7; }
-        out.writeByte(value);
-    }
 }

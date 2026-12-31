@@ -97,4 +97,8 @@ final class Sub4BlockWords {
         return out;
     }
     static void write4(BitStorage storage,DataOutputStream out)throws IOException{four(storage,out::writeLong);}
+    static void write4(BitStorage storage,SectionWireBuffer out){
+        try{four(storage,out::i64);}
+        catch(IOException impossible){throw new UncheckedIOException(impossible);}
+    }
 }

@@ -1,0 +1,64 @@
+/// Actual native Section.write/send and Chunk.write_sections, not a
+/// reimplementation of the wire algorithm. Inputs are canonical held
+/// state/biome arrays covering all palette widths and section bounds.
+module test.native_section_append_fixture
+import world.chunk.{BlockStates,Chunk,Section}
+import world.biome_palette.{BiomeContainer}
+import std.palette.{PalettedContainer}
+import std.io.{write,flush}
+
+fn word(out:mut List<u8>,value:i32){for i in 0..4u32{out.push(u8.wrap(value>>>(8*i)))}}
+fn blob(out:mut List<u8>,data:List<u8>){word(mut out,i32.wrap(data.len()));out.extend(data)}
+fn block_count(case:i32,section:i32)->i32{
+    if case==0{return [1,2,3,4,5,8,9,16,17,32,33,64,65,128,129,255,256,257][usize.wrap(section%18)]}
+    if case==1{return [17,33,65,127][usize.wrap(section%4)]}
+    if case==2{return [2,255,256,257][usize.wrap(section)]}
+    if case==3{return if section==63{17}else if section==128{65}else if section==253{257}else{1}}
+    if case==4{return 300+(section%3)*100}
+    return [1,17,65,257][usize.wrap(section)]
+}
+fn biome_count(case:i32,section:i32)->i32{
+    if case==5{return [1,17,256,300][usize.wrap(section)]}
+    if case==3{return if section%63==0{68}else{1}}
+    return [1,2,3,4,5,8,9,16,17,32,33,64,65,68][usize.wrap((section+case*3)%14)]
+}
+fn block_id(k:i32)->u32{
+    return if k<8 {[0u32,1u32,89u32,4926u32,16005u32,16003u32,294u32,9099u32][usize.wrap(k)]}else{u32.wrap(1000+k)}
+}
+fn slot(i:i32,count:i32,section:i32,case:i32)->i32{
+    return if i<count{i}else{(i*17+(i>>2)*13+section*3+case)%count}
+}
+pub fn main(){
+    var out=List<u8>()
+    word(mut out,6)
+    var id=0
+    for (bottom,sections,registry) in [(-64,24,68),(0,16,68),(-16,4,68),(-2032,254,68),(-64,24,68),(-64,4,512)]{
+        let table=BlockStates.new([],[],u32.wrap(registry))
+        var parts=List<Section>()
+        for section in 0..sections{
+            let count=block_count(id,section)
+            let bc=biome_count(id,section)
+            var values=List<u32>()
+            var biomes=List<u32>()
+            for i in 0..4096{
+                values.push(block_id(if count==1{section%8}else{slot(i,count,section,id)}))
+                biomes.push(u32.wrap((slot(i,bc,section,id)+42)%registry))
+            }
+            let blocks=PalettedContainer.from_values(values[0],table.block_strategy(),values)
+            let biome=BiomeContainer.from_values(biomes[0],u32.wrap(registry),biomes)
+            parts.push(Section.from(table,blocks,biome))
+        }
+        let chunk=Chunk.of(bottom,parts)
+        var raw=List<u8>();var aligned=List<u8>();var only_biomes=List<u8>()
+        for index in 0..usize.wrap(sections){
+            let s=chunk.section(index)
+            s.write(mut raw)
+            s.biomes().write(mut only_biomes)
+        }
+        chunk.write_sections(mut aligned)
+        word(mut out,id);word(mut out,bottom);word(mut out,sections);word(mut out,registry)
+        blob(mut out,raw);blob(mut out,aligned);blob(mut out,only_biomes)
+        id+=1
+    }
+    write(out);flush()
+}

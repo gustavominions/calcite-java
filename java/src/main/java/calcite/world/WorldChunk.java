@@ -1,9 +1,5 @@
 package calcite.world;
 
-import java.io.ByteArrayOutputStream;
-import java.io.DataOutputStream;
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.Optional;
@@ -769,23 +765,24 @@ public final class WorldChunk {
 
     /** Only the biome palettes, from the bottom section up. */
     public byte[] writeBiomeSections() {
-        var data=new ByteArrayOutputStream();
-        for(Section s:sections) data.writeBytes(s.biomes.wire());
-        return data.toByteArray();
+        int size=0;
+        for(Section s:sections)size=Math.addExact(size,s.biomes.wireSize(false));
+        var out=new SectionWireBuffer(size);
+        for(Section s:sections)s.biomes.writeWire(out,false);
+        return out.finish();
     }
 
+    /** Native Chunk.write_sections -> Section.send/write: append each
+     * section in order into one independently owned final image. */
     private byte[] writeSections(boolean alignedBlocks) {
-        try {
-            var data=new ByteArrayOutputStream();
-            var out=new DataOutputStream(data);
-            for(Section s : sections) {
-                out.writeShort(s.nonEmpty);
-                out.writeShort(s.fluid);
-                out.write(alignedBlocks ? s.blocks.wireAligned() : s.blocks.wire());
-                out.write(s.biomes.wire());
-            }
-            return data.toByteArray();
-        } catch(IOException impossible) { throw new UncheckedIOException(impossible); }
+        int size=0;
+        for(Section s:sections)size=Math.addExact(size,4+s.blocks.wireSize(alignedBlocks)+s.biomes.wireSize(false));
+        var out=new SectionWireBuffer(size);
+        for(Section s:sections){
+            out.i16(s.nonEmpty);out.i16(s.fluid);
+            s.blocks.writeWire(out,alignedBlocks);s.biomes.writeWire(out,false);
+        }
+        return out.finish();
     }
 
     private BitStorage map(Heightmap kind) { return heights[kind.ordinal()]; }
