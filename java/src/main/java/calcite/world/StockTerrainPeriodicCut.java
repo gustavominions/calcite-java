@@ -143,19 +143,21 @@ final class StockTerrainPeriodicCut {
      * publication and never a partially encoded physical cut. */
     private List<EncodedRun> encode(ScopedLease lease,Runnable encodingWitness)throws IOException{
         var all=new ArrayList<EncodedRun>(runs.size());long bytes=0;
-        for(var run:runs){
-            var packed=new ArrayList<AnvilRegionFile.EncodedChunk>(run.rows.size());
-            for(var row:run.rows){
-                lease.verify(run.region.key.dimension());
-                if(!row.request.permit().get())throw new IOException("periodic terrain permit withdrawn before encoding");
-                if(encodingWitness!=null)encodingWitness.run();
-                int limit=(int)Math.min(MAX_INLINE_PACKED,packedReservation(row.after.length));
-                byte[] body=AnvilCompression.DEFLATE.compressDeflateBounded(row.after,limit);
-                if((bytes+=row.before.length+(long)row.after.length+body.length)>MAX_BYTES)
-                    throw new IOException("periodic terrain encoded cut exceeds held-byte limit");
-                packed.add(new AnvilRegionFile.EncodedChunk(row.request.position(),body));
+        try(var deflate=new AnvilCompression.BoundedDeflate()){
+            for(var run:runs){
+                var packed=new ArrayList<AnvilRegionFile.EncodedChunk>(run.rows.size());
+                for(var row:run.rows){
+                    lease.verify(run.region.key.dimension());
+                    if(!row.request.permit().get())throw new IOException("periodic terrain permit withdrawn before encoding");
+                    if(encodingWitness!=null)encodingWitness.run();
+                    int limit=(int)Math.min(MAX_INLINE_PACKED,packedReservation(row.after.length));
+                    byte[] body=deflate.encode(row.after,limit);
+                    if((bytes+=row.before.length+(long)row.after.length+body.length)>MAX_BYTES)
+                        throw new IOException("periodic terrain encoded cut exceeds held-byte limit");
+                    packed.add(new AnvilRegionFile.EncodedChunk(row.request.position(),body));
+                }
+                all.add(new EncodedRun(run,List.copyOf(packed)));
             }
-            all.add(new EncodedRun(run,List.copyOf(packed)));
         }
         return all;
     }

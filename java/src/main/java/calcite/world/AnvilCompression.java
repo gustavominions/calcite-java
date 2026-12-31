@@ -6,7 +6,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.Objects;
+import java.util.Arrays;
 import java.util.zip.DeflaterOutputStream;
+import java.util.zip.Deflater;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import java.util.zip.InflaterInputStream;
@@ -71,6 +73,33 @@ public enum AnvilCompression {
         };
         try(var stream=new DeflaterOutputStream(bounded)){stream.write(raw);}
         return bytes.toByteArray();
+    }
+    /** Native encode_cached's reusable scratch, owned by one already-bounded
+     * periodic stock pass. The returned bytes never alias the next row. */
+    static final class BoundedDeflate implements AutoCloseable {
+        private final Deflater stream=new Deflater(6);
+        private byte[] scratch=new byte[512];
+        private boolean closed;
+
+        byte[] encode(byte[] raw,int limit)throws IOException{
+            Objects.requireNonNull(raw,"raw");
+            if(closed)throw new IllegalStateException("closed periodic deflate session");
+            if(limit<=0||limit>MAX_COMPRESSED_BYTES)throw new IllegalArgumentException("invalid bounded deflate limit");
+            if(raw.length>MAX_INFLATED_BYTES)throw new IOException("chunk exceeds uncompressed size limit");
+            stream.reset();
+            stream.setInput(raw);
+            stream.finish();
+            int size=0,capacityLimit=limit+1;
+            while(!stream.finished()){
+                if(size==scratch.length)scratch=Arrays.copyOf(scratch,Math.min(capacityLimit,scratch.length<<1));
+                int produced=stream.deflate(scratch,size,Math.min(scratch.length,capacityLimit)-size);
+                size+=produced;
+                if(size>limit)throw new SizeLimit("periodic terrain encoded body exceeds inline reservation");
+                if(produced==0&&!stream.finished())throw new IOException("periodic deflater made no progress");
+            }
+            return Arrays.copyOf(scratch,size);
+        }
+        @Override public void close(){if(!closed){closed=true;stream.end();}}
     }
     // The store refuses a decodable empty stream, not an arbitrary malformed record.
     boolean emptySave(byte[] data) {

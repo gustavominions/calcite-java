@@ -1,0 +1,24 @@
+/// The actual stock RegionFile encoder, across the captured physical
+/// periodic FULL before, cut and next checkpoint bodies. Run in proof dir.
+module native_stock_periodic_deflate
+import std.fs.{read}
+import std.io.{write,flush}
+import std.bytes.{put_u32_le}
+import storage.region.{Compression,encode,encode_cached_level}
+
+pub fn main(){
+    var scratch=List<u8>()
+    var out=List<u8>()
+    put_u32_le(mut out,12u32)
+    for phase in ["before","cut","next"] {
+        for i in 0..4 {
+            let raw=read("{phase}/{i}.nbt")!
+            let ordinary=encode(raw.copy(),Compression.Deflate)
+            let packed=encode_cached_level(raw,Compression.Deflate,6u32,mut scratch)
+            assert(ordinary==packed)
+            put_u32_le(mut out,u32.wrap(packed.len()))
+            out.extend(packed)
+        }
+    }
+    write(out);flush()
+}
