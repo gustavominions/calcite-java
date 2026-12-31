@@ -1314,6 +1314,15 @@ public final class LivePlayWorld {
         flush();return true;
     }
 
+    /** Native advanceTree's stage0 -> stage1, flags 260 (no client state
+     * update). Only this exact same-block, no-entity transition is admitted. */
+    boolean advanceStockSapling(BlockPos pos,int before,int after)throws IOException{
+        check();flush();
+        if(!LiveSaplingGrowth.transition(before,after)||level.block(pos).orElse(-1)!=before||!stockPlantCell(pos,after))return false;
+        var edit=level.lighting().replace(position(pos),after);if(edit.isEmpty())return false;
+        finishReplacement(edit.get(),before,260);
+        return true;
+    }
     /** Even an accepted no-change growth (beetroot) requires a held, writable FULL cell. */
     boolean stockPlantCell(BlockPos pos,int next)throws IOException{
         check();flush();var held=level.editable(new ChunkPos(pos.x()>>4,pos.z()>>4));

@@ -34,6 +34,8 @@ final class LiveRandomBlockTicks {
             return next.equals("minecraft:sweet_berry_bush[age="+(age+1)+"]");
         return false;
     }
+    private boolean stockSaplingGrowth;
+    void bindStockSaplingGrowth(){stockSaplingGrowth=true;}
     private LiveThermalMelt thermalMelt;
     private LiveStockDripstone stockDripstone;
     void stockDripstone(LiveStockDripstone owner){stockDripstone=Objects.requireNonNull(owner);}
@@ -116,6 +118,7 @@ final class LiveRandomBlockTicks {
             return;
         }
         try {
+            if(stockSaplingGrowth&&LiveSaplingGrowth.tick(before,pos,world,sky,skyDarken,random))return;
             if(LiveRedstoneOreTick.tick(before,pos,world))return;
             if(thermalMelt!=null&&thermalMelt.tick(before,pos,random))return;
             if(stockDripstone!=null&&stockDripstone.tick(before,pos,random))return;
