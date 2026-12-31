@@ -140,6 +140,17 @@ final class NativeResidentChunkReads {
         apply(plan,byKey);
         return true;
     }
+    /** Positive existing FULL hit only; do not clean, insert, or queue
+     * anything on a speculative body fast-path qualification. */
+    boolean currentFullHit(long key,long current){
+        if(current<=0)return false;
+        for(int i=0;i<size;i++)if(keys[i]==key&&statuses[i]==FULL){
+            if(stamps[i]==0||stamps[i]==LOADING)return false;
+            if(stamps[i]==current)return true;
+            // A stale positive slot would be retired before look_about.
+        }
+        return false;
+    }
     /** Native look_about's one FULL column: the exact effect of accepting
      * a single positive peek step. A missing holder is refused before
      * cleaning or touching the four-slot cache, as with a refused Plan. */

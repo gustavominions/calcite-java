@@ -4199,6 +4199,32 @@ public final class LiveItemEntities {
         for(var orb:orbs.residents())if(!orb.nativePushCandidate||orb.orb.removed()||orb.orb.following()!=null)return false;
         return true;
     }
+    /** Complete neutral ground fast turn, after the shared clocks advance.
+     * Exact same owner tail as a general item turn; no new admission or
+     * interpretation of an unknown body/column. */
+    private boolean nativeRestingItem(Item item,ChunkPos from,Vec3 old,CompoundTag stack,long gameTime){
+        if(!(world instanceof LiveItemPhysics physics)||!item.nativeReadCandidate||!item.nativeLidCandidate
+                ||!item.ground||item.noGravity||item.ticks<=1||item.fallDistance!=0||item.fire!=0||item.unhurt!=0
+                ||item.portalCooldown!=0||item.pendingLidMove||item.pistonTime!=Long.MIN_VALUE
+                ||item.savedEscapeSeed||item.lastDryFall!=null||item.webStuck
+                ||item.nativeWaterCandidate||item.nativeLavaCandidate||item.nativeWebCandidate||item.nativeHoneyCandidate
+                ||item.nativeCactusCandidate||item.nativeFireCandidate||item.data.health()!=5)return false;
+        var motion=item.velocity;
+        boolean rest=motion.x()*motion.x()+motion.z()*motion.z()<=1.0e-5F&&(item.ticks+item.entity)%4!=0;
+        var turn=physics.nativeRestingItem(old,motion,item.nativeReadSupport,item.nativeReadFrom,item.nativeReadTo,rest);
+        if(turn==null||!isolatedSavedItemEscape(item)
+                ||!simpleCarryResidents(box(old),new Vec3(motion.x(),motion.y()-.04,motion.z())))return false;
+        // The witness is already a single held FULL hit, uniform plain floor
+        // and air. Commit the same actual native look once, before mutation.
+        physics.commitNativeRestingItem(from);
+        if(turn.moved()){
+            relocatePushItem(item,turn.position());
+            item.nativeReadFrom=old;item.nativeReadTo=item.position;
+        }
+        item.velocity=turn.velocity();
+        finishItemBody(item,from,from,old,stack,NativeItemReads.FAST,null,null,gameTime);
+        return true;
+    }
     private void tickItemBody(Item i,Set<ChunkPos> active,long gameTime)throws IOException{
             if(i.data.removed()||!active.contains(i.column()))return;
             if(!i.data.beginTick()){
@@ -4209,10 +4235,12 @@ public final class LiveItemEntities {
             var nativeMotion=i.velocity;boolean nativeGround=i.ground;double nativeFall=i.fallDistance;
             boolean hadLid=i.pendingLidMove;
             int nativePortal=i.portalCooldown;
+            int nativeUnhurt=i.unhurt;
             i.ticks++;
             if(i.unhurt>0)i.unhurt--;
             if(i.portalCooldown>0)i.portalCooldown--;
             i.data.beforeMove();
+            if(nativePortal==0&&nativeUnhurt==0&&nativeRestingItem(i,from,old,eventStack,gameTime))return;
             var v=i.velocity;
             var fluid=world.fluid(old);
             NativeItemWater waterTurn=null;
@@ -4400,6 +4428,10 @@ public final class LiveItemEntities {
                     i.nativeReadSupport=nativeMove.supportKnown()?nativeMove.support():null;
                 }
             }
+            finishItemBody(i,from,destination,old,eventStack,nativeReads,waterTurn,lavaTurn,gameTime);
+    }
+    private void finishItemBody(Item i,ChunkPos from,ChunkPos destination,Vec3 old,CompoundTag eventStack,
+            NativeItemReads nativeReads,NativeItemWater waterTurn,NativeItemLava lavaTurn,long gameTime){
             dirty.add(from); dirty.add(destination);
             if (i.position.y()<world.minY()-64) i.data.discard();
             if (!i.data.removed() && i.data.mergeDue(old,i.position,maximum(i.data.stack()))) merge(i,gameTime);

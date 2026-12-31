@@ -2066,6 +2066,56 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(y0<minY||y1>=maxY)return null;
         return new ColliderBounds(x0,y0,z0,x1,y1,z1);
     }
+    record RestingItemTurn(Vec3 position,Vec3 velocity,boolean moved){}
+    private long nativeRestingItemTurns;
+    long nativeRestingItemTurns(){return nativeRestingItemTurns;}
+    void commitNativeRestingItem(ChunkPos column){
+        // The read-only positive FULL holder/cache proof has just completed.
+        if(!level.acceptNativeItemSingleLook(column.x(),column.z()))
+            throw new IllegalStateException("proved resting item look changed");
+        nativeRestingItemTurns++;
+    }
+    /** ItemEntity.tick_moving's centered ordinary full-floor branch. Stronger
+     * local uniform-row proof, no speculative read-cache update or terrain
+     * load. The accepted look and age/merge tail remain with the item owner. */
+    RestingItemTurn nativeRestingItem(Vec3 at,Vec3 motion,BlockPos support,Vec3 priorFrom,Vec3 priorTo,boolean rest){
+        if(!headlessFrameAudienceFree()||!(residentFluids instanceof LiveFluidCurrents)
+                ||nativeRainActive.getAsBoolean()||captureResidentReads||frozenResidentReads
+                ||!Double.isFinite(motion.x())||!Double.isFinite(motion.y())||!Double.isFinite(motion.z())
+                ||motion.y()>0||motion.y()<-.2)return null;
+        var border=growthBorder.get();
+        if(border==null||!border.contains(new Aabb(at.x()-2,at.y(),at.z()-2,at.x()+2,at.y()+.25,at.z()+2)))return null;
+        int x=floor(at.x()),y=floor(at.y()),z=floor(at.z());
+        if(at.y()!=y||!new BlockPos(x,y-1,z).equals(support)
+                ||!stillItemCell(priorFrom,priorTo,x,y,z)||!stillItemCell(at,at,x,y,z))return null;
+        double mx=Math.abs(motion.x())<1e-7?0:motion.x(),mz=Math.abs(motion.z())<1e-7?0:motion.z();
+        var requested=new Vec3(at.x()+mx,at.y(),at.z()+mz);
+        if(!rest&&!stillItemCell(at,requested,x,y,z))return null;
+        var ask=new Vec3(motion.x(),motion.y()-.04,motion.z());
+        var cover=simpleDryCover(at,.25,.25,ask);
+        var column=ChunkPos.containing(at.x(),at.z());
+        if(cover==null||cover.x0>>4!=column.x()||cover.x1>>4!=column.x()
+                ||cover.z0>>4!=column.z()||cover.z1>>4!=column.z())return null;
+        // Native look_along must remain the same positive FULL hit. The
+        // floor/collider shell here is strictly inside that held column.
+        if(!level.currentNativeItemFullHit(column))return null;
+        try{
+            var loaded=level.editable(column);
+            if(loaded.isEmpty())return null;
+            var held=loaded.orElseThrow().world();
+            int floor=held.stockUniformRow(y-1);
+            if(!inertEscapeCube(floor)||!shapes.factors(registry.blockType(floor)).equals(MovementShapeCatalog.BlockFactors.DEFAULT)
+                    ||!held.stockAirRows(y,cover.y1))return null;
+            for(int yy=cover.y0;yy<y-1;yy++){
+                int row=held.stockUniformRow(yy);
+                if(row!=0&&!inertEscapeCube(row))return null;
+            }
+        }catch(IOException invalid){return null;}
+        if(rest)return new RestingItemTurn(at,ask,false);
+        float grip=.98F*.6F;
+        return new RestingItemTurn(mx*mx+mz*mz>1e-7?requested:at,
+                new Vec3(motion.x()*(double)grip,0,motion.z()*(double)grip),true);
+    }
     /** The native look_along prefix covers each body geometry read before
      * rain. At a one-column miss or all-cached multi-column hit, these
      * reads never change slot order; a failed multi-column look keeps the
