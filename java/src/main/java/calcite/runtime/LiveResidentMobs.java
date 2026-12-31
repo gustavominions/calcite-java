@@ -267,6 +267,7 @@ final class LiveResidentMobs {
         StockSheepEat.State sheepEat;
         StockSheepTravel sheepTravel;
         StockPigStroll.State pigStroll; // shared ordinary dry farm Stroll; historical field name
+        FarmLookRoster farmLookRoster;
         StockFollowParent nativeParent;
         StockAirBreed airBreed;
         StockChickenTravel chickenTravel;
@@ -516,6 +517,13 @@ final class LiveResidentMobs {
     private int uncertainCarryPeers;
     private final ResidentTurns<Mob> turns=new ResidentTurns<>();
     private final ArrayDeque<Death> deaths=new ArrayDeque<>();
+    private record FarmLookRoster(UUID who,int entity,Vec3 position,long presence){}
+    // The ordinary follower maps below are rebuilt each entity tick.
+    // This private incarnation witness survives that expected snapshot
+    // clear, not an actual absent/dead/other-level/forgotten player.
+    private UUID farmPlayerPresent;
+    private int farmPlayerEntity;
+    private long playerPresence;
     private final Map<UUID,Player> players=new LinkedHashMap<>();
     private final Map<UUID,Player> nearbyPlayers=new LinkedHashMap<>();
     // Native level_players/SpawnState/nearest_player_spawn and the
@@ -1509,6 +1517,12 @@ final class LiveResidentMobs {
         // the load/respawn posture, owns this natural cut.
         boolean inLevel=naturalInLevel&&player.loaded()&&!player.profile().posture().changingDimension()
                 &&mode!=calcite.game.AuthoritativeMovement.Mode.SPECTATOR;
+        boolean current=inLevel&&player.profile().body().alive()&&mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE;
+        if(current){
+            if(!id.equals(farmPlayerPresent)||farmPlayerEntity!=entity){
+                farmPlayerPresent=id;farmPlayerEntity=entity;playerPresence++;
+            }
+        }else if(id.equals(farmPlayerPresent)){farmPlayerPresent=null;playerPresence++;}
         if(inLevel){
             var before=naturalPlayers.put(id,new NaturalPlayer(entity,player.position(),player.box()));
             if(before==null||!before.position().equals(player.position()))despawnPlayers.clear();
@@ -1529,6 +1543,7 @@ final class LiveResidentMobs {
         else players.put(id,seen);
     }
     void forgetPlayer(int entity){
+        if(farmPlayerPresent!=null&&farmPlayerEntity==entity){farmPlayerPresent=null;playerPresence++;}
         players.values().removeIf(player->player.entity()==entity);
         if(naturalPlayers.values().removeIf(player->player.entity()==entity))despawnPlayers.clear();
         nearbyPlayers.values().removeIf(player->player.entity()==entity);
@@ -1866,11 +1881,11 @@ final class LiveResidentMobs {
                 m.nativeGroundEntityPath=false;m.stockEntityPath=false;
             }
             // The grounded cow constructor was reserved for the earlier
-            // player Tempt owner; the actual first headless roster instead
-            // selects its native Stroll/Look owner from that same untouched
-            // stream. Never convert a partially simulated Tempt body.
+            // player Tempt owner; the actual first empty or ordinary
+            // nontempting stationary roster instead selects Stroll/Look
+            // from that same untouched stream. Never restart partial Tempt.
             if(m.groundMotion!=null&&m.age==0&&m.groundMotion.quiet()==0&&canonicalFarmStroll(m)
-                    &&players.isEmpty()&&nearbyPlayers.isEmpty()&&naturalPlayers.isEmpty()){
+                    &&(players.isEmpty()&&nearbyPlayers.isEmpty()&&naturalPlayers.isEmpty()||currentFarmLook(m)!=null)){
                 m.pigStroll=StockPigStroll.State.initial(m.groundMotion.random());m.groundMotion=null;
             }
             if(m.pigStroll!=null){
@@ -2280,6 +2295,7 @@ final class LiveResidentMobs {
         if(includeFireballs)fireballs.tick(ticking,relisted,activate,owner,gameTime);
         // Native updateDirtyEffects publishes flags after entityTickList, not mid-turn.
         if(visibilityChanged!=null)for(var mob:visibilityChanged)mob.effects=mob.wards.effectView();
+        if(farmPlayerPresent!=null&&(players.size()!=1||!players.containsKey(farmPlayerPresent))){farmPlayerPresent=null;playerPresence++;}
         players.clear();nearbyPlayers.clear();naturalPlayers.clear();despawnPlayers.clear();
     }
     private boolean tickNativeLivingSlimeFloor(Mob m,ChunkPos from,LiveItemEntities owner)throws IOException{
@@ -2527,7 +2543,7 @@ final class LiveResidentMobs {
     /** Native ordinary player Follower with an actual current, standing
      * peer in both published rosters. Unknown postures and extra unknown
      * presence are not a reason to skip a collision or target candidate. */
-    private boolean knownGroundZombiePlayer(UUID who,Player player){
+    private boolean knownOrdinaryStandingPlayer(UUID who,Player player){
         var nearby=nearbyPlayers.get(who);var present=naturalPlayers.get(who);
         if(nearby==null||present==null||!player.equals(nearby)||!nearby.inLevel()
                 ||present.entity()!=player.entity()||!present.position().equals(player.position())||!present.box().equals(player.box())
@@ -2555,7 +2571,7 @@ final class LiveResidentMobs {
                 ||world.residentInWater(m.box())||world.residentInLava(m.box())
                 ||world.fluid(m.pos)!=LiveItemEntities.Fluid.NONE||players.isEmpty()||mobs.size()!=1
                 ||players.size()!=nearbyPlayers.size()||players.size()!=naturalPlayers.size())return false;
-        for(var entry:players.entrySet())if(!knownGroundZombiePlayer(entry.getKey(),entry.getValue()))return false;
+        for(var entry:players.entrySet())if(!knownOrdinaryStandingPlayer(entry.getKey(),entry.getValue()))return false;
         teams.refresh();
         var eye=new Vec3(m.pos.x(),m.pos.y()+m.eyeHeight(),m.pos.z());
         UUID chosen=m.target;Player target=players.get(chosen);Boolean visible=null;
@@ -3013,21 +3029,41 @@ final class LiveResidentMobs {
     }
     StockPigStroll.State nativeFarmStroll(UUID id){var m=mobs.get(id);return m==null?null:m.pigStroll;}
     StockPigStroll.State nativePigStroll(UUID id){return nativeFarmStroll(id);}
+    private FarmLookRoster currentFarmLook(Mob m){
+        // A single actual, ordinary, continuously present stationary
+        // observer. No tempting item, player riding, visibility modifier,
+        // uncertain incarnation or unowned body/permission is inferred.
+        if(players.size()!=1||nearbyPlayers.size()!=1||naturalPlayers.size()!=1||!m.ground)return null;
+        var entry=players.entrySet().iterator().next();var p=entry.getValue();
+        if(!knownOrdinaryStandingPlayer(entry.getKey(),p)||tempts(m,p,ResidentTemptGoal.Kind.FOOD)
+                ||m.name.equals("minecraft:pig")&&tempts(m,p,ResidentTemptGoal.Kind.STICK))return null;
+        var cut=new FarmLookRoster(entry.getKey(),p.entity(),p.position(),playerPresence);
+        return m.farmLookRoster==null?m.age==0?cut:null:m.farmLookRoster.equals(cut)?cut:null;
+    }
     private boolean tickNativeFarmStroll(Mob m,ChunkPos from,LiveItemEntities owner,long gameTime)throws IOException{
         var sheepBefore=m.sheepTravel;boolean sheep=sheepBefore!=null;
+        boolean noPlayers=players.isEmpty()&&nearbyPlayers.isEmpty()&&naturalPlayers.isEmpty();
+        var observer=noPlayers||sheep?null:currentFarmLook(m);
+        if(m.farmLookRoster!=null&&observer==null||!noPlayers&&observer==null)return false;
         if(owner==null||ambientSounds==null||m.look==null||!(sheep?canonicalSheepTravel(m):canonicalFarmStroll(m))
                 ||mobs.size()!=1||!owner.simpleVerticalResidents(from)
-                ||!nearbyPlayers.isEmpty()||!players.isEmpty()||!naturalPlayers.isEmpty()
                 ||m.panicTicks!=0||m.target!=null||m.parent!=null||m.mate!=null||m.tempt.player()!=null
                 ||m.wanderTarget!=null||inRain(m)||m.movementEmissionLost)return false;
         var before=sheep?sheepBefore.stroll():m.pigStroll;
+        StockPigStroll.LookInput lookInput=null;
+        if(observer!=null){
+            var player=players.get(observer.who());
+            var eye=new Vec3(m.pos.x(),m.pos.y()+m.eyeHeight(),m.pos.z());
+            var eyes=new Vec3(player.position().x(),player.position().y()+player.eyes(),player.position().z());
+            lookInput=new StockPigStroll.LookInput(observer.who(),player.entity(),player.position(),player.eyes(),()->world.stockSlimeSight(eye,eyes));
+        }
         if(before.fence()!=null&&!world.nativeGroundFollowCurrent(before.fence()))return false;
         var voice=ResidentIdleAmbient.stock(m.name,m.appearance==null?"minecraft:classic":m.appearance.sound());
         // The native selected adult has no new path/receiver authority.
         // In dry flight with no retained path it can touch absent rows
         // while its own center stays in the already admitted column.
         var edgeAsk=StockGroundMotion.control(m.pos,m.velocity,m.yaw,false,null,0,StockGroundMotion.Jump.REST).wanted();
-        boolean edge=!m.ground&&before.nav().done()&&before.fence()==null
+        boolean edge=noPlayers&&!m.ground&&before.nav().done()&&before.fence()==null
                 &&owner.missingReadResidents(m.box(),edgeAsk)&&isolatedDryCarry(m,edgeAsk);
         if(edge){
             if(!world.beginNativeLivingEdgeReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),edgeAsk))return false;
@@ -3036,7 +3072,7 @@ final class LiveResidentMobs {
             var upper=sheep?StockSheepTravel.step(sheepBefore,m.id,m.age+1,m.noAction+1,voice,m.pos,m.presentation.silent(),
                     nativeFarmSearch(m),meal->world.nativeSheepTravelFood(m.pos,meal)):null;
             var turn=sheep?(upper==null?null:upper.stroll()):StockPigStroll.step(before,m.id,m.age+1,m.noAction+1,voice,m.pos,m.presentation.silent(),
-                    nativeFarmSearch(m));
+                    1F,nativeFarmSearch(m),null,lookInput);
             if(turn==null||sheep&&upper.meal()!=StockSheepEat.Food.NONE&&!owner.noSlimeReceivers(m.pos))return false;
             var nav=turn.nav();var fence=turn.fence();
             if(turn.started()&&m.ground){
@@ -3128,6 +3164,8 @@ final class LiveResidentMobs {
             m.yaw=control.yaw();
             var look=turn.look();
             if(look!=null)m.look.at(new Vec3(m.pos.x()+look.relX(),m.pos.y(),m.pos.z()+look.relZ()),m.eyeHeight(),10F);
+            var gaze=turn.playerTick();
+            if(gaze!=null)m.look.at(gaze.at(),gaze.eyes(),10F);
             nav.publishRemaining(m.path);m.pathTarget=nav.target();m.nativeGroundEntityPath=true;m.stockEntityPath=true;
             m.pitch=m.look.tick(m.pos,m.eyeHeight(),!m.path.isEmpty());m.look.body(m.pos,at,m.yaw);
             m.velocity=StockGroundMotion.velocity(new Vec3(wanted.x(),move.onGround()?0:wanted.y(),wanted.z()),m.ground,m.noGravity);
@@ -3135,7 +3173,8 @@ final class LiveResidentMobs {
             // The authoritative self-move alone continues this private
             // history. Generic/foreign relocation still retires it.
             m.pigStroll=null;m.sheepTravel=null;relocate(m,at);m.ground=move.onGround();
-            var next=new StockPigStroll.State(turn.voice(),look,turn.running(),turn.target(),nav,fence);
+            var next=new StockPigStroll.State(turn.voice(),look,turn.running(),turn.target(),nav,fence,turn.playerLook());
+            m.farmLookRoster=observer;
             if(sheep)m.sheepTravel=new StockSheepTravel(next,upper.remaining(),upper.running());
             else m.pigStroll=next;
             if(m.nativeBodyRandom)m.aiRandom.restore(next.voice().random());

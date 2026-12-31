@@ -14,10 +14,11 @@ selector and retained body/control stream for all three already
 admitted adult species, including actual horizontal/vertical carry
 with gravity on/off and the transition to a neutral non-damaging
 landing. The existing seeded cow Tempt route still owns the initial
-turn when an actual player roster is present. Its untouched voice
-stream transfers to the common Stroll owner only on the first
-headless/no-player turn; it cannot restart a partially simulated
-Tempt sequence.
+turn when a tempting player roster is present. Its untouched voice
+stream transfers to the common Stroll owner on the first
+headless/no-player turn or the separately proved
+[ordinary stationary observer lane](JAVA-STOCK-FARM-PLAYER-LOOK.md);
+it cannot restart a partially simulated Tempt sequence.
 
 The native ground path is created from the actual normalized ten
 choices, with stock speed base `f64(0.2f32)` for cow/mooshroom or
