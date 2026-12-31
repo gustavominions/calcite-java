@@ -1,9 +1,11 @@
 package calcite.world;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /** The scalar terrain adjustment for rigid structure boxes and jigsaw junctions. */
-final class StructureBeardifier {
+final class StructureBeardifier implements NoiseTerrain.DensityAdjustment {
     static final int BURY=1,THIN=2,BEARD_BOX=3,ENCAPSULATE=4;
     private static final int RADIUS=12,SIDE=RADIUS*2,CELLS=SIDE*SIDE*SIDE;
     private static final float[] KERNEL=kernel();
@@ -79,6 +81,148 @@ final class StructureBeardifier {
             output+=beard(x-point.x,dy,z-point.z,dy)*.4f;
         }
         return output;
+    }
+
+    @Override public float sample(int x,int y,int z){return value(x,y,z);}
+
+    /** Native Beardifier.add_to: clip a volume and its column supports,
+     * accumulate rigid pieces followed by junctions into a private f32
+     * column, then add that completed contribution once to the density
+     * root. Java's volume ordering is y-fastest, then z, then x. */
+    private record Span(Rigid rigid,Point joint,int x0,int x1,int y0,int y1,int z0,int z1){}
+    private static int first(int bound,int origin,int step,int count){
+        return (int)Math.max(0L,Math.min(count,-Math.floorDiv((long)origin-bound,step)));
+    }
+    private static int last(int bound,int origin,int step,int count){
+        return (int)Math.max(-1L,Math.min(count-1L,Math.floorDiv((long)bound-origin,step)));
+    }
+    private static long end(int origin,int step,int count){return (long)origin+(long)(count-1)*step;}
+    private static void span(List<Span> spans,Rigid rigid,Point joint,TerrainNoise.Volume v,
+                             int xmin,int ymin,int zmin,int xmax,int ymax,int zmax){
+        if(xmin>xmax||ymin>ymax||zmin>zmax)return;
+        int x0=first(xmin,v.x(),v.stepX(),v.width()),x1=last(xmax,v.x(),v.stepX(),v.width());
+        int y0=first(ymin,v.y(),v.stepY(),v.height()),y1=last(ymax,v.y(),v.stepY(),v.height());
+        int z0=first(zmin,v.z(),v.stepZ(),v.depth()),z1=last(zmax,v.z(),v.stepZ(),v.depth());
+        if(x0<=x1&&y0<=y1&&z0<=z1)spans.add(new Span(rigid,joint,x0,x1,y0,y1,z0,z1));
+    }
+
+    /** The ordinary stock caller has bounded coordinates. An unsupported
+     * wrapping detached volume stays on its scalar route, without writing
+     * any part of the supplied density array. */
+    boolean addTo(float[] out,TerrainNoise.Volume v){
+        if(out.length!=v.size())throw new IllegalArgumentException("density volume length");
+        long vx=end(v.x(),v.stepX(),v.width()),vy=end(v.y(),v.stepY(),v.height()),vz=end(v.z(),v.stepZ(),v.depth());
+        if(vx>Integer.MAX_VALUE||vy>Integer.MAX_VALUE||vz>Integer.MAX_VALUE)return false;
+        var a=affected;
+        if(a==null||a.maxX()<v.x()||a.minX()>vx||a.maxY()<v.y()||a.minY()>vy||a.maxZ()<v.z()||a.minZ()>vz)return true;
+        // Native first clips volume candidates against the aggregate box
+        // floored to sample boundaries. Its 64-entry small candidate lane
+        // includes rectangular BURY/ENCAPSULATE supports; the larger lane
+        // rejects radial misses before defining the touched column span.
+        int vx0=v.x()+(int)Math.floorDiv(Math.max(0L,(long)a.minX()-v.x()),v.stepX())*v.stepX();
+        int vy0=v.y()+(int)Math.floorDiv(Math.max(0L,(long)a.minY()-v.y()),v.stepY())*v.stepY();
+        int vz0=v.z()+(int)Math.floorDiv(Math.max(0L,(long)a.minZ()-v.z()),v.stepZ())*v.stepZ();
+        int vx1=v.x()+last(a.maxX(),v.x(),v.stepX(),v.width())*v.stepX();
+        int vy1=v.y()+last(a.maxY(),v.y(),v.stepY(),v.height())*v.stepY();
+        int vz1=v.z()+last(a.maxZ(),v.z(),v.stepZ(),v.depth())*v.stepZ();
+        if(vx0>vx1||vy0>vy1||vz0>vz1)return true;
+        var active=new ArrayList<Span>();int candidateRigids=0,candidateJoints=0;
+        for(var r:rigids){
+            int adjust=r.adjustment;if(adjust<BURY||adjust>ENCAPSULATE)continue;
+            var b=r.box;int ground=b.minY()+r.groundDelta,radius=adjust==BURY?5:11;
+            int low=switch(adjust){case BURY,BEARD_BOX->ground-11;case THIN->ground-12;default->b.minY()-11;};
+            int high=switch(adjust){case BURY,THIN->ground+11;default->b.maxY()+11;};
+            int xmin=b.minX()-radius,xmax=b.maxX()+radius,zmin=b.minZ()-radius,zmax=b.maxZ()+radius;
+            if(low>high||xmin>vx1||xmax<vx0||low>vy1||high<vy0||zmin>vz1||zmax<vz0)continue;
+            candidateRigids++;
+            span(active,r,null,v,xmin,low,zmin,xmax,high,zmax);
+        }
+        for(var j:junctions){
+            int xmin=j.x-12,xmax=j.x+11,ymin=j.groundY-12,ymax=j.groundY+11,zmin=j.z-12,zmax=j.z+11;
+            if(xmin>vx1||xmax<vx0||ymin>vy1||ymax<vy0||zmin>vz1||zmax<vz0)continue;
+            candidateJoints++;
+            span(active,null,j,v,xmin,ymin,zmin,xmax,ymax,zmax);
+        }
+        if(active.isEmpty())return true;
+        boolean radial=candidateRigids>64||candidateJoints>64;
+        Span[] rows=active.toArray(Span[]::new);
+        int x0=v.width(),x1=-1,z0=v.depth(),z1=-1;
+        for(var row:rows){x0=Math.min(x0,row.x0);x1=Math.max(x1,row.x1);z0=Math.min(z0,row.z0);z1=Math.max(z1,row.z1);}
+        float[] column=new float[v.height()];
+        for(int x=x0;x<=x1;x++)for(int z=z0;z<=z1;z++){
+            int bx=v.x()+x*v.stepX(),bz=v.z()+z*v.stepZ(),lo=v.height(),hi=-1;
+            for(var row:rows){
+                if(x<row.x0||x>row.x1||z<row.z0||z>row.z1)continue;
+                if(radial&&row.rigid!=null){
+                    var r=row.rigid;
+                    if(r.adjustment==BURY||r.adjustment==ENCAPSULATE){
+                        long dx=gap(bx,r.box.minX(),r.box.maxX()),dz=gap(bz,r.box.minZ(),r.box.maxZ());
+                        if(dx*dx+dz*dz>=(r.adjustment==BURY?36:144))continue;
+                    }
+                }
+                lo=Math.min(lo,row.y0);hi=Math.max(hi,row.y1);
+                contribute(column,row,bx,bz,v);
+            }
+            if(lo>hi)continue;
+            int base=(x*v.depth()+z)*v.height();
+            for(int y=lo;y<=hi;y++)out[base+y]+=column[y];
+            Arrays.fill(column,lo,hi+1,0f);
+        }
+        return true;
+    }
+
+    private static void contribute(float[] column,Span s,int x,int z,TerrainNoise.Volume v){
+        int lo=s.y0,hi=s.y1,step=v.stepY(),by=v.y()+lo*step;
+        if(s.joint!=null){
+            var j=s.joint;
+            int at=CELLS+((z-j.z+12)*SIDE+x-j.x+12)*SIDE+by-j.groundY+12;
+            for(int i=lo;i<=hi;i++,at+=step)column[i]+=KERNEL[at]*.4f;
+            return;
+        }
+        var r=s.rigid;var b=r.box;
+        int dx=gap(x,b.minX(),b.maxX()),dz=gap(z,b.minZ(),b.maxZ()),ground=b.minY()+r.groundDelta;
+        float fx=dx,fz=dz,fx2=fx*fx,fz2=fz*fz;
+        switch(r.adjustment){
+            case BURY->{
+                if(fx2+fz2>=36f)return;
+                for(int i=lo;i<=hi;i++,by+=step){
+                    float fy=(by-ground)/2f,d=fx2+fy*fy+fz2;
+                    if(d<36f)column[i]+=1f-(float)Math.sqrt(d)/6f;
+                }
+            }
+            case THIN->{
+                int at=CELLS+((dz+12)*SIDE+dx+12)*SIDE+by-ground+12;
+                for(int i=lo;i<=hi;i++,at+=step)column[i]+=KERNEL[at]*.8f;
+            }
+            case BEARD_BOX->{
+                int at=((dz+12)*SIDE+dx+12)*SIDE+12;
+                for(int i=lo;i<=hi;i++,by+=step){
+                    int dy=gap(by,ground,b.maxY());
+                    float offset=(by-ground)+.5f,d=fx2+offset*offset+fz2;
+                    float value=-offset*(float)inverseSqrt(d/2f)/2f;
+                    column[i]+=value*KERNEL[at+dy]*.8f;
+                }
+            }
+            case ENCAPSULATE->{
+                fx/=2f;fz/=2f;fx2=fx*fx;fz2=fz*fz;
+                float horizontal=fx2+fz2;if(horizontal>=36f)return;
+                float inside=(1f-(float)Math.sqrt(horizontal)/6f)*.8f;
+                int in0=Math.max(lo,first(b.minY(),v.y(),step,v.height()));
+                int in1=Math.min(hi,last(b.maxY(),v.y(),step,v.height()));
+                int lowEnd=Math.min(hi,in0-1);
+                for(int i=lo;i<=lowEnd;i++,by+=step){
+                    float fy=(b.minY()-by)/2f,d=fx2+fy*fy+fz2;
+                    if(d<36f)column[i]+=(1f-(float)Math.sqrt(d)/6f)*.8f;
+                }
+                for(int i=in0;i<=in1;i++)column[i]+=inside;
+                int highStart=Math.max(lo,in1+1);by=v.y()+highStart*step;
+                for(int i=highStart;i<=hi;i++,by+=step){
+                    float fy=(by-b.maxY())/2f,d=fx2+fy*fy+fz2;
+                    if(d<36f)column[i]+=(1f-(float)Math.sqrt(d)/6f)*.8f;
+                }
+            }
+            default->throw new AssertionError("unclipped rigid adaptation");
+        }
     }
 
     private static int gap(int value,int low,int high) { return Math.max(0,Math.max(low-value,value-high)); }

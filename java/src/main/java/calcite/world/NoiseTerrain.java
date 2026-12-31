@@ -369,12 +369,19 @@ public final class NoiseTerrain {
                 high=density.stockSkyTop(context,bx,bz,low,high,aquatic.skyAbove());
             int h=high-low, parts=(h+segmentHeight-1)/segmentHeight;
             float[][] samples=scratch==null||scratch.part==null?new float[parts][]:scratch.part;
+            // Only the explicit bulk reference selects a typed beardifier.
+            // Ordinary, retained, blended, given and detached callbacks keep
+            // their original individual sample path.
+            StructureBeardifier bulk=blend==null&&given==null&&defaultSolid==solid&&ordinaryCarveCut(chunkX,chunkZ)
+                    &&adjustment instanceof StructureBeardifier beard?beard:null;
+            boolean[] applied=bulk==null?null:new boolean[parts];
             for(int part=0;part<parts;part++) {
                 int start=part*segmentHeight, size=Math.min(segmentHeight,h-start);
                 var volume=new TerrainNoise.Volume(16,size,16,bx,low+start,bz,1,1,1);
                 if(scratch==null)samples[part]=density.densityForBaseTerrain(context,volume,given);
                 else if(scratch.faces!=null)samples[part]=density.densityWithFaces(context,volume,scratch.faces);
                 else density.writeBaseTerrain(context,volume,scratch.buffer(part,volume.size()));
+                if(bulk!=null)applied[part]=bulk.addTo(samples[part],volume);
             }
             for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
                 int c=horizontal(x,z);
@@ -382,7 +389,7 @@ public final class NoiseTerrain {
                     int part=(y-low)/segmentHeight, local=(y-low)%segmentHeight;
                     float d=samples[part][(x*16+z)*Math.min(segmentHeight,h-part*segmentHeight)+local];
                     // In each pinned graph the beardifier is added at the final density root, before the aquifer.
-                    if(adjustment!=null) d+=adjustment.sample(bx+x,y,bz+z);
+                    if(adjustment!=null&&(applied==null||!applied[part]))d+=adjustment.sample(bx+x,y,bz+z);
                     int id=aquatic==null?material(y,d,defaultSolid):aquatic.substance(bx+x,y,bz+z,d);
                     blocks[((y-level.minY)<<8)|c]=id;
                     if(id!=AIR) surface[c]=Math.max(surface[c],y+1);

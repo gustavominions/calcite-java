@@ -1,0 +1,104 @@
+/// Actual native Beardifier.fill/add_to and fill_bearded on stock noise settings.
+module test.stock_beard_volume_fixture
+import json.tree.{Json,get}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.env.{args}
+import std.io.{write,flush}
+import world.chunk.{BlockStates}
+import world.states.{StateCodec}
+import worldgen.beardifier.{Beardifier,Gathered,Extent,Rigid,Point,beard_kernel}
+import worldgen.noise.{Volume}
+import worldgen.density.{Functions,data_json,qualified}
+import worldgen.terrain.{fill_bearded,read_shape}
+
+fn word(out:mut List<u8>,v:u32){for i in 0..4u32{out.push(u8.wrap(v>>(8*i)))}}
+fn num(out:mut List<u8>,v:i32){word(mut out,u32.wrap(v))}
+fn wide(out:mut List<u8>,v:i64){for i in 0..8u32{out.push(u8.wrap(v>>>(8*i)))}}
+fn box(x:i32,y:i32,z:i32,sx:i32,sy:i32,sz:i32)->Extent{
+    return Extent{min_x:x,min_y:y,min_z:z,max_x:x+sx,max_y:y+sy,max_z:z+sz}
+}
+fn rigid(x:i32,y:i32,z:i32,sx:i32,sy:i32,sz:i32,a:i32,g:i32)->Rigid{
+    return Rigid{bb:box(x,y,z,sx,sy,sz),adjustment:a,ground_delta:g}
+}
+fn point(x:i32,y:i32,z:i32)->Point{return Point{x:x,ground_y:y,z:z}}
+fn gather(rs:List<Rigid>,js:List<Point>)->Beardifier?{
+    var g=Gathered.new();for r in rs{g.add_rigid(r.bb,r.adjustment,r.ground_delta)}
+    for j in js{g.add_junction(j.x,j.ground_y,j.z)}
+    return g.finish(beard_kernel())
+}
+fn input(out:mut List<u8>,rs:List<Rigid>,js:List<Point>){
+    word(mut out,u32.wrap(rs.len()));for r in rs{
+        let b=r.bb
+        for v in [b.min_x,b.min_y,b.min_z,b.max_x,b.max_y,b.max_z,r.adjustment,r.ground_delta]{num(mut out,v)}
+    }
+    word(mut out,u32.wrap(js.len()));for j in js{num(mut out,j.x);num(mut out,j.ground_y);num(mut out,j.z)}
+}
+fn volume(out:mut List<u8>,rs:List<Rigid>,js:List<Point>,v:Volume){
+    input(mut out,rs,js)
+    for p in [v.size_x,v.size_y,v.size_z,v.min_x,v.min_y,v.min_z,v.step_x,v.step_y,v.step_z]{num(mut out,p)}
+    let n=usize.wrap(v.size());var a:List<f32>=[0.0f32;n];var b=List<f32>()
+    for i in 0usize..n{
+        b.push(if i%17usize==0usize{f32.from_bits(0x80000000u32)}else{f32.nearest(f64(i32.wrap(i%19usize)-9))*0.125f32})
+    }
+    if let beard=gather(rs,js){beard.fill(mut a,v);beard.add_to(mut b,v)}
+    for f in a{word(mut out,f.to_bits())};for f in b{word(mut out,f.to_bits())}
+}
+fn terrain(out:mut List<u8>,data:Data,codec:StateCodec,table:BlockStates,preset:String,seed:i64,cx:i32,cz:i32,bottom:i32,height:i32,rs:List<Rigid>,js:List<Point>){
+    let members=match data_json(data,qualified(preset.copy()),"noise_settings")!{Json.Object(m)=>m,_=>panic("noise settings")}
+    let legacy=match get(members,"legacy_random_source"){some(Json.Bool(v))=>v,_=>panic("legacy")}
+    var functions=Functions.new(legacy,seed)
+    var shape=read_shape(mut functions,data,members,codec,table)!
+    // read_shape's detached rig defaults to stone even in the Nether.
+    // Explicitly bind the ordinary Java preset material for this
+    // native pre-surface comparison; no material name inference.
+    let material=if preset=="nether"{String("minecraft:netherrack")}else{String("minecraft:stone")}
+    shape.default_block=codec.default_state(codec.blocks.parse(material)!)
+    let f=fill_bearded(mut functions,shape,table,gather(rs,js),cx,cz,bottom,height)!
+    word(mut out,u32.wrap(preset.len()));out.extend(preset.to_bytes());wide(mut out,seed)
+    for v in [cx,cz,bottom,height]{num(mut out,v)}
+    input(mut out,rs,js)
+    word(mut out,u32.wrap(f.state_len()));for i in 0usize..f.state_len(){word(mut out,f.state_at(i))}
+    for n in f.ocean_floor{num(mut out,n)};for n in f.world_surface{num(mut out,n)}
+    word(mut out,u32.wrap(f.marked.len()));for row in f.marked{word(mut out,u32.wrap(row.len()));for n in row{word(mut out,u32(n))}}
+}
+fn main(){
+    let mixed:List<Rigid>=[rigid(-6,-4,2,5,7,5,1,0),rigid(4,-2,-8,4,3,6,2,2),rigid(-3,0,-1,6,3,4,3,-1),rigid(2,-8,2,4,3,5,4,0)]
+    let joints:List<Point>=[point(0,2,3),point(-4,-1,5)]
+    let shifted:List<Rigid>=[rigid(-2,-16,-2,4,4,4,1,64),rigid(-2,-16,-2,4,4,4,2,64),rigid(-2,-16,-2,4,4,4,3,-48),rigid(-2,-16,-2,4,4,4,3,64),rigid(-2,-16,-2,4,4,4,4,64),rigid(1,0,1,2,2,2,9,0)]
+    let shiftj:List<Point>=[point(4,70,6),point(-12,-64,-3)]
+    var many=List<Rigid>();var manyj=List<Point>()
+    for i in 0..86{
+        many.push(rigid((i%11)-5,(i*7)%31-15,(i*3)%13-6,2+i%5,3+i%10,3+i%2,1+i%4,(i%9)-4))
+        manyj.push(point((i%17)-8,(i*3)%41-20,(i%13)-6))
+    }
+    var out=List<u8>();word(mut out,9u32)
+    volume(mut out,mixed,joints,Volume{size_x:32,size_y:64,size_z:32,min_x:-16,min_y:-32,min_z:-16})
+    volume(mut out,mixed,joints,Volume{size_x:11,size_y:24,size_z:13,min_x:-19,min_y:-30,min_z:-21,step_x:3,step_y:3,step_z:2})
+    volume(mut out,shifted,shiftj,Volume{size_x:17,size_y:110,size_z:17,min_x:-16,min_y:-96,min_z:-16,step_x:2,step_y:2,step_z:2})
+    volume(mut out,many,manyj,Volume{size_x:16,size_y:96,size_z:16,min_x:-8,min_y:-40,min_z:-8})
+    volume(mut out,many,manyj,Volume{size_x:14,size_y:35,size_z:12,min_x:-15,min_y:-50,min_z:-19,step_x:2,step_y:3,step_z:3})
+    volume(mut out,[rigid(-3,-180,-3,8,455,8,4,0)],[point(0,-190,0),point(0,280,0)],Volume{size_x:8,size_y:512,size_z:8,min_x:-4,min_y:-220,min_z:-4})
+    volume(mut out,mixed,joints,Volume{size_x:5,size_y:17,size_z:5,min_x:90,min_y:-80,min_z:-71})
+    volume(mut out,[rigid(0,0,0,1,1,1,3,90),rigid(0,0,0,1,1,1,0,0)],[],Volume{size_x:8,size_y:64,size_z:8,min_x:-4,min_y:-8,min_z:-4})
+    volume(mut out,[rigid(29999100,-20,-29999090,9,17,11,2,4),rigid(29999103,-9,-29999085,4,7,5,3,0)],[point(29999098,-11,-29999087)],Volume{size_x:11,size_y:20,size_z:9,min_x:29999091,min_y:-39,min_z:-29999100,step_x:3,step_y:4,step_z:3})
+
+    // Actual stock material fill before surface, with the same ordered
+    // beardifier source including a real known fossil rigid geometry.
+    var logs=List<Entry>();let jar=vanilla_jar(args()[0].copy())!;let regs=load_registries(vanilla_only(jar.copy()),none,mut logs)!
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let biomes=regs.synced[regs.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()));let codec=StateCodec.new(blocks)
+    let data=Data.of_zip(jar)
+    word(mut out,2u32)
+    terrain(mut out,data,codec,table,String("nether"),42,-12,0,0,256,[rigid(-192,55,-1,1,3,2,2,0)],[])
+    terrain(mut out,data,codec,table,String("overworld"),12,0,0,-64,384,
+      [rigid(2,64,2,8,7,8,1,0),rigid(4,60,4,8,4,8,2,8),rigid(-4,62,8,8,9,5,3,0),rigid(8,116,-5,4,28,14,4,0)],
+      [point(8,67,8),point(9,129,7)])
+    write(out);flush()
+}

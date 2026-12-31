@@ -30,6 +30,7 @@ public final class FreshWorldTerrain {
     private final StructureAssets assets;
     private final StructureStarts starts;
     private final boolean oldMineshaftGapOwner;
+    private final boolean freshStructureOwner;
 
     /** Fresh terrain with structure generation explicitly disabled. */
     public static FreshWorldTerrain withoutStructures(String settings,long seed,NoiseTerrain.Level level,
@@ -58,6 +59,7 @@ public final class FreshWorldTerrain {
         biomes=source.resolver(new ClimateRouter(settings,seed));
         this.assets=assets;
         oldMineshaftGapOwner=false;
+        freshStructureOwner=assets!=null;
         starts=assets==null?null:new StructureStarts(surfaces,assets,new StructurePlacements(assets,settings,seed,source),
                 seed,settings,level,source,pools);
     }
@@ -81,8 +83,20 @@ public final class FreshWorldTerrain {
     }
 
     private Column generate(ChunkPos position,List<RuntimePalette> quarts,boolean reference) {
+        return generate(position,quarts,reference,false);
+    }
+
+    /** Exact native bulk beardifier source for controlled fresh-stock
+     * reference checks only. Ordinary generation remains scalar. */
+    Column generateBulkBeardReference(ChunkPos position){
+        requireBounds(position);
+        if(!freshStructureOwner)throw new IllegalArgumentException("expected verified fresh stock structures");
+        return generate(position,biomes.quartPalettes(position,level.minY(),level.height()),false,true);
+    }
+
+    private Column generate(ChunkPos position,List<RuntimePalette> quarts,boolean reference,boolean bulkBeardReference) {
         StructureReferences refs=starts==null?null:new StructureReferences(assets,starts,position.x(),position.z());
-        var filled=terrain(position,refs,reference);
+        var filled=terrain(position,refs,reference,bulkBeardReference);
         var structures=new LinkedHashMap<String,Tag>();
         structures.put("starts",starts==null?new CompoundTag(Map.of()):StructureStarts.keyedTags(starts.startsAt(position.x(),position.z())));
         structures.put("References",refs==null?new CompoundTag(Map.of()):refs.saved());
@@ -107,6 +121,7 @@ public final class FreshWorldTerrain {
         seed=base.seed;noiseName=base.noiseName;sourceDefinition=base.sourceDefinition;level=base.level;
         biomes=base.biomes;terrain=base.terrain;assets=base.assets;starts=retained;
         this.oldMineshaftGapOwner=oldMineshaftGapOwner;
+        freshStructureOwner=false;
     }
 
     /** Detached checker terrain receipt: the exact starts/references and ordered
@@ -255,9 +270,10 @@ public final class FreshWorldTerrain {
         return terrain.blendedChunk(position.x(),position.z(),level,density,filter,blender,quartLookup);
     }
 
-    private NoiseTerrain.Chunk terrain(ChunkPos position,StructureReferences refs,boolean reference) {
+    private NoiseTerrain.Chunk terrain(ChunkPos position,StructureReferences refs,boolean reference,boolean bulkBeardReference) {
         var adjustment=refs==null?null:refs.adjustment();
-        NoiseTerrain.DensityAdjustment beard=adjustment==null||adjustment.affected()==null?null:adjustment::value;
+        NoiseTerrain.DensityAdjustment beard=adjustment==null||adjustment.affected()==null?null:
+                bulkBeardReference&&freshStructureOwner&&!reference?adjustment:adjustment::value;
         if(reference)return terrain.chunkWithCpuReference(position.x(),position.z(),level,beard);
         return terrain.chunk(position.x(),position.z(),level,beard);
     }
