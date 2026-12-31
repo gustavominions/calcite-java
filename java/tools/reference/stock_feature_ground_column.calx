@@ -1,0 +1,115 @@
+/// Actual stock provider column and detached native vegetation placement.
+/// The noise providers are the official flower_forest / meadow definitions.
+module test.stock_feature_ground_column
+import json.tree.{Json,parse}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import random.any.{AnyRandom}
+import random.legacy.{LegacyRandom}
+import world.chunk.{BlockStates}
+import worldgen.biome_manager.{Zoom}
+import worldgen.facts.{Facts}
+import worldgen.features.{Catalog,Decoration,Gen,place_placed}
+import worldgen.predicates.{Readers}
+import worldgen.providers.{GenContext}
+import worldgen.region.{Region}
+import worldgen.state_providers.{Provider,Providers,optional_state}
+import worldgen.survive.{Env}
+import worldgen.temperature.{Temperatures}
+import worldgen.terrain.{Filled,air_filled}
+
+pub fn main(){
+    var logs=List<Entry>()
+    let zip=vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!
+    let data=Data.of_zip(zip.copy())
+    let reg=load_registries(vanilla_only(zip),none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let facts=Facts.new(blocks.copy(),fluids.copy(),BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len())))!
+    let rd=Readers{blocks:blocks,fluids:fluids,biomes:biomes.copy()}
+    let e=Env{facts:facts.copy(),ctx:GenContext{min_y:0,depth:32,sea:0},sky_light:false,gen_depth:32}
+    var providers=Providers.new()
+    let names=["minecraft:flower_flower_forest","minecraft:flower_meadow"]
+    let zoom=Zoom{chunk_x:0,chunk_z:0,min_y:0,height:32,seed:0,chunks:[]}
+    let empty=Region.new(facts,0,0,[air_filled(0,32)],zoom.copy(),0,0,AnyRandom.of(true,0))
+    var rng=LegacyRandom.new(12345)
+    for k in 0..3 {
+        let provider=if k==2 { providers.read(data,facts,rd,parse(String("\{\"id\":\"minecraft:stone\"\}"))!)! }
+            else { providers.read(data,facts,rd,Json.Str(String(names[usize.wrap(k)])))! }
+        for mode in 0..48{
+            let xs=[-29999984,-16777217,-16777216,-1,0,1,16777215,16777217,29999983]
+            let x=xs[usize.wrap(mode%9)]
+            let z=xs[usize.wrap((mode*7+3)%9)]
+            let y=if mode%5==0 {xs[usize.wrap((mode*3)%9)]} else {mode*13-312}
+            let dy=if mode%2==0 {1} else {-1}
+            let n=usize.wrap(if mode%4==0 {32} else {1+mode%31})
+            var outputs=[0u32;32]
+            var fast=[0.0f32;32]
+            var slow=[0.0f32;32]
+            if not providers.ground_col_noise(provider,x,y,dy,z,n,mut outputs){panic("missing native pure column")}
+            match providers.table[provider] {
+                Provider.Noise { noise,scale,.. } => noise.eval_col_y(x,y,dy,z,f64(scale),n,mut fast),
+                Provider.DualNoise { noise,scale,slow: s,slow_scale,.. } => {
+                    noise.eval_col_y(x,y,dy,z,f64(scale),n,mut fast)
+                    s.eval_col_y_f32(x,y,dy,z,slow_scale,n,mut slow)
+                },
+                _ => {},
+            }
+            println("column|{k}|{x}|{y}|{dy}|{z}|{n}")
+            for i in 0..n {
+                let scalar=optional_state(e,providers,empty,mut rng,provider,x,y+i32.wrap(i)*dy,z)!!
+                if scalar!=outputs[i]{panic("native scalar and column differ")}
+                println("{outputs[i]}|{fast[i].to_bits()}|{slow[i].to_bits()}")
+            }
+        }
+    }
+    println("rng|{rng.next_long()}")
+    let stone=facts.default_state(facts.named_block(String("stone"))!)
+    // Interleave floor and ceiling, actual pure-provider prefix handling,
+    // a nonreplaceable terminal block, and one >32 scalar fallback.
+    for k in 0..3{
+        for m in 0..4{
+            let surface=if m%2==0 {"floor"} else {"ceiling"}
+            let depth=if m==3 {33} else {6+m}
+            let name=if k==2 {String("\{\"id\":\"minecraft:moss_block\"\}")} else {"\"{names[usize.wrap(k)]}\""}
+            let json=parse("\{\"feature\":\{\"type\":\"minecraft:vegetation_patch\",\"replaceable\":[\"minecraft:stone\"],\"ground_state\":{name},\"vegetation_feature\":\{\"feature\":\{\"type\":\"minecraft:no_op\"\},\"placement\":[]\},\"surface\":\"{surface}\",\"depth\":{depth},\"extra_bottom_block_chance\":0.0,\"vertical_range\":8,\"vegetation_chance\":0.0,\"xz_radius\":1,\"extra_edge_column_chance\":0.0\},\"placement\":[]\}")!
+            var catalog=Catalog.new()
+            let placed=catalog.read_placed(data,facts,rd,json)!
+            let g=Gen.new(e.copy(),catalog,Decoration.empty(),Temperatures.read(data,biomes,[])!)
+            var fills=List<Filled>()
+            for _ in 0..9 {fills.push(air_filled(0,32))}
+            var r=Region.new(facts,0,0,fills,zoom.copy(),0,0,AnyRandom.of(true,0))
+            let limit=if m%2==0 {16} else {15}
+            for z in 10..21{
+                for x in 10..21{
+                    for y in 0..32{
+                        if (m%2==0 and y<=limit) or (m%2==1 and y>=limit){_=r.set_block(facts,x,y,z,stone,2)}
+                    }
+                }
+            }
+            let hard=facts.default_state(facts.named_block(String("bedrock"))!)
+            _=r.set_block(facts,14,if m%2==0 {14} else {17},15,hard,2)
+            var rand=LegacyRandom.new(81251+i64(m)*7)
+            let made=place_placed(g,mut r,mut rand,placed,15,if m%2==0 {17} else {14},15,false)!
+            println("patch|{k}|{m}|{made}|{rand.next_long()}")
+            for z in 0..32{
+                for x in 0..32{
+                    for y in 0..32{
+                        let before=if x==14 and z==15 and y== (if m%2==0 {14} else {17}) {hard}
+                            else if x>=10 and x<21 and z>=10 and z<21 and ((m%2==0 and y<=16) or (m%2==1 and y>=15)) {stone}
+                            else {facts.ids.air_state}
+                        let after=r.state(facts,x,y,z)!
+                        if after!=before{println("{x}|{y}|{z}|{after}")}
+                    }
+                }
+            }
+            println("end")
+        }
+    }
+}

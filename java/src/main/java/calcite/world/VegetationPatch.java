@@ -38,6 +38,7 @@ final class VegetationPatch {
         world.checkPlacementArea(2*rangeX+1,2*rangeZ+1);
         int xr=(int)rangeX,zr=(int)rangeZ;
         var surface=new HashSet<BlockPos>();
+        FeatureProviders.GroundColumn scratch=null;
         for(int dx=-xr;dx<=xr;dx++) for(int dz=-zr;dz<=zr;dz++) {
             world.placementStep();
             boolean xe=dx==-xr||dx==xr,ze=dz==-zr||dz==zr;
@@ -50,7 +51,8 @@ final class VegetationPatch {
             int face=inward<0?1:0;
             if(!air(world,top)||!world.facts().sturdy(world.state(below),face))continue;
             int count=depth.draw(random)+(extraBottom>0&&random.nextFloat()<extraBottom?1:0);
-            if(placeGround(world,random,below,count))surface.add(new BlockPos(x,below.y(),z));
+            if(scratch==null&&count>=2&&count<=32&&ground.hasGroundColumn())scratch=new FeatureProviders.GroundColumn();
+            if(placeGround(world,random,below,count,scratch))surface.add(new BlockPos(x,below.y(),z));
         }
         if(waterlogged) {
             var water=new HashSet<BlockPos>();
@@ -70,9 +72,34 @@ final class VegetationPatch {
         return !surface.isEmpty();
     }
 
-    private boolean placeGround(FeatureRegion w,WorldgenRandom r,Pos p,int count) {
+    private boolean placeGround(FeatureRegion w,WorldgenRandom r,Pos p,int count,FeatureProviders.GroundColumn scratch) {
+        int need=0;
+        boolean have=false;
+        if(scratch!=null&&count>=2&&count<=32){
+            // Native prefix scan: only pure providers can precompute, and
+            // only the prefix that may actually consume distinct positions.
+            for(int i=0;i<count;i++){
+                int old=w.state(p.move(0,i*inward,0)),block=FeatureFacts.blockId(old);
+                var match=ground.groundMatch(block);
+                if(match==FeatureProviders.GroundMatch.RANDOM){need=0;break;}
+                if(match==FeatureProviders.GroundMatch.ALL){if(i==0)return true;break;}
+                boolean canReplace=replaceable.contains(FeatureFacts.block(old));
+                if(match==FeatureProviders.GroundMatch.NONE&&!canReplace){if(i==0)return false;break;}
+                need++;
+                if(!canReplace)break;
+            }
+            if(need>=2)have=ground.groundColumn(p,inward,need,scratch);
+        }
+        int columnIndex=0;
         for(int i=0;i<count;i++) {
             int old=w.state(p),block=FeatureFacts.blockId(old);
+            if(have&&columnIndex<need){
+                int next=scratch.states[columnIndex];
+                if(FeatureFacts.blockId(next)==block)return true;
+                if(!replaceable.contains(FeatureFacts.block(old)))return i!=0;
+                w.set(p,next,2);p=p.move(0,inward,0);columnIndex++;
+                continue;
+            }
             var match=ground.groundMatch(block);
             if(match==FeatureProviders.GroundMatch.ALL)return true;
             boolean canReplace=replaceable.contains(FeatureFacts.block(old));

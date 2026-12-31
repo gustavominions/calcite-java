@@ -9,9 +9,18 @@ import java.util.Set;
 final class FeatureProviders {
     enum GroundMatch { RANDOM, NONE, SOME, ALL }
 
+    /** One caller-owned ground column. Never use a shared scratch on the
+     * compiled provider (parallel generation may share that provider). */
+    static final class GroundColumn {
+        final int[] states=new int[32],picks=new int[32];
+        final float[] fast=new float[32],slow=new float[32],shifted=new float[32];
+        final boolean[] done=new boolean[32];
+    }
     @FunctionalInterface interface Provider {
         int get(FeatureRegion world,WorldgenRandom random,Pos at);
         default GroundMatch groundMatch(int block) { return GroundMatch.RANDOM; }
+        default boolean hasGroundColumn(){return false;}
+        default boolean groundColumn(Pos at,int dy,int n,GroundColumn out){return false;}
         default int state(FeatureRegion world,WorldgenRandom random,Pos at) {
             int value=get(world,random,at);
             return value<0?world.state(at):value;
@@ -99,21 +108,91 @@ final class FeatureProviders {
         return new Provider() {
             public int get(FeatureRegion w,WorldgenRandom r,Pos p) { return state; }
             public GroundMatch groundMatch(int other) { return block==other?GroundMatch.ALL:GroundMatch.NONE; }
+            public boolean hasGroundColumn(){return true;}
+            public boolean groundColumn(Pos at,int dy,int n,GroundColumn out){
+                if(n<1||n>32)return false;
+                java.util.Arrays.fill(out.states,0,n,state);return true;
+            }
         };
     }
 
-    private record NoiseGround(Provider sample,Set<Integer> blocks) implements Provider {
+    @FunctionalInterface private interface ColumnDraw {
+        boolean read(Pos at,int dy,int n,GroundColumn out);
+    }
+    private record NoiseGround(Provider sample,Set<Integer> blocks,ColumnDraw column) implements Provider {
         public int get(FeatureRegion w,WorldgenRandom r,Pos p) { return sample.get(w,r,p); }
         public GroundMatch groundMatch(int block) {
             return !blocks.contains(block)?GroundMatch.NONE:blocks.size()==1?GroundMatch.ALL:GroundMatch.SOME;
         }
+        public boolean hasGroundColumn(){return true;}
+        public boolean groundColumn(Pos at,int dy,int n,GroundColumn out){
+            return n>=1&&n<=32&&column.read(at,dy,n,out);
+        }
     }
 
-    private static Provider noiseGround(Provider sample,int[] states) {
+    private static Provider noiseGround(Provider sample,int[] states,ColumnDraw column) {
         if(states.length==0)return sample;
         var blocks=new java.util.HashSet<Integer>();
         for(int state:states)blocks.add(FeatureFacts.blockId(state));
-        return new NoiseGround(sample,Set.copyOf(blocks));
+        return new NoiseGround(sample,Set.copyOf(blocks),column);
+    }
+
+    /** Native Providers.ground_col_noise for DualNoise. Preserve the f32
+     * coordinates, one-local-variety bypass, group order and singleton lane. */
+    private static boolean dualColumn(Pos at,int dy,int n,GroundColumn out,int[] states,int low,int high,
+                                      FeatureNoiseColumn fast,float scale,FeatureNoiseColumn slowColumn,TerrainNoise slow,float slowScale){
+        int x=at.x(),y=at.y(),z=at.z();
+        slowColumn.read(x,y,dy,z,slowScale,true,n,out.slow);
+        boolean anyMultiple=false;
+        for(int i=0;i<n;i++){
+            int local=varieties(out.slow[i],low,high);
+            if(local<1)return false;
+            out.picks[i]=local;
+            if(local>1)anyMultiple=true;
+        }
+        if(!anyMultiple){
+            for(int i=0;i<n;i++)out.states[i]=states[pick(states.length,out.slow[i])];
+            return true;
+        }
+        fast.read(x,y,dy,z,scale,false,n,out.fast);
+        boolean same=true;
+        for(int i=0;i<n;i++){
+            int local=out.picks[i],p=local==1?0:pick(local,out.fast[i]);
+            out.picks[i]=p;
+            if(i>0&&p!=out.picks[0])same=false;
+        }
+        if(same){
+            int p=out.picks[0];float[] v=out.slow;
+            if(p!=0){
+                slowColumn.read(x+p*54545,y,dy,z+p*34234,slowScale,true,n,out.shifted);
+                v=out.shifted;
+            }
+            for(int i=0;i<n;i++)out.states[i]=states[pick(states.length,v[i])];
+            return true;
+        }
+        java.util.Arrays.fill(out.done,0,n,false);
+        for(int i=0;i<n;i++){
+            if(out.done[i])continue;
+            int p=out.picks[i];
+            if(p==0){
+                for(int j=i;j<n;j++)if(!out.done[j]&&out.picks[j]==0){
+                    out.states[j]=states[pick(states.length,out.slow[j])];out.done[j]=true;
+                }
+                continue;
+            }
+            int count=0;
+            for(int j=i;j<n;j++)if(!out.done[j]&&out.picks[j]==p)count++;
+            if(count>=2){
+                slowColumn.read(x+p*54545,y,dy,z+p*34234,slowScale,true,n,out.shifted);
+                for(int j=i;j<n;j++)if(!out.done[j]&&out.picks[j]==p){
+                    out.states[j]=states[pick(states.length,out.shifted[j])];out.done[j]=true;
+                }
+            }else{
+                float value=sampleSlow(slow,slowScale,at.move(p*54545,i*dy,p*34234));
+                out.states[i]=states[pick(states.length,value)];out.done[i]=true;
+            }
+        }
+        return true;
     }
 
     private static Provider weighted(Map<?,?> text) {
@@ -149,14 +228,21 @@ final class FeatureProviders {
                     :r.nextFloat()<chance?high[r.nextInt(high.length)]:fallback;
         }
         int[] states=states(m.get("states"));
-        if(type.equals("minecraft:noise")) return noiseGround((w,r,p)->states[pick(states.length,sample(noise,scale,p))],states);
+        var fastColumn=new FeatureNoiseColumn(noise);
+        if(type.equals("minecraft:noise"))return noiseGround((w,r,p)->states[pick(states.length,sample(noise,scale,p))],states,
+                (at,dy,n,out)->{
+                    fastColumn.read(at.x(),at.y(),dy,at.z(),scale,false,n,out.fast);
+                    for(int i=0;i<n;i++)out.states[i]=states[pick(states.length,out.fast[i])];
+                    return true;
+                });
         var variety=Variety.read(m.get("variety"));
         int low=variety.min,high=variety.max;
         float slowScale=(float)SurfaceAssets.number(m.get("slow_scale"));
         TerrainNoise slow=normal(m.get("slow_noise"),seed);
+        var slowColumn=new FeatureNoiseColumn(slow);
         Provider sample=(w,r,p)->{
             float v=sampleSlow(slow,slowScale,p);
-            int variants=(int)(low+Math.clamp(((double)v+1d)/2d,0d,1d)*(high+1-low));
+            int variants=varieties(v,low,high);
             if(variants<1) throw new IndexOutOfBoundsException("Index 0 out of bounds for length 0");
             // The native DualNoise provider never evaluates the fast noise for
             // a single local variety, and reuses the original slow sample for
@@ -166,7 +252,7 @@ final class FeatureProviders {
             float n=idx==0?v:sampleSlow(slow,slowScale,p.move(idx*54545,0,idx*34234));
             return states[pick(states.length,n)];
         };
-        return noiseGround(sample,states);
+        return noiseGround(sample,states,(at,dy,n,out)->dualColumn(at,dy,n,out,states,low,high,fastColumn,scale,slowColumn,slow,slowScale));
     }
 
     private record Variety(int min,int max) {
@@ -185,7 +271,7 @@ final class FeatureProviders {
         }
     }
 
-    private static TerrainNoise normal(Object spec,long seed) {
+    static TerrainNoise normal(Object spec,long seed) {
         var m=SurfaceAssets.map(spec); Object n=m.get("normalize");
         var normalize=Boolean.FALSE.equals(n)?TerrainNoise.Normalization.DISABLED
                 :"legacy".equals(n)?TerrainNoise.Normalization.LEGACY:TerrainNoise.Normalization.ENABLED;
@@ -197,6 +283,7 @@ final class FeatureProviders {
 
     private static float sample(TerrainNoise noise,float scale,Pos p) { return noise.sample(p.x()*(double)scale,p.y()*(double)scale,p.z()*(double)scale); }
     private static float sampleSlow(TerrainNoise noise,float scale,Pos p) { return noise.sample(p.x()*scale,p.y()*scale,p.z()*scale); }
+    private static int varieties(float v,int low,int high){return (int)(low+Math.clamp(((double)v+1d)/2d,0d,1d)*(high+1-low));}
     private static int pick(int count,float noise) { return (int)(Math.clamp((1f+noise)/2f,0f,.9999f)*count); }
     private static int[] states(Object raw) {
         var list=ClimateRouter.list(raw);
