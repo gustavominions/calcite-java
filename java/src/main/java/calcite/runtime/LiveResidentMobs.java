@@ -51,7 +51,7 @@ final class LiveResidentMobs {
                 long eggSequence,LiveItemEntities.ResidentSound eggSound,long hurtSequence,
                 Appearance appearance,Presentation presentation,boolean charged,int mushroomType,int slimeSize,List<calcite.wire.PlayEquipmentPackets.Slot> equipment,
                 ResidentDamageEffects.EffectView effects,long sunWearSequence,long sunBreakSequence,
-                List<PlayEquipmentPackets.Slot> beforeSunWear,int air,long drownSequence,long drownDamageSequence,int frozenTicks) {}
+                List<PlayEquipmentPackets.Slot> beforeSunWear,int air,long drownSequence,long drownDamageSequence,int frozenTicks,long groundSwingSequence) {}
     record Presentation(Tag name,boolean visible,boolean silent,boolean glowing,boolean visualFire) {
         static Presentation load(Map<String,Tag> fields) {
             return new Presentation(savedName(fields.get("CustomName")),EntityNumbers.byteOr(fields.get("CustomNameVisible"),0)!=0,
@@ -294,6 +294,7 @@ final class LiveResidentMobs {
         StockZombieMeleeGoal airborneMelee;
         boolean airborneMeleeLost;
         StockGroundZombieChase.State groundZombie;
+        long groundSwingSequence;
         final LiveBlazeBehavior blaze;
         StockBlazeAir.State blazeAir;
         boolean blazeRunning;
@@ -441,7 +442,7 @@ final class LiveResidentMobs {
         View view(){return new View(id,uuid,name,pos,velocity,yaw,pitch,look==null?yaw:look.head(),ground,health,noGravity,(byte)(flags|(groundZombie!=null&&groundZombie.arms()>=5&&groundZombie.untilAttack()<10?4:0)),
                 (byte)((presentation.glowing()?64:0)|(effects.invisible()?32:0)|(visualFireShown||lateRainFireShown||fireTicks>0?1:0)),color,sheared,
                 growth!=null&&growth.locked(),baby(),hearts,grazes,growthSequence,growthParticles,eggSequence,eggSound,
-                hurtSequence,appearance,presentation,blaze!=null&&blaze.charged(),mushroomType,slime==null?0:slime.size,equipment,effects,sunWearSequence,sunBreakSequence,beforeSunWear,air,drownSequence,drownDamageSequence,frozenTicks);}
+                hurtSequence,appearance,presentation,blaze!=null&&blaze.charged(),mushroomType,slime==null?0:slime.size,equipment,effects,sunWearSequence,sunBreakSequence,beforeSunWear,air,drownSequence,drownDamageSequence,frozenTicks,groundSwingSequence);}
         CompoundTag save(){
             var f=new LinkedHashMap<String,Tag>(original.children());
             if(sunHeadChanged)writeHead(f,sunHeadSaved);
@@ -2504,6 +2505,25 @@ final class LiveResidentMobs {
     StockGroundZombieChase.View nativeGroundZombie(UUID id){
         var m=mobs.get(id);return m==null||m.groundZombie==null?null:StockGroundZombieChase.view(m.groundZombie);
     }
+    /** Native mob push checks actual current occupied bounds. Retain the
+     * existing complete held/opaque body shell proof. Only the single
+     * selected, ordinary current player may be inside that padded shell,
+     * provided its authoritative standing body cannot meet the mob sweep. */
+    private boolean isolatedGroundZombieChase(Mob m,UUID who,Player target,Vec3 wanted,LiveItemEntities owner){
+        var body=m.box();
+        if(!owner.simpleCarryResidents(body,wanted))return false;
+        if(isolatedDryCarry(m,wanted))return true;
+        if(mobs.size()!=1||nearbyPlayers.size()!=1||naturalPlayers.size()!=1||uncertainCarryPeers!=0)return false;
+        var nearby=nearbyPlayers.get(who);var present=naturalPlayers.get(who);
+        if(nearby==null||present==null||!target.equals(nearby)||!nearby.inLevel()
+                ||present.entity()!=target.entity()||!present.position().equals(target.position())||!present.box().equals(target.box()))return false;
+        var p=target.position();double r=(double).6F/2.0;
+        var standing=new Aabb(p.x()-r,p.y(),p.z()-r,p.x()+r,p.y()+(double)1.8F,p.z()+r);
+        if(!standing.equals(target.box())||target.eyes()!=1.62F)return false;
+        // These are actual known bodies, not missing-as-air geometry.
+        // Keep every overlap/push with any peer outside the exact lane.
+        return !body.sweep(wanted.x(),wanted.y(),wanted.z()).inflate(1e-7,1e-7,1e-7).intersects(standing);
+    }
     private boolean tickNativeGroundZombie(Mob m,ChunkPos from,LiveItemEntities owner,long gameTime,int difficulty)throws IOException{
         if(owner==null||ambientSounds==null||!canonicalGroundZombie(m)||m.movementEmissionLost||inRain(m)
                 ||sunBurning==null||world.mobGriefing()||!world.stockGroundNavigation()||m.wanderTarget!=null||m.retaliating||m.externallyAlerted
@@ -2531,19 +2551,17 @@ final class LiveResidentMobs {
                     public boolean current(StockGroundFollow.Fence held){return world.nativeGroundFollowCurrent(held);}
                     public Double groundY(Vec3 wanted){return world.nativeGroundFollowY(wanted,(float)m.height());}
                 });
-        // The ordinary contact/damage lane is independent. Do not
-        // assume a reach strike can be committed through the isolated mover.
-        if(step==null||step.strike())return false;
+        if(step==null)return false;
         var path=step.next().nav();
         var control=StockGroundMotion.control(m.pos,m.velocity,m.yaw,true,path.wanted(),path.moveSpeed(),StockGroundMotion.Jump.REST);
         if(control.lifted())return false;
         var wanted=control.wanted();
-        if(!isolatedDryCarry(m,wanted)||!owner.simpleCarryResidents(m.box(),wanted))return false;
+        if(!isolatedGroundZombieChase(m,who,player,wanted,owner))return false;
         world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,true,true);
         try{
             var floor=world.simpleDryFloorCarry(m.pos,m.width(),m.height(),wanted,true);
             if(floor==null||floor.honey()||floor.friction()!=.6F||floor.speed()!=1F||!floor.move().onGround())return false;
-            var moved=floor.move();var at=moved.position();
+            var moved=floor.move();var at=moved.position();var before=m.pos;
             if(!from.equals(ChunkPos.containing(at.x(),at.z())))return false;
             var actual=new Vec3(at.x()-m.pos.x(),at.y()-m.pos.y(),at.z()-m.pos.z());
             float distance=m.moveEmissionDistance+(float)(Math.sqrt(wanted.x()*wanted.x()+wanted.z()*wanted.z())*(double).6F);
@@ -2566,6 +2584,15 @@ final class LiveResidentMobs {
             var c=moved.velocity();m.velocity=StockGroundMotion.velocity(new Vec3(c.x(),0,c.z()),true,false);
             m.fallDistance=0;m.groundZombie=null;relocate(m,at);m.ground=true;m.groundZombie=step.next();
             if(m.nativeBodyRandom)m.aiRandom.restore(m.groundZombie.random());
+            if(step.strike()){
+                // Native unarmed swing (main hand, default attack, six
+                // ticks) precedes the actual world-owned attack receipt.
+                // Native retry is at least 20 ticks; no previous swing
+                // can still suppress this ordinary attack.
+                m.groundSwingSequence++;
+                attacks.addLast(new Attack(++serial,m.id,who,before,m.attackDamage,0,m.id,m.uuid,null));
+                while(attacks.size()>4096)attacks.removeFirst();
+            }
             return true;
         }finally{world.discardNativeResidentReads();}
     }

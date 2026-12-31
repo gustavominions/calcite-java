@@ -72,6 +72,10 @@ final class LiveResidentMobTracker {
                 out.add(metadata(mob,true));
                 if(!mob.equipment().isEmpty())out.add(calcite.wire.PlayEquipmentPackets.write(mob.entity(),mob.equipment()));
             }else{
+                if(mob.groundSwingSequence()>old.groundSwingSequence()){
+                    out.add(calcite.wire.PlayHeldInputPackets.writeSwing(new calcite.wire.PlayHeldInputPackets.SwingAnimation(
+                            mob.entity(),0,1,6)));
+                }
                 boolean drowned=old.drownSequence()!=mob.drownSequence();
                 boolean drownDamage=old.drownDamageSequence()!=mob.drownDamageSequence();
                 if(drowned)out.add(PlayJoinBootstrap.writeEntityEvent(new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)67)));

@@ -1,0 +1,251 @@
+module test.stock_ground_zombie_strike_fixture
+
+import world.entities.{Entities,StackSizes,EntityTicking}
+import world.goals.{Goal}
+import world.uuids.{uuid_tag}
+import server.log.{Entry}
+import server.counters.{Seeds}
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import world.attributes.{Wearing}
+import world.body.{BodyFacts, EntitySound}
+import world.chunk.{BlockStates}
+import world.collision.{Aabb, CollisionBlocks}
+import world.inside.{GatewayExit, Gateways, Rain}
+import world.movement.{MovementStates}
+import worldgen.facts.{Facts}
+import test.support.fluids.{with_fluid_tags}
+import std.env.{args}
+
+
+import world.experience_orb.{Follower}
+import world.living.{LivingFacts,Warding,Shown}
+import world.loot.{LootParams}
+import world.mob.{Mob,MobLight}
+import world.variants.{MobFacts}
+import world.navigation.{NavLevel,SentBlock}
+import random.source.{RandomSource}
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+fn facts() -> Facts {
+    return match Facts.new(registry(5, "block"), with_fluid_tags(registry(2, "fluid")), BlockStates.new([1], [1], 1)) {
+        ok(f) => f,
+        err(e) => panic("the block facts: {e}"),
+    }
+}
+
+struct Air{pub stone:u32; pub ticking:bool; pub listing:bool; pub wall:bool; pub time:i64}
+impl CollisionBlocks for Air{
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        _=x+z
+        return some(if y==63 or (self.wall and x==14 and z>=5 and z<=7 and y>=64 and y<=66){self.stone}else{0u32})
+    }
+}
+impl EntityTicking for Air{
+    fn ticks_entities(self,chunk_x:i32,chunk_z:i32)->bool{return self.ticking and chunk_z==0 and chunk_x==0}
+    fn listed(self,chunk_x:i32,chunk_z:i32)->bool{return self.listing and chunk_z==0 and chunk_x==0}
+}
+impl Rain for Air {
+    fn rains_on(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn precipitates_on(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl Gateways for Air {
+    fn gateway_open(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn gateway_exit(self, x: i32, y: i32, z: i32) -> GatewayExit {
+        _ = x + y + z
+        return GatewayExit.Nowhere
+    }
+
+    fn gateways_allowed(self) -> bool {
+        return true
+    }
+
+    fn end_leads_within(self) -> bool {
+        return false
+    }
+
+    fn end_exit_within(self) -> (f64, f64, f64, f32, f32)? {
+        return none
+    }
+
+    fn powered_at(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl MobLight for Air {
+    fn magic_light(self, x: i32, y: i32, z: i32) -> f32 {
+        _ = x + y + z
+        return 0.0f32
+    }
+
+    fn monsters_burn(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn sees_sky(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return true
+    }
+
+    fn villager_activities_at(self, x: i32, y: i32, z: i32) -> (i32, i32)? {
+        _ = x + y + z
+        return none
+    }
+
+    fn bright_outside(self) -> bool {
+        return false
+    }
+
+    fn zombifies(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl Warding for Air {
+    fn protection<R: RandomSource, V: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R, theirs: mut V) -> (f32, List<String>) {
+        _ = worn.len()
+        _ = params.this_entity
+        return (0.0f32, List<String>())
+    }
+
+    fn immune<R: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R) -> (bool, List<String>) {
+        _ = worn.len()
+        _ = params.this_entity
+        return (false, List<String>())
+    }
+}
+
+impl NavLevel for Air {
+    fn level_time(self) -> i64 {
+        return self.time
+    }
+
+    fn top_y(self) -> i32 {
+        return 319
+    }
+
+    fn sent_first(self) -> u64 {
+        return 0
+    }
+
+    fn sent_total(self) -> u64 {
+        return 0
+    }
+
+    fn sent_at(self, i: u64) -> SentBlock {
+        return SentBlock { x: i32.wrap(i), y: 0, z: 0, old: 0, now: 0 }
+    }
+}
+
+struct Sizes {}
+impl StackSizes for Sizes {
+    fn stack_most(self, stack:Tag)->i32 { _=stack; return 64 }
+}
+impl Wearing for Sizes {
+    fn worn_component(self, stack: Tag, name: String) -> Tag? {
+        _ = stack
+        _ = name
+        return none
+    }
+
+    fn worn_types(self, set: Tag) -> List<i32> { _=set; return List<i32>() }
+    fn worn_enchantments(self, stack: Tag) -> List<(i32, JavaHashMap<String, Tag>)> {
+        _=stack;return List<(i32,JavaHashMap<String,Tag>)>()
+    }
+}
+fn row()->JavaHashMap<String,Tag>{
+    let Tag.Compound(data)=match parse(String(#"{id:"minecraft:zombie",Pos:[8.5d,64.0d,8.5d],Motion:[0.0d,-0.0784000015258789d,0.0d],Rotation:[0.0f,0.0f],Fire:0s,Air:300s,OnGround:1b,Invulnerable:0b,PortalCooldown:0,fall_distance:0.0d,Health:20.0f,DeathTime:0s,HurtTime:0s,AbsorptionAmount:0.0f,current_impulse_context_reset_grace_time:0,CanPickUpLoot:0b,PersistenceRequired:1b,LeftHanded:0b}"#)){ok(v)=>v,err(e)=>panic("{e}")} else panic("tag")
+    var r=data.copy();r.insert(String("UUID"),uuid_tag((3171i64,1i64)))
+    return r
+}
+fn player(x:f64,z:f64)->Follower{
+    let a=Aabb{min_x:x-f64(0.6f32)/2.0,min_y:64.0,min_z:z-f64(0.6f32)/2.0,max_x:x+f64(0.6f32)/2.0,max_y:64.0+f64(1.8f32),max_z:z+f64(0.6f32)/2.0}
+    return Follower{id:100,x:x,y:64.0,z:z,eyes:1.62f32,spectator:false,dead:false,enemy:true,seen_as_enemy:true,bounds:some(a),pushable:some(a)}
+}
+pub fn main(){
+    let f=facts();let m=MovementStates.new(f);let t=BodyFacts.new(f);let lf=LivingFacts.new(f);let mf=MobFacts.vanilla(4,[1],[2])
+    let stone=f.default_state(f.block_named(String("minecraft:stone"))!)
+    var kind=0u32
+    for (i,name) in builtin_entries(7).enumerate(){if name=="zombie"{kind=u32.wrap(i);break}}
+    let a=args()
+    let mode=i32.parse(a[0])!;let id=i32.parse(a[1])!;let base=i64.parse(a[2])!;let turns=i32.parse(a[3])!
+    var es=Entities.new();var seeds=Seeds{base:some(base)};es.mob_drops=false;es.mob_griefing=false
+    var lines=List<Entry>();es.add_mob(Mob.loaded(lf,mf,kind,id,seeds.take(id,0u64),row(),mut lines)!);es.tick_again(id,0u64)
+    for turn in 1..=turns{
+        let prior=es.mob(id);let (x,z)=(prior.living.body.x,prior.living.body.z)
+        // Initial contact without overlap, and contacts interleaved with the
+        // same already selected player's actual nonoverlapping observations.
+        let (tx,tz)=if mode==0{(x+1.2,z)}
+            else if mode==1{(x+1.2,z+1.2)}
+            else if mode==2{if turn==16 or turn==37{(x+1.1,z+1.1)}else if turn<=22{(14.5,8.5)}else{(7.5,14.5)}}
+            else{if turn==1 or turn==21 or turn==41{(x+1.2,z+1.2)}else if turn<=10{(14.5,14.5)}else if turn<=30{(7.5,13.5)}else{(13.5,5.5)}}
+        let p=player(tx,tz);es.game_time=i64(99+turn)
+        let air=Air{stone:stone,ticking:true,listing:true,wall:false,time:i64(99+turn)}
+        var sounds=List<EntitySound>();var attacks=0
+        var swings=0;var attack_at=String("-");var animation=String("-")
+        es.begin_tick()
+        while es.tick_next(u64.MAX,f,m,t,lf,Sizes{},air,-64,false,[p.copy()],mut sounds){
+            for shown in es.take_shown(){
+                if let Shown.Attack(v)=shown{if v.0==100{attacks+=1;attack_at="{v.1.to_bits()},{v.2.to_bits()},{v.3.to_bits()}"}}
+                else if let Shown.Swung(v)=shown{swings+=1;animation="{v.0},{v.1},{v.2}"}
+            }
+        }
+        es.end_tick()
+        let b=es.mob(id);let nav=b.live_navigation()
+        for (_,running,g) in b.live_goals().debug_entries(){
+            if let Goal.Melee(state)=g{
+                var remaining=String("-")
+                if let path=nav.path{
+                    var nodes=String()
+                    for i in nav.next..path.nodes.len(){
+                        let n=path.nodes[i];if not nodes.is_empty(){nodes.push_str(";")};nodes.push_str("{n.x},{n.y},{n.z}")
+                    }
+                    if not nodes.is_empty(){remaining=nodes}
+                }
+                let target=if let (gx,gy,gz)=nav.target_block(){"{gx},{gy},{gz}"}else{String("-")}
+                let path_id=if let pi=nav.path_id(){"{pi}"}else{String("-")}
+                print("{mode} {id} {base} {turn} {tx.to_bits()} {tz.to_bits()} {b.target_unchecked() ?? -1} {attacks} {running} {state.last_check} {state.until_attack} {state.recalc} {state.raise_arm} {b.aggressive()} {nav.next} {nav.paths_made()} {path_id} {target} {remaining} {nav.stuck_countdown()} {nav.max_distance_to_waypoint().to_bits()} {b.living.speed.to_bits()} {b.living.body.x.to_bits()} {b.living.body.y.to_bits()} {b.living.body.z.to_bits()} {b.living.body.vx.to_bits()} {b.living.body.vy.to_bits()} {b.living.body.vz.to_bits()} {b.living.body.random.raw_seed()} {b.living.body.y_rot.to_bits()} {b.living.body.x_rot.to_bits()} {b.living.y_head_rot.to_bits()} {sounds.len()}")
+                for s in sounds{print(" {s.sound} {s.volume.to_bits()} {s.pitch.to_bits()}")}
+                var unseen=0
+                for (_,active,tg) in b.live_targets().debug_entries(){
+                    if active{if let Goal.Nearest(targeting)=tg{unseen=targeting.targeting.unseen_ticks}}
+                }
+                let hitbox=b.living.body.bounding_box();let peer=p.bounds!
+                let overlap=peer.intersects(hitbox.min_x,hitbox.min_y,hitbox.min_z,hitbox.max_x,hitbox.max_y,hitbox.max_z)
+                println(" {unseen} {swings} {animation} {attack_at} {overlap}")
+            }
+        }
+    }
+}

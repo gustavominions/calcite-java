@@ -25,9 +25,10 @@ its next full selector pass, unsupported movement, unknown geometric
 reads, extra resident/target contexts, weather/light interactions and
 a changed holder/body/version all leave this exact candidate. The
 turtle-egg search has its own source and is not guessed: this owner
-requires mobGriefing=false. A close combat or overlap does not acquire
-the isolated movement receipt; existing damage/target/peer authority
-remains unchanged. Generic pursuit, positive competing idle goals,
+requires mobGriefing=false. This initial source-owner cut withdrew
+before close combat; the later [ordinary nonoverlapping strike receipt](JAVA-STOCK-GROUND-ZOMBIE-STRIKE.md)
+extends precisely that boundary without changing damage/target/peer
+authority. Actual overlap remains outside the isolated movement receipt. Generic pursuit, positive competing idle goals,
 general ground navigation and actual strikes aren't claimed here.
 
 The actual tracked mob now projects that source aggression bit in
