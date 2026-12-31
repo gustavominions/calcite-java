@@ -75,11 +75,15 @@ public final class StockGroundAnimalPathOwnerTest {
     }
     private static BlockPos parsePos(String text){var a=text.split(",");return new BlockPos(Integer.parseInt(a[0]),Integer.parseInt(a[1]),Integer.parseInt(a[2]));}
     private static List<BlockPos> positions(String[] row){return Arrays.stream(row).skip(8).map(StockGroundAnimalPathOwnerTest::parsePos).toList();}
-    private static void checkPath(LiveItemPhysics physics,Scene scene,String[] row,String note){
+    private static MobPathSearch.Path checkPath(LiveItemPhysics physics,Scene scene,String[] row,String note){
         int kind=Integer.parseInt(row[2]);var target=physics.groundNavigationTarget(scene.target());
         eq(target,parsePos(row[3]),note+" actual native normalized target");
         var path=physics.nativeGroundAnimalPath(scene.feet(),target,DIMS[kind][0],DIMS[kind][1]);
         if(path==null)throw new AssertionError(note+" missing held native path");
+        checkRow(path,target,row,note);
+        return path;
+    }
+    private static void checkRow(MobPathSearch.Path path,BlockPos target,String[] row,String note){
         eq(path.target(),target,note+" path target");
         eq(path.reached(),Boolean.parseBoolean(row[4]),note+" reached");
         eq(Float.floatToRawIntBits(path.distance()),Integer.parseUnsignedInt(row[5]),note+" distance");
@@ -149,7 +153,15 @@ public final class StockGroundAnimalPathOwnerTest {
                 var physics=new LiveItemPhysics(level,shapes,-64,320,play,false,false);
                 var fluids=new LiveFluidWorld(play,shapes,new NoEffects(),new Random(1),1,2,false,true,true);
                 physics.residentFluids(new LiveFluidCurrents(play,fluids));
-                for(var row:rows){checkPath(physics,scene,row,s+"/"+off+"/"+row[2]+"/"+cold);count++;}
+                var retained=new ArrayList<MobPathSearch.Path>();
+                var retainedNodes=new ArrayList<List<MobPathSearch.Node>>();
+                for(var row:rows){
+                    var path=checkPath(physics,scene,row,s+"/"+off+"/"+row[2]+"/"+cold);
+                    retained.add(path);retainedNodes.add(List.copyOf(path.nodes()));count++;
+                }
+                for(int i=0;i<retained.size();i++)eq(retained.get(i).nodes(),retainedNodes.get(i),"scratch cannot mutate a retained path");
+                try{retained.getFirst().nodes().clear();throw new AssertionError("mutable scratch path");}
+                catch(UnsupportedOperationException expected){}
                 eq(Set.copyOf(level.fullDemand()),demands,"no holder acquisition by search");
                 for(var e:before.entrySet())eq(Arrays.equals(store.read(e.getKey()).orElseThrow().bytes(),e.getValue()),true,
                         "path search does not change physical terrain "+e.getKey());
@@ -168,11 +180,75 @@ public final class StockGroundAnimalPathOwnerTest {
                     eq(physics.nativeGroundAnimalPath(scene.feet(),scene.target(),.9F,1.4F),null,"unknown non-neutral state refuses receipt");
                     w.setBlock(9,64,8,0);
                     eq(physics.nativeGroundAnimalPath(scene.feet(),new BlockPos(1024,64,8),.9F,1.4F),null,"missing target holder refused");
+                    // A rejected actual candidate must not leave a live
+                    // scratch heap or any stale geometry for its next use.
+                    eq(checkPath(physics,scene,rows.getFirst(),"physical scratch restart after refusal"),retained.getFirst(),"native restart");
                     eq(Set.copyOf(level.fullDemand()),demands,"refusal acquires no holder");
                 }
             }
         }
         return count;
+    }
+    private record Query(Scene scene,BlockPos target,int kind,Map<BlockPos,Integer> changes,int floor,String[] row){}
+    private static Query query(String[] row){
+        int n=Integer.parseInt(row[0]),off=Integer.parseInt(row[1]);var s=scene(n,off);
+        var changed=new HashMap<BlockPos,Integer>();for(var cell:s.changes())changed.put(cell.at(),cell.state());
+        return new Query(s,parsePos(row[3]),Integer.parseInt(row[2]),Map.copyOf(changed),off==0?STONE:n%2==0?GRASS:DIRT,row);
+    }
+    private static MobPathSearch.Path search(Query q,MovementShapeCatalog shapes,MobPathSearch.FarmScratch scratch,List<BlockPos> reads){
+        var dim=DIMS[q.kind()];
+        return StockGroundPath.find(q.scene().feet(),q.target(),dim[0],dim[1],-64,shapes,p->{
+            if(reads!=null)reads.add(p);
+            return q.changes().getOrDefault(p,p.y()==63?q.floor():0);
+        },16,1,true,3,scratch);
+    }
+    private static List<Query> proveScratch(Map<String,List<String[]>> cases)throws Exception{
+        var shapes=MovementShapeCatalog.builtin();var scratch=new MobPathSearch.FarmScratch();
+        var queries=new ArrayList<Query>();var held=new ArrayList<MobPathSearch.Path>();var copies=new ArrayList<List<MobPathSearch.Node>>();
+        long reads=0;
+        for(var rows:cases.values())for(var row:rows){
+            var q=query(row);queries.add(q);
+            var before=new ArrayList<BlockPos>();var after=new ArrayList<BlockPos>();
+            var a=search(q,shapes,null,before);var b=search(q,shapes,scratch,after);
+            eq(a,b,"complete fresh/reused path state");eq(after,before,"exact ordered neutral evaluator reads");
+            checkRow(b,q.target(),row,"native reused scratch");reads+=after.size();
+            held.add(b);copies.add(List.copyOf(b.nodes()));
+        }
+        for(int i=0;i<held.size();i++)eq(held.get(i).nodes(),copies.get(i),"retained immutable path across unrelated searches");
+        eq(queries.size(),120,"native fixed single-target cases");
+        // Exhaust the actual wrapping generation value. The physical
+        // owner below separately retries after an interrupted search.
+        var gen=MobPathSearch.FarmScratch.class.getDeclaredField("gen");gen.setAccessible(true);gen.setInt(scratch,-1);
+        eq(search(queries.getFirst(),shapes,scratch,null),held.getFirst(),"generation wrap resets all stale slots");
+        eq(search(queries.getLast(),shapes,scratch,null),held.getLast(),"generation following wrap");
+        System.out.println("farm scratch: 120 exact native full paths, "+reads+" identical ordered terrain reads, retained paths and generation wrap");
+        return List.copyOf(queries);
+    }
+    private static volatile long scratchBenchSink;
+    private record Timing(long wall,long cpu,long bytes,long hash){}
+    private static Timing sample(List<Query> queries,MovementShapeCatalog shapes,MobPathSearch.FarmScratch scratch,int sweeps,
+                                 com.sun.management.ThreadMXBean bean){
+        long id=Thread.currentThread().threadId(),bytes=bean.getThreadAllocatedBytes(id),cpu=bean.getCurrentThreadCpuTime(),start=System.nanoTime(),hash=0;
+        for(int j=0;j<sweeps;j++)for(var q:queries){
+            var path=search(q,shapes,scratch,null);
+            // Consume every output node, not just path length.
+            hash=31*hash+path.hashCode();
+        }
+        long wall=System.nanoTime()-start,spent=bean.getCurrentThreadCpuTime()-cpu,allocated=bean.getThreadAllocatedBytes(id)-bytes;
+        scratchBenchSink=hash;return new Timing(wall,spent,allocated,hash);
+    }
+    private static void benchmarkScratch(List<Query> queries)throws Exception{
+        var shapes=MovementShapeCatalog.builtin();var scratch=new MobPathSearch.FarmScratch();
+        var bean=(com.sun.management.ThreadMXBean)java.lang.management.ManagementFactory.getThreadMXBean();
+        if(!bean.isThreadAllocatedMemorySupported()||!bean.isCurrentThreadCpuTimeSupported())throw new AssertionError("measurement counters unavailable");
+        bean.setThreadAllocatedMemoryEnabled(true);bean.setThreadCpuTimeEnabled(true);
+        for(int i=0;i<4;i++){sample(queries,shapes,null,1,bean);sample(queries,shapes,scratch,1,bean);}
+        long wanted=sample(queries,shapes,null,3,bean).hash();
+        for(int i=0;i<8;i++){
+            boolean fast=i%4==1||i%4==2;var t=sample(queries,shapes,fast?scratch:null,3,bean);
+            eq(t.hash(),wanted,"exact measured path hash");
+            System.out.printf(Locale.ROOT,"%s\t%d\t%.3f\t%.3f\t%d\t%d%n",fast?"scratch":"old",queries.size()*3,t.wall()/1e6,t.cpu()/1e6,t.bytes(),t.hash());
+        }
     }
     public static void main(String...args)throws Exception{
         var cases=new LinkedHashMap<String,List<String[]>>();
@@ -182,6 +258,8 @@ public final class StockGroundAnimalPathOwnerTest {
                 cases.computeIfAbsent(s[0]+"/"+s[1],ignored->new ArrayList<>()).add(s);
             }
         }
+        var queries=proveScratch(cases);
+        if(args.length==1&&args[0].equals("--scratch-bench")){benchmarkScratch(queries);return;}
         int count=0;
         for(var entry:cases.entrySet()){
             if(args.length!=0&&!entry.getKey().startsWith(args[0]+"/"))continue;

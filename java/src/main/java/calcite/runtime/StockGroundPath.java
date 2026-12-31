@@ -30,6 +30,11 @@ final class StockGroundPath {
     }
     static MobPathSearch.Path find(Vec3 feet,BlockPos goal,float width,float height,int minY,
                                    MovementShapeCatalog shapes,VanillaPathTerrain.Level held,int range,int reach,boolean floats,int maxFall){
+        return find(feet,goal,width,height,minY,shapes,held,range,reach,floats,maxFall,null);
+    }
+    static MobPathSearch.Path find(Vec3 feet,BlockPos goal,float width,float height,int minY,
+                                   MovementShapeCatalog shapes,VanillaPathTerrain.Level held,int range,int reach,boolean floats,int maxFall,
+                                   MobPathSearch.FarmScratch scratch){
         double half=width/2.0;
         var bounds=new Aabb(feet.x()-half,feet.y(),feet.z()-half,feet.x()+half,feet.y()+height,feet.z()+half);
         var terrain=new VanillaPathTerrain(held,minY,STATES,shapes)
@@ -52,7 +57,7 @@ final class StockGroundPath {
         // stock ZombieAttackGoal needs the actual goal block (reach=0)
         // over its unmodified follow base 35. Same finder, distinct bound.
         var limits=new MobPathSearch.Limits(range,reach,16*range,1,false,false);
-        return MobPathSearch.find(start,List.of(goal),walk,limits).orElse(null);
+        return (scratch==null?MobPathSearch.find(start,List.of(goal),walk,limits):scratch.find(start,goal,walk,limits)).orElse(null);
     }
     private static boolean startable(MobPathSearch.Candidate node){
         return node.kind()!=WalkNodeEvaluator.Type.OPEN.ordinal()&&node.malus()>=0;

@@ -3857,16 +3857,19 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     }
     private static final int GROUND_PATH_GRASS=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:grass_block"));
     private static final int GROUND_PATH_DIRT=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:dirt"));
+    // Native PathTypeCache keeps A* scratch per level. Only ordinary
+    // farm search borrows it here; hostile and other search owners remain.
+    private calcite.game.MobPathSearch.FarmScratch farmPathScratch;
     @Override public calcite.game.MobPathSearch.Path nativeGroundAnimalPath(Vec3 feet,BlockPos goal,float width,float height){
-        return neutralGroundPath(feet,goal,width,height,16,1,true,3);
+        return neutralGroundPath(feet,goal,width,height,16,1,true,3,true);
     }
     @Override public calcite.game.MobPathSearch.Path nativeGroundBlazePath(Vec3 feet,BlockPos goal,float width,float height){
-        return neutralGroundPath(feet,goal,width,height,48,1,false,3);
+        return neutralGroundPath(feet,goal,width,height,48,1,false,3,false);
     }
     @Override public calcite.game.MobPathSearch.Path nativeGroundZombiePath(Vec3 feet,BlockPos goal,float width,float height,int maxFall){
-        return neutralGroundPath(feet,goal,width,height,35,0,false,maxFall);
+        return neutralGroundPath(feet,goal,width,height,35,0,false,maxFall,false);
     }
-    private calcite.game.MobPathSearch.Path neutralGroundPath(Vec3 feet,BlockPos goal,float width,float height,int range,int reach,boolean floats,int maxFall){
+    private calcite.game.MobPathSearch.Path neutralGroundPath(Vec3 feet,BlockPos goal,float width,float height,int range,int reach,boolean floats,int maxFall,boolean reuseFarmScratch){
         if(!stockGroundNavigation()||width<=0||width>=1||height<=0||height>2
                 ||feet.y()<minY+4||feet.y()>=maxY-4||goal.y()<minY+4||goal.y()>=maxY-4
                 ||!residentSearchAccessible(ChunkPos.containing(feet.x(),feet.z()))
@@ -3875,11 +3878,12 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // region. Only known held neutral cells may complete this receipt;
         // a missing holder is never substituted with air.
         try(var reads=new HeldCollisionReads(level)){
+            if(reuseFarmScratch&&farmPathScratch==null)farmPathScratch=new calcite.game.MobPathSearch.FarmScratch();
             return StockGroundPath.find(feet,goal,width,height,minY,shapes,at->{
                 int state=reads.state(at).orElse(-1);
                 if(state!=EMBEDDED_STONE&&state!=GROUND_PATH_GRASS&&state!=GROUND_PATH_DIRT&&!climbExitAir(state))throw StockGroundPath.Unproved.INSTANCE;
                 return state;
-            },range,reach,floats,maxFall);
+            },range,reach,floats,maxFall,reuseFarmScratch?farmPathScratch:null);
         }catch(StockGroundPath.Unproved unproved){return null;}
     }
     private static final int TURTLE_EGG_BLOCK=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:turtle_egg");

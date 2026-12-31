@@ -162,6 +162,137 @@ public final class MobPathSearch {
         return Optional.ofNullable(best);
     }
 
+    /** Native PathSearchScratch's generation-stamped node/hash/heap buffers
+     * for the single-target ordinary farm search. No terrain/read cache,
+     * debug capture, shared path state, or new navigation authority.
+     * Owned by the calling dimension; every returned Path is detached. */
+    public static final class FarmScratch {
+        private final Thread owner=Thread.currentThread();
+        private boolean busy;
+        private int gen,used,heapSize;
+        private int[] keys=new int[512],slots=new int[512],stamps=new int[512];
+        private int[] xs=new int[256],ys=new int[256],zs=new int[256],kinds=new int[256],
+                from=new int[256],heapAt=new int[256],heap=new int[256];
+        private boolean[] closed=new boolean[256];
+        private float[] malus=new float[256],walked=new float[256],g=new float[256],f=new float[256];
+
+        public Optional<Path> find(Candidate start,BlockPos target,Neighbors next,Limits limits) {
+            // Native holds a scratch per level/lane. A foreign/reentrant or
+            // different search shape must never borrow the active buffers.
+            if(Thread.currentThread()!=owner||busy||limits.debug()||limits.acrossOnly())
+                return MobPathSearch.find(start,List.of(target),next,limits);
+            busy=true;
+            try{
+                reset();
+                int first=node(start),best=first;
+                float nearest=distance(first,target.x(),target.y(),target.z());
+                f[first]=nearest;insert(first);
+                int most=(int)(limits.maxVisited()*limits.multiplier()),count=0;
+                boolean reached=false;
+                while(heapSize>0){
+                    if(++count>=most)break;
+                    int cur=pop();closed[cur]=true;
+                    int cx=xs[cur],cy=ys[cur],cz=zs[cur];
+                    if(manhattan(cur,target)<=limits.reach()){reached=true;break;}
+                    if(distance(cur,xs[first],ys[first],zs[first])>=limits.range())continue;
+                    for(var candidate:next.of(new BlockPos(cx,cy,cz))){
+                        int n=node(candidate);
+                        if(closed[n])continue;
+                        float delta=distance(cur,xs[n],ys[n],zs[n]);
+                        float length=walked[cur]+delta;walked[n]=length;
+                        float tentative=g[cur]+delta+candidate.malus();
+                        if(length<limits.range()&&(heapAt[n]<0||tentative<g[n])){
+                            from[n]=cur;g[n]=tentative;
+                            float h=distance(n,target.x(),target.y(),target.z());
+                            if(h<nearest){nearest=h;best=n;}
+                            float cost=tentative+h*1.5F;
+                            if(heapAt[n]<0){f[n]=cost;insert(n);}
+                            else change(n,cost);
+                        }
+                    }
+                }
+                var out=new ArrayList<Node>();
+                for(int n=best;n>=0;n=from[n])out.add(new Node(new BlockPos(xs[n],ys[n],zs[n]),kinds[n],
+                        malus[n],closed[n],walked[n],f[n]));
+                Collections.reverse(out);
+                return Optional.of(new Path(List.copyOf(out),target,manhattan(best,target),reached,Optional.empty()));
+            }finally{busy=false;}
+        }
+        private void reset(){
+            if(++gen==0){java.util.Arrays.fill(stamps,0);gen=1;}
+            used=0;heapSize=0;
+        }
+        private int slot(int key){
+            int mask=keys.length-1,i=(key*0x9E3779B9)&mask;
+            while(stamps[i]==gen&&keys[i]!=key)i=(i+1)&mask;
+            return i;
+        }
+        private int node(Candidate candidate){
+            int key=nodeHash(candidate.pos()),i=slot(key);
+            if(stamps[i]==gen)return slots[i];
+            if((used+1)*2>=keys.length){growHash();i=slot(key);}
+            if(used==xs.length)growNodes();
+            int n=used++;
+            keys[i]=key;slots[i]=n;stamps[i]=gen;
+            var pos=candidate.pos();xs[n]=pos.x();ys[n]=pos.y();zs[n]=pos.z();kinds[n]=candidate.kind();
+            malus[n]=candidate.malus();closed[n]=false;walked[n]=g[n]=f[n]=0F;from[n]=heapAt[n]=-1;
+            return n;
+        }
+        private void growHash(){
+            int[] oldKeys=keys,oldSlots=slots,oldStamps=stamps;
+            keys=new int[oldKeys.length*2];slots=new int[keys.length];stamps=new int[keys.length];
+            for(int i=0;i<oldKeys.length;i++)if(oldStamps[i]==gen){
+                int at=slot(oldKeys[i]);keys[at]=oldKeys[i];slots[at]=oldSlots[i];stamps[at]=gen;
+            }
+        }
+        private void growNodes(){
+            int n=xs.length*2;xs=java.util.Arrays.copyOf(xs,n);ys=java.util.Arrays.copyOf(ys,n);
+            zs=java.util.Arrays.copyOf(zs,n);kinds=java.util.Arrays.copyOf(kinds,n);
+            from=java.util.Arrays.copyOf(from,n);heapAt=java.util.Arrays.copyOf(heapAt,n);
+            heap=java.util.Arrays.copyOf(heap,n);closed=java.util.Arrays.copyOf(closed,n);
+            malus=java.util.Arrays.copyOf(malus,n);walked=java.util.Arrays.copyOf(walked,n);
+            g=java.util.Arrays.copyOf(g,n);f=java.util.Arrays.copyOf(f,n);
+        }
+        private float distance(int n,int bx,int by,int bz){
+            int x=bx-xs[n],y=by-ys[n],z=bz-zs[n];
+            int sq=x*x+y*y+z*z;
+            if(sq==1)return 1;
+            if(sq==2)return 1.4142135F;
+            if(sq==3)return 1.7320508F;
+            float fx=x,fy=y,fz=z;
+            return (float)Math.sqrt(fx*fx+fy*fy+fz*fz);
+        }
+        private float manhattan(int n,BlockPos b){
+            return (float)Math.abs(b.x()-xs[n])+(float)Math.abs(b.y()-ys[n])+(float)Math.abs(b.z()-zs[n]);
+        }
+        private void put(int i,int n){heap[i]=n;heapAt[n]=i;}
+        private void insert(int n){put(heapSize,n);up(heapSize++);}
+        private int pop(){
+            int n=heap[0],last=heap[--heapSize];heap[0]=last;
+            if(heapSize>0)down(0);
+            heapAt[n]=-1;return n;
+        }
+        private void change(int n,float cost){
+            float old=f[n];f[n]=cost;
+            if(cost<old)up(heapAt[n]);else down(heapAt[n]);
+        }
+        private void up(int i){
+            int n=heap[i];float cost=f[n];
+            while(i>0){int p=(i-1)>>1,parent=heap[p];if(!(cost<f[parent]))break;put(i,parent);i=p;}
+            put(i,n);
+        }
+        private void down(int i){
+            int n=heap[i];float cost=f[n];
+            while(true){
+                int left=1+(i<<1),right=left+1;if(left>=heapSize)break;
+                float lc=f[heap[left]],rc=right<heapSize?f[heap[right]]:Float.POSITIVE_INFINITY;
+                int child=lc<rc?left:right;float next=lc<rc?lc:rc;
+                if(!(next<cost))break;put(i,heap[child]);i=child;
+            }
+            put(i,n);
+        }
+    }
+
     private static List<BlockPos> targetOrder(List<BlockPos> targets) {
         if (targets.size() <= 1) return List.copyOf(targets);
         var unique = new HashSet<BlockPos>();
