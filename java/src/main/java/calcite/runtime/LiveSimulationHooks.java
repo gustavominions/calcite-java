@@ -248,6 +248,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     public void bindStockFlowerPots(){blocks.bindStockFlowerPots();}
     public void bindStockCakeCandles(){blocks.bindStockCakeCandles();}
     public void bindStockScaffolding(){blocks.bindStockScaffolding();}
+    public void bindStockCampfireSignal(){blocks.bindStockCampfireSignal(stations());}
     public LiveBlockUpdates blocks() { return blocks; }
     public calcite.game.FluidCurrents.Blocks currents() { return currents; }
 

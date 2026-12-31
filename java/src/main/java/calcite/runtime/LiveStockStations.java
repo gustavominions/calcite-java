@@ -247,6 +247,7 @@ public final class LiveStockStations {
     }
     // Native CampfireBlockEntity's separate recipeCache is owned by the
     // held row, not a view or a durable component. Cold/unload retires it.
+    void campfireSignalChanged(BlockPos pos){campfireHints.remove(pos);}
     String campfireHint(BlockPos pos){var hint=campfireHints.get(pos);return hint==null?null:hint.id();}
     private boolean tickNativeCampfire(BlockPos pos,int state,CompoundTag entity,LiveSavedVibrations vibrations)throws IOException{
         if(nativeCampfireDrops==null||cookedCampfireUpdate==null||

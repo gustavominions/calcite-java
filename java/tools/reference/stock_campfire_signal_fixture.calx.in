@@ -1,0 +1,72 @@
+// Held local shape source, native Facts and the exact recipe-hint removal
+// fragment from Level.update_ticker. No full native Level or new cooking/drop.
+module test.stock_campfire_signal
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates,AIR_STATE}
+import worldgen.facts.{Facts,DOWN,SHAPE_CAMPFIRE,WATER_FLUID}
+import worldgen.interval.{Thrown}
+fn registry(i:usize,name:str)->Registry{
+    var r=Registry.new(Identifier{namespace:"minecraft",path:String(name)},false)
+    for e in builtin_entries(i){r.add(Identifier{namespace:"minecraft",path:e.copy()},none)}
+    return r
+}
+fn named(f:Facts,name:str)->u32{return f.default_state(f.block_named(String(name))!)}
+fn campfire(f:Facts,name:str,facing:str,lit:bool,signal:bool)->u32{
+    var s=named(f,name)
+    s=f.with_name(s,String("facing"),String(facing))!
+    s=f.with_bool(s,String("lit"),lit)!
+    s=f.with_bool(s,String("signal_fire"),signal)!
+    return f.with_bool(s,String("waterlogged"),false)!
+}
+struct Local{
+    wet_ticks:i32=0
+    recipe_hints:Map<i64,String>=Map<i64,String>()
+}
+impl Local{
+    fn schedule_fluid(mut self,fluid:u32,x:i32,y:i32,z:i32){
+        _=(fluid,x,y,z);self.wet_ticks+=1
+        panic("wet source not admitted")
+    }
+    fn update_hint(mut self,kind:String,p:i64){
+/* HINT_SOURCE */
+    }
+}
+fn shape(f:Facts,r:mut Local,state:u32,x:i32,y:i32,z:i32,d:i32,neighbour:u32)->u32 ! Thrown{
+    let kind=f.shape_kind(f.block(state))
+/* SHAPE_SOURCE */
+    panic("wrong shape kind")
+}
+pub fn main(){
+    let f=Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1))!
+    var hay:List<u32>=List<u32>()
+    for axis in ["x","y","z"]{hay.push(f.with_name(named(f,"minecraft:hay_block"),String("axis"),String(axis))!)}
+    let neighbors=[hay[0],hay[1],hay[2],named(f,"minecraft:stone"),AIR_STATE]
+    for name in ["minecraft:campfire","minecraft:soul_campfire"]{
+        for facing in ["north","east","south","west"]{
+            for lit in [false,true]{
+                for signal in [false,true]{
+                    let before=campfire(f,name,facing,lit,signal)
+                    for d in 0..6{
+                        for neighbor in neighbors{
+                            var local=Local{}
+                            local.recipe_hints.insert(9,String("minecraft:cooked_cod_from_campfire_cooking"))
+                            let next=shape(f,mut local,before,8,64,8,d,neighbor)!
+                            assert(f.block(before)==f.block(next))
+                            let kind=f.state_entity_kind(next)!
+                            assert(kind=="minecraft:campfire" and f.state_entity_kind(before)==some(kind.copy()))
+                            // Native Level keeps the existing same-kind BE and calls
+                            // update_ticker on a changed campfire state, not a no-op.
+                            if before!=next{local.update_hint(kind,9)}
+                            let retired=not local.recipe_hints.contains(9)
+                            assert(local.wet_ticks==0 and retired==(before!=next))
+                            println("{before}\t{d}\t{neighbor}\t{next}\t{if retired{1}else{0}}")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

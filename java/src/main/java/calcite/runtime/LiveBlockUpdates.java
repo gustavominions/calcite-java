@@ -93,6 +93,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     void bellVibrations(java.util.function.BiFunction<BlockPos,Integer,LiveSavedVibrations.Candidate> prepare){
         bellVibrations=Objects.requireNonNull(prepare);
     }
+    private LiveStockStations campfireSignal;
+    void bindStockCampfireSignal(LiveStockStations stations){campfireSignal=Objects.requireNonNull(stations);}
     private LiveScaffoldingSupport scaffolding;
     void bindStockScaffolding(){scaffolding=new LiveScaffoldingSupport(world,fluids,this::blockKind);}
     private boolean stockCompost;
@@ -1510,6 +1512,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 ||stockSkullKind(registry.blockType(s))||StockEmptyDispenser.kind(registry.blockType(s))||LiveBigDripleaf.leaf(s)||StockBellShape.handles(s)||StockEmptyCrafter.handles(s);
     }
     @Override public boolean needsShape(int s) {
+        if(campfireSignal!=null&&LiveCampfireSignal.dry(s))return true;
         if(scaffolding!=null&&LiveScaffoldingSupport.dry(s))return true;
         if(stockDoor(s)||LivePairedPlants.handles(s)||StockTripwireShape.handles(s)||StockBellShape.handles(s))return true;
         return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||LiveDiodeSupport.handles(s)||LiveStairShape.handles(s)||LiveWallShape.handles(s)||LiveFencePaneSupport.handles(s)||leaves(s)||livingCoral(s)!=null
@@ -1563,6 +1566,13 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         catch(IOException failure) { throw new UncheckedIOException(failure); }
     }
     @Override public void shape(int s, BlockPos pos, Direction direction, int neighbor, int flags, int limit) {
+        if(campfireSignal!=null&&LiveCampfireSignal.dry(s)){
+            int next=LiveCampfireSignal.next(s,direction,neighbor);
+            if(next>=0&&next!=s)try{
+                world.replaceStockCampfireSignal(pos,s,neighbor,next,flags&2,()->campfireSignal.campfireSignalChanged(pos));
+            }catch(IOException failure){throw new UncheckedIOException(failure);}
+            return;
+        }
         if(scaffolding!=null&&LiveScaffoldingSupport.dry(s)){
             scaffolding.schedule(pos,s);
             return;

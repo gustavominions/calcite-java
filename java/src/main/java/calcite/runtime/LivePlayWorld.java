@@ -670,6 +670,24 @@ public final class LivePlayWorld {
         return true;
     }
 
+    /** Same-kind native campfire shape change, with the existing unique
+     * cooking row retained. Its native ticker rebind clears only the transient
+     * recipe hint before the normal flags-2 publication. */
+    boolean replaceStockCampfireSignal(BlockPos pos,int expected,int support,int state,int flags,Runnable retireHint)throws IOException{
+        check();flush();
+        if((flags&~2)!=0||state==expected||LiveCampfireSignal.next(expected,calcite.game.FlowingFluid.Direction.DOWN,support)!=state
+                ||level.block(pos).orElse(-1)!=expected||level.block(pos.offset(0,-1,0)).orElse(-1)!=support)return false;
+        var row=blockEntity(pos);
+        if(row.isEmpty()||!LiveStockStations.ordinaryNativeCampfireRow(row.get())||!uniqueBlockEntity(pos,row.get()))return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,flags,new PowerFeedback(retireHint,null));
+        flush();return true;
+    }
+
     /** The first bite of a stock candle cake leaves plain cake, then its
      * exact loot and handover belong to the durable flags-3 publication. */
     boolean biteCandleCake(BlockPos pos,int expected,int state,Runnable after)throws IOException{
