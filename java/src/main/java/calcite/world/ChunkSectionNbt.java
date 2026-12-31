@@ -109,17 +109,21 @@ public final class ChunkSectionNbt {
         if (value.kind() != kind || value.registrySize() != registry.size())
             throw new IllegalArgumentException("section palette and registry do not match");
         var packed = value.pack();
-        List<Tag> names = new ArrayList<>();
-        for (int id : packed.palette()) {
-            Tag tag = registry.encode(id);
-            if (!validEntry(kind, tag))
-                throw new IllegalArgumentException("wrong NBT type for " + kind + " registry entry " + id);
-            names.add(tag);
+        int[] ids=packed.palette();
+        ListTag palette=StockPaletteSaveTables.palette(kind,registry,ids);
+        if(palette==null){
+            List<Tag> names=new ArrayList<>();
+            for(int id:ids){
+                Tag tag=registry.encode(id);
+                if(!validEntry(kind,tag))throw new IllegalArgumentException("wrong NBT type for " + kind + " registry entry " + id);
+                names.add(tag);
+            }
+            palette=binaryPaletteList(names);
         }
         var fields = new LinkedHashMap<String, Tag>();
         long[] words = packed.data();
         if (words != null) fields.put("data", new LongArrayTag(words));
-        fields.put("palette", binaryPaletteList(names));
+        fields.put("palette", palette);
         if (original.children().get(name(kind)) instanceof CompoundTag prior) {
             for (var e : prior.children().entrySet()) {
                 if (!e.getKey().equals("data") && !e.getKey().equals("palette"))

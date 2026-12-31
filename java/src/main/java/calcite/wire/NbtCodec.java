@@ -324,17 +324,49 @@ public final class NbtCodec {
         return write(named, true);
     }
 
-    private static byte[] write(Named named, boolean name) throws IOException {
+    /** An immutable payload made by this writer, never by accepting caller-supplied bytes.
+     * Only shallow string/compound palette entries are supported. */
+    public static final class PalettePayload {
+        private final Tag tag;
+        private final byte[] bytes;
+        private final int relativeDepth;
+        private PalettePayload(Tag tag,byte[] bytes,int relativeDepth) {
+            this.tag=tag;this.bytes=bytes;this.relativeDepth=relativeDepth;
+        }
+        public Tag tag(){return tag;}
+    }
+    public static PalettePayload cachePalettePayload(Tag tag)throws IOException {
+        int depth=paletteDepth(tag,0);
+        var bytes=new ByteArrayOutputStream(128);
+        try(var w=new DataOutputStream(bytes)){writePayload(tag,w,0,null,false);}
+        return new PalettePayload(tag,bytes.toByteArray(),depth);
+    }
+    private static int paletteDepth(Tag tag,int depth)throws IOException {
+        if(tag instanceof StringTag)return depth;
+        if(depth>=2||!(tag instanceof CompoundTag compound))
+            throw new IOException("not a shallow palette entry");
+        int max=depth;
+        for(Tag child:compound.children().values())max=Math.max(max,paletteDepth(child,depth+1));
+        return max;
+    }
+    /** A chunk-only caller can supply previously encoded immutable palette entries.
+     * Identity and the original write depth guard are checked before using a payload.
+     * A miss, including an equal but independently read NBT tag, takes the normal writer. */
+    public static byte[] writeNamedWithPaletteCache(Named named,java.util.function.Function<Tag,PalettePayload> lookup)throws IOException {
+        return write(named,true,Objects.requireNonNull(lookup));
+    }
+    private static byte[] write(Named named, boolean name) throws IOException {return write(named,name,null);}
+    private static byte[] write(Named named, boolean name, java.util.function.Function<Tag,PalettePayload> lookup) throws IOException {
         var bytes = new ByteArrayOutputStream();
         try (var w = new DataOutputStream(bytes)) {
             w.writeByte(named.tag().type());
             if (name && named.tag().type() != 0) w.writeUTF(named.name());
-            writePayload(named.tag(), w, 0);
+            writePayload(named.tag(), w, 0,lookup,false);
         }
         return bytes.toByteArray();
     }
 
-    private static void writePayload(Tag tag, DataOutputStream w, int depth) throws IOException {
+    private static void writePayload(Tag tag, DataOutputStream w, int depth,java.util.function.Function<Tag,PalettePayload> lookup,boolean palette) throws IOException {
         if (depth > DEFAULT_LIMITS.depth()) throw new ProtocolException("NBT depth budget exceeded");
         switch (tag) {
             case End ignored -> {}
@@ -352,13 +384,17 @@ public final class NbtCodec {
             case ListTag e -> {
                 w.writeByte(e.elementType());
                 w.writeInt(e.elements().size());
-                for (Tag child : e.elements()) writePayload(child, w, depth + 1);
+                for (Tag child : e.elements()) {
+                    PalettePayload cached=palette&&lookup!=null&&(child instanceof StringTag||child instanceof CompoundTag)?lookup.apply(child):null;
+                    if(cached!=null&&cached.tag==child&&depth+1+cached.relativeDepth<=DEFAULT_LIMITS.depth())w.write(cached.bytes);
+                    else writePayload(child,w,depth+1,lookup,false);
+                }
             }
             case CompoundTag e -> {
                 for (var child : e.children().entrySet()) {
                     w.writeByte(child.getValue().type());
                     w.writeUTF(child.getKey());
-                    writePayload(child.getValue(), w, depth + 1);
+                    writePayload(child.getValue(),w,depth+1,lookup,lookup!=null&&child.getKey().equals("palette"));
                 }
                 w.writeByte(0);
             }

@@ -266,7 +266,7 @@ public final class ChunkNbtDocument {
         return new HistoricalChunkFields(withTag(stage.data()),stage.sourceVersion(),stage.throughVersion());
     }
 
-    public byte[] bytes() throws IOException { return NbtCodec.writeNamed(new Named(name, root)); }
+    public byte[] bytes() throws IOException { return StockPaletteSaveTables.write(new Named(name, root)); }
     public Optional<String> status() {
         return root.children().get("status") instanceof StringTag tag ? Optional.of(tag.value()) : Optional.empty();
     }

@@ -1,0 +1,66 @@
+// Native storage.chunk shared immutable SaveTables and actual cached writes.
+module test.stock_save_tables_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import storage.chunk.{ChunkFormat,ChunkData,SaveTables,SaveCache,LoadCache}
+import storage.region.{Compression,encode,unpack}
+import storage.regions.{RegionStorage}
+import std.env.{args}
+import std.fs.{read,write,make_dir_all}
+import std.path.{join}
+import std.hash.{sha256}
+import world.pos.{ChunkPos}
+fn hex(b:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var s=String();for v in b{s.push(digits[usize(v/16)]);s.push(digits[usize(v%16)])};return s
+}
+pub fn main(){
+    assert(args().len()==2,"stock vanilla jar and Java input directory")
+    let folder=args()[1].copy()
+    var lines=List<Entry>()
+    let regs=load_registries(vanilla_only(vanilla_jar(args()[0].copy())!),none,mut lines)!
+    let format=ChunkFormat.new(regs)!
+    var all=List<u8>()
+    for i in 0u32..format.states.total(){
+        let tag=format.states.encode(i);all.push(tag.id());tag.write_payload(mut all)
+    }
+    println("blocks\t{format.states.total()}\t{all.len()}\t{hex(sha256(all))}")
+    all=List<u8>()
+    for i in 0..format.biomes.len(){
+        let tag=format.biomes.encode(i);all.push(tag.id());tag.write_payload(mut all)
+    }
+    println("biomes\t{format.biomes.len()}\t{all.len()}\t{hex(sha256(all))}")
+    let tables=Shared(SaveTables.build(format))
+    var cached=SaveCache.with_tables(tables)
+    var loads=LoadCache.new()
+    let region=join(folder.copy(),"native-region")
+    make_dir_all(region.copy())!
+    var store=RegionStorage.new(region.copy(),true)
+    var wants=List<(ChunkPos,List<u8>)>()
+    for i in 0..8{
+        let input=read(join(folder.copy(),"input-{i}.nbt"))!
+        let chunk=ChunkData.parse_bytes(format,-4,24,input,mut loads) ?? panic("native parse profile {i}")
+        let at=chunk.pos
+        var direct=List<u8>()
+        chunk.copy().write_bytes_cached(format,mut direct,mut cached)!
+        var once=List<u8>()
+        chunk.copy().write_bytes(format,mut once)!
+        var tree=List<u8>()
+        chunk.write(format)!.write_unnamed(mut tree)
+        assert(direct==once and direct==tree,"shared native save tables versus uncached exact writer {i}")
+        store.write([(at,some(encode(direct.copy(),Compression.Deflate)))],123,mut lines)!
+        println("chunk\t{i}\t{direct.len()}\t{hex(sha256(direct.copy()))}")
+        write(join(folder.copy(),"native-{i}.nbt"),direct.copy())!
+        wants.push((at,direct))
+    }
+    store.close()!
+    var reopened=RegionStorage.new(region,true)
+    for (at,expected) in wants{
+        let stored=reopened.read_stored(at,mut lines)! ?? panic("cold native region row")
+        let raw=unpack(at,stored,mut lines)! ?? panic("cold native raw row")
+        assert(raw==expected,"native cold physical raw bytes")
+    }
+    reopened.close()!
+    println("cold\t8")
+}
