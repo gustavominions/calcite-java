@@ -863,9 +863,8 @@ public final class SavedWorldStart implements AutoCloseable {
         // Never infer that an uninitialized backup of an already played
         // world is a fresh level. Native CAL-3119's exact pristine first
         // metadata-only cut is independent of the initialized fallback.
-        if(!saved.initialized()&&damaged)throw new IOException("uninitialized backup requires a missing primary");
         var settings=saved.initialized()?WorldTimeFiles.Image.capture(settingsPath):
-                StockWorldInitializer.pristinePreviousSettings(root,previousDocument);
+                StockWorldInitializer.pristinePreviousSettings(root,previousDocument,primary);
         var generator=readStartupGenerator(settingsPath,true);
         if(!StockWorldInitializer.stockInitialData(generator))
             throw new IOException("previous-only startup requires stock generation settings");
@@ -880,7 +879,7 @@ public final class SavedWorldStart implements AutoCloseable {
             if(!Files.notExists(archive,NOFOLLOW_LINKS))archive=root.resolve(prefix+"_"+UUID.randomUUID());
         }
         if(!saved.initialized()&&!Objects.equals(settings.digest(),
-                StockWorldInitializer.pristinePreviousSettings(root,previousDocument).digest()))
+                StockWorldInitializer.pristinePreviousSettings(root,previousDocument,primary).digest()))
             throw new IOException("previous-only first settings changed");
         settings.verify();primary.verify();previous.verify();
         WorldTimeFiles.publishPreviousLevel(primary,previous,archive);

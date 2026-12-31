@@ -16,8 +16,8 @@ import java.util.regex.Pattern;
 public final class UninitializedPreviousLevelStartupTest {
     static void check(boolean ok,String reason){if(!ok)throw new AssertionError(reason);}
     static void same(Path path,byte[] bytes,String why)throws IOException{check(Arrays.equals(Files.readAllBytes(path),bytes),why);}
-    private record Run(int status,String log){}
-    private static Run start(Path root,Path world,Path assets,int port,String label)throws Exception{
+    record Run(int status,String log){}
+    static Run start(Path root,Path world,Path assets,int port,String label)throws Exception{
         String executable=System.getProperty("os.name").startsWith("Windows")?"java.exe":"java";
         String cp=String.join(File.pathSeparator,Arrays.stream(System.getProperty("java.class.path").split(Pattern.quote(File.pathSeparator)))
                 .map(x->Path.of(x).toAbsolutePath().toString()).toList());
@@ -32,7 +32,7 @@ public final class UninitializedPreviousLevelStartupTest {
             return new Run(child.exitValue(),Files.readString(log));
         }finally{if(child.isAlive()){child.destroyForcibly();child.waitFor(10,TimeUnit.SECONDS);}}
     }
-    private static void props(Path root,int seed,String material)throws IOException{
+    static void props(Path root,int seed,String material)throws IOException{
         Files.writeString(root.resolve("server.properties"),"level-seed="+seed+"\nlevel-type=minecraft\\:flat\ngenerate-structures=false\n"
                 +"generator-settings={\"layers\":[{\"block\":\"minecraft:bedrock\",\"height\":1},{\"block\":\"minecraft:"+material
                 +"\",\"height\":2}],\"biome\":\"minecraft:desert\"}\n");
@@ -44,7 +44,7 @@ public final class UninitializedPreviousLevelStartupTest {
         check(!Files.exists(world.resolve("level.dat")),"refused cut published primary");
         same(old,original,"refused cut changed backup");
     }
-    private static void checkGold(Path world,Path assets)throws Exception{
+    static void checkGold(Path world,Path assets)throws Exception{
         var at=new ChunkPos(0,0);var ticks=SavedChunkTicks.stockOwner();
         var surfaces=SurfaceAssets.open(assets.resolve("surface.json.gz"));
         var carvers=CarverAssets.open(assets.resolve("carvers.json.gz"));

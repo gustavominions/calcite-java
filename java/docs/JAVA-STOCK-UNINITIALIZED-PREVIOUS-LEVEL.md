@@ -22,10 +22,10 @@ document (no ignored/unknown fields, game time zero, exact world name),
 the exact current canonical stock settings envelope and the pristine
 metadata-only tree. The only extra permitted directory is the existing
 empty `plugin-data` created by the actual ordinary CLI before bind.
-The root, settings, primary absence, previous raw image and held
+The root, settings, captured primary state, previous raw image and held
 exclusive lease are rechecked before publication. Existing terrain,
 players, other saved data, plugin data, non-pristine prior metadata,
-damaged-primary uninitialized fallback, missing settings, provider,
+missing settings, provider,
 recovery and unknown source stay outside. No new generator is chosen
 or new world inferred from the supplied properties.
 
@@ -56,3 +56,41 @@ previous-only cut with the same saved images, the real changed-properties
 contains all 1,024 expected gold/bedrock/air states. Settings remain
 byte-identical. The native permissive missing-settings fallback and
 running a lossy first world without durable settings remain unported.
+
+## Structurally damaged primary on the same pristine first-level cut
+
+The same native `load_level` source makes no distinction between initialized
+and uninitialized previous metadata when the primary cannot be decoded. The
+ordinary Java owner now permits the already captured damaged regular primary
+as the one additional expected name in the exact metadata-only tree. Both
+before and after opening the alternate source, the captured primary is
+verified, must be absent or pass the existing structural-damage classifier,
+and every other pristine check still applies. The established archive-first
+durable publication is reused; neither the valid previous copy nor the
+original generator image is replaced. No new migration, passive reader,
+provider, journal, arbitrary I/O or unreadable-link route is admitted.
+
+`PristineDamagedFirstLevelStartupTest` takes its exact original uninitialized
+level and generator from an actual first failed listener bind, using seed
+1234 and flat gold. The baseline `41cf6a3` failed the valid corrupt-primary
+cut with "uninitialized backup requires a missing primary". The candidate
+passes all four corrupt-primary sources (non-gzip, truncated gzip, unknown
+compressed NBT and wrong compressed root), keeps the backup, and opens each
+restored metadata again. Seven refusal controls preserve original bytes
+(passive opening, held lease, foreign plugin state, physical MCA, missing
+settings, non-pristine typed Time, readable incompatible current).
+
+The same native physical witness loader
+`tools/reference/ordinary_damaged_level_startup.calx <witness> --pristine`
+was compiled with pinned Calx d41d6e11 and executed against the four
+before/after byte sets, independently checking the actual native diagnostic
+order, exact 71 archived bytes, and all four 347-byte restored first-level
+images (SHA-256 `e2a966c1a2a00ab694133c97f5b90abb754ef6a7d6ef3e7fc9a92723c8a61a7b`
+for this run). Native again consumes the prior name; Java intentionally
+preserves it. The real occupied-bind world's own damaged-primary cut then
+boots five ticks with changed properties (seed 99, stone), preserving seed
+1234 and the exact durable generator settings. The actual ticketed FULL
+column reopens from Anvil with 1,024 expected gold/bedrock/air cells. Missing
+settings random fallback, partially played/provided worlds, repeated damaged
+cuts with archive files already present and native in-memory startup on an
+unwritable metadata store remain outside the admitted owner.

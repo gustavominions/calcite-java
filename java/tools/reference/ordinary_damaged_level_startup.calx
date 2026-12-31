@@ -17,7 +17,9 @@ fn hex(b:List<u8>)->String{
     return s
 }
 pub fn main(){
-    assert(args().len()==1,"expected Java witness folder")
+    assert(args().len()==1 or (args().len()==2 and args()[1]=="--pristine"),"expected Java witness folder [--pristine]")
+    let pristine=args().len()==2
+    let expected_name=if pristine {String("world")} else {String("kept-world")}
     let base=join(temp_dir()!,"native_level_fallback_{Uuid.random().to_string()}")
     make_dir_all(base.copy())!
     let time=DateTime.new(2026,12,29,15,4,9)!
@@ -34,7 +36,8 @@ pub fn main(){
         let owner=WorldFolder.open(base.copy(),name.copy(),mut logs)!
         let start=logs.len()
         let chosen=owner.load_level(time,mut logs) ?? panic("native fallback refused")
-        assert(chosen["LevelName"]==Tag.Str(String("kept-world")),"wrong restored level")
+        assert(chosen["LevelName"]==Tag.Str(expected_name.copy()),"wrong restored level")
+        if pristine { assert(chosen["initialized"]==Tag.Byte(0i8),"wrong first-level marker") }
         assert(logs.len()==start+2 and logs[start].message.starts_with("Failed to load world data from ")
                 and logs[start+1].message.starts_with("Attempting to use fallback "),"wrong fallback diagnostic order")
         let archive=read(join(w.copy(),"level.dat_corrupted_2026-12-29_15-04-09"))!

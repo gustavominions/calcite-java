@@ -182,13 +182,22 @@ public final class StockWorldInitializer {
         return pristineSettingsImage(target);
     }
 
-    /** D2685: only the previous level exists, but it is the exact
-     * metadata-only first creation, not an initialized or earlier played
-     * world. Preserve its generator rather than reapply server.properties.
+    /** D2685 / CAL-3121: the previous level is the exact metadata-only
+     * first creation, not an initialized or earlier played world. Its
+     * primary is absent or the already captured, structurally damaged image.
+     * Preserve its generator rather than reapply server.properties.
      * The empty plugin-data folder is created by the ordinary CLI before its
      * failed bind; no plugin state, terrain, player or other data is admitted. */
-    static WorldTimeFiles.Image pristinePreviousSettings(Path target,Named backup)throws IOException{
-        onlyChildren(target,Set.of("level.dat_old","data","session.lock"),Set.of("plugin-data"));
+    static WorldTimeFiles.Image pristinePreviousSettings(Path target,Named backup,WorldTimeFiles.Image primary)throws IOException{
+        if(!primary.path().equals(target.resolve("level.dat")))
+            throw new IOException("wrong primary first-level source");
+        primary.verify();
+        boolean damaged=primary.bytes()!=null;
+        if(damaged&&!LevelDatFile.definitelyDamaged(primary.bytes()))
+            throw new IOException("uninitialized backup requires an absent or structurally damaged primary");
+        var names=new java.util.HashSet<>(Set.of("level.dat_old","data","session.lock"));
+        if(damaged)names.add("level.dat");
+        onlyChildren(target,names,Set.of("plugin-data"));
         Path pluginData=target.resolve("plugin-data");
         if(!Files.notExists(pluginData,NOFOLLOW_LINKS))onlyChildren(pluginData,Set.of(),Set.of());
         if(!backup.name().isEmpty()||!(backup.tag() instanceof CompoundTag root)
