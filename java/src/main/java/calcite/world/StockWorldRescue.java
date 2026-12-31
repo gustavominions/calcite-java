@@ -438,6 +438,21 @@ final class StockWorldRescue implements AutoCloseable {
         if(!rotation.append(tick,List.of(entry)))throw new IOException("empty raids durable journal receipt missing");
     }
 
+    /** Native Save.Data only for the exact canonical plaintext boss bank. */
+    synchronized void ordinaryPlainBossData(WorldTimeFiles.OrdinaryPlainBossWitness witness,byte[] exact)throws IOException{
+        String key=StockPlainBossBarsData.KEY;Path expected=world.resolve(key);
+        if(!witness.target().equals(expected)||!witness.physical().getParent().equals(expected.getParent())
+                ||witness.alreadyNamed()!=witness.physical().equals(expected))
+            throw new IOException("plaintext boss journal target changed");
+        var image=WorldTimeFiles.Image.capture(witness.physical());
+        if(image.bytes()==null||!java.util.Arrays.equals(image.bytes(),exact))
+            throw new IOException("plaintext boss exact physical source differs");
+        StockPlainBossBarsData.canonical(image);
+        RescueJournalPlan.validateCheckpointRecord(1,key,image.bytes());
+        var entry=new RescueJournalRotation.Entry(new RescueJournalFrames.Record(1,tick,key,image.bytes()),generation,true);
+        if(!rotation.append(tick,List.of(entry)))throw new IOException("plaintext boss durable journal receipt missing");
+    }
+
     /** Exact ordinary already-owned canonical map files, not allocation,
      * provider records or a generic saved-data path. The actual forced stage
      * images of the whole captured dirty prefix are the durable intent. */

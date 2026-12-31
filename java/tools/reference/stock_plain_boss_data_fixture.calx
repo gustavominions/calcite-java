@@ -1,0 +1,105 @@
+// Actual native BossBars.load/take_save and Saving.Save.Data of a bounded
+// ordinary local canonical plaintext bank; no viewers or commands.
+module test.stock_plain_boss_data_fixture
+import server.saving.{Saving,Save}
+import server.log.{Entry}
+import storage.players.{PlayerFiles}
+import storage.saved.{SavedFiles}
+import storage.rescue.{JournalSetup,journal_files,read_journal}
+import world.boss_bars.{BossBars,saved_id}
+import std.env.{args}
+import std.fs.{make_dir_all,write,read,remove_dir_all,temp_dir}
+import std.path.{join}
+import std.net.{Net}
+import std.zlib.{decompress,Format}
+import std.hash.{sha256}
+import java.uuid.{Uuid}
+fn hex(b:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var s=String();for v in b{s.push(digits[usize(v/16)]);s.push(digits[usize(v%16)])};return s
+}
+fn load(world:String)->BossBars{
+    let files=SavedFiles.at(join(world,"data"))
+    var lines=List<Entry>()
+    let root=files.load(saved_id(),mut lines)!
+    let bars=BossBars.load(root,mut lines)
+    assert(lines.is_empty(),"ordinary canonical plaintext boss input diagnostics")
+    for b in bars.bars.values(){
+        assert(b.players.is_empty() and b.viewers.is_empty(),"native plaintext boss has no players/viewers")
+    }
+    return bars
+}
+fn checkpoint(saving:mut Saving,bars:mut BossBars,world:String,logs:String,witness:String,phase:String,tick:u64,number:usize){
+    assert(bars.dirty,"native loaded plaintext boss must be dirty")
+    let before=bars.peek_save()!
+    let packed=bars.take_save()!
+    assert(before==packed and bars.take_save()==none,"native plaintext boss dirty retirement")
+    saving.tick=tick
+    saving.save(Save.Data(saved_id(),packed))
+    saving.wait()
+    let done=saving.take_done()
+    assert(done.len()==1 and done[0].is_empty(),"native plaintext boss physical save receipt")
+    let filename="data/minecraft/custom_boss_events.dat"
+    let physical=read(join(world,filename))!
+    let raw=decompress(physical.copy(),Format.Gzip,1048576)!
+    let java=decompress(read(join(witness,"{phase}.dat"))!,Format.Gzip,1048576)!
+    assert(raw==java,"exact complete native plaintext boss envelope differs {phase}")
+    let files=journal_files(logs,String("journal"))
+    assert(files.len()==1,"native plaintext boss source absent")
+    let journal=read_journal(read(files[0].1.copy())!)
+    assert(journal.problem==none and journal.torn==0 and journal.batches.len()==number,"native plaintext boss frame")
+    let batch=journal.batches[number-1].copy()
+    assert(batch.tick==tick and batch.records.len()==1,"native plaintext boss exact tick")
+    let row=batch.records[0].copy()
+    assert(row.key==filename and row.tick==tick and row.payload==physical,"native actual boss file and journal compressed bytes differ")
+    println("{phase}\t{bars.bars.len()}\t{raw.len()}\t{hex(sha256(raw))}")
+}
+fn scenario(root:String,witness:String,fresh:bool){
+    let name=if fresh{"fresh"}else{"existing"}
+    let world=join(root,name)
+    let logs=join(world.copy(),"rescue")
+    let players=join(world.copy(),"players/data")
+    make_dir_all(logs.copy())!;make_dir_all(players.copy())!;make_dir_all(join(world.copy(),"data/minecraft"))!
+    write(join(world.copy(),"level.dat"),[1u8,2u8,3u8])!
+    let file=join(world.copy(),"data/minecraft/custom_boss_events.dat")
+    var bars=BossBars.fresh()
+    if not fresh{
+        write(file.copy(),read(join(witness.copy(),"before.dat"))!)!
+        bars=load(world.copy())
+        assert(bars.bars.len()==8,"native positive boss data rows")
+    }
+    let net=Net.new()!
+    var saving=Saving.start(PlayerFiles{folder:players},world.copy(),net.waker()!)
+    saving.open_journal(JournalSetup{folder:logs.copy(),level:String("world"),max_bytes:16<<20,
+        id:String("plain-boss"),started_ms:1,prefix:String("journal")})
+    saving.wait();for lines in saving.take_done(){assert(lines.is_empty(),"native journal open")}
+    if fresh{
+        checkpoint(mut saving,mut bars,world.copy(),logs.copy(),witness.copy(),"fresh",1,1)
+        bars=load(world.copy())
+        assert(not bars.dirty and bars.take_save()==none,"native loaded empty boss data remains clean")
+    }else{
+        checkpoint(mut saving,mut bars,world.copy(),logs.copy(),witness.copy(),"first",20,1)
+        let before=read(file.copy())!
+        // Native journals deduplicate an equal payload within one
+        // open run. A real clean retirement/new cold source must not
+        // reuse the old run's suppression history.
+        saving.clean();saving.wait()
+        for lines in saving.take_done(){assert(lines.is_empty(),"native plaintext boss retirement")}
+        saving.open_journal(JournalSetup{folder:logs.copy(),level:String("world"),max_bytes:16<<20,
+            id:String("plain-boss-cold"),started_ms:2,prefix:String("journal")})
+        saving.wait()
+        for lines in saving.take_done(){assert(lines.is_empty(),"native plaintext boss cold journal")}
+        bars=load(world.copy())
+        checkpoint(mut saving,mut bars,world.copy(),logs.copy(),witness.copy(),"cold",40,1)
+        assert(read(file.copy())! ==before,"native exact named no-op retains contents")
+    }
+}
+pub fn main(){
+    assert(args().len()==1,"actual Java plaintext boss witness")
+    let input=args()[0].copy()
+    let root=join(temp_dir()!,"stock_plain_boss_{Uuid.random().to_string()}")
+    make_dir_all(root.copy())!
+    scenario(root.copy(),input.copy(),true)
+    scenario(root.copy(),input.copy(),false)
+    remove_dir_all(root)!
+}

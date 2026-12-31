@@ -171,6 +171,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private StockFunctionSchedule ordinaryScheduleOwner;
     private StockStopwatchSave ordinaryStopwatchOwner;
     private StockWanderingTraderSave ordinaryTraderOwner;
+    private StockPlainBossSave ordinaryPlainBossOwner;
     private final Map<String,StockEmptyRaidSave> ordinaryEmptyRaidOwners=new LinkedHashMap<>();
     private volatile StockWorldRescue rescue;
     private FirstLevelOwner firstLevel; // established before this world lease escapes open()
@@ -181,7 +182,7 @@ public final class SavedWorldStart implements AutoCloseable {
     /** A save reached publication, so the disk may contain only some of its changes. */
     public static final class SaveWriteUncertain extends IOException {
         private static final long serialVersionUID=1L;
-        public enum Part { TERRAIN, ENTITIES, POI, PLAYER, WORLD_TIME, CHUNK_TICKETS, MAP_DATA, COMMAND_STORAGE, SCOREBOARD, STOPWATCHES, TRADER_DATA, EMPTY_RAIDS }
+        public enum Part { TERRAIN, ENTITIES, POI, PLAYER, WORLD_TIME, CHUNK_TICKETS, MAP_DATA, COMMAND_STORAGE, SCOREBOARD, STOPWATCHES, TRADER_DATA, EMPTY_RAIDS, PLAIN_BOSS_DATA }
         private final Part part;
 
         private SaveWriteUncertain(Part part,Throwable cause){
@@ -198,6 +199,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 case STOPWATCHES -> "stopwatch write may be partial; inspect or recover saved stopwatches before reopening";
                 case TRADER_DATA -> "wandering trader data write may be partial; inspect or recover the saved data before reopening";
                 case EMPTY_RAIDS -> "empty raids data write may be partial; inspect or recover the dimension saved data before reopening";
+                case PLAIN_BOSS_DATA -> "plaintext boss data write may be partial; inspect or recover the saved data before reopening";
             },cause);
             this.part=part;
         }
@@ -6173,6 +6175,57 @@ public final class SavedWorldStart implements AutoCloseable {
                         publication.part=SaveWriteUncertain.Part.EMPTY_RAIDS;
                         if(rescue!=null)rescue.ordinaryEmptyRaids(dimension,stage,exact);
                         if(stagedWitness!=null)stagedWitness.staged(List.of(stage));
+                    });
+                    data.checkpointed();
+                }catch(IOException|RuntimeException failure){
+                    if(publication.part==null)throw failure;
+                    var uncertain=new SaveWriteUncertain(publication.part,failure);uncertainSave=uncertain;throw uncertain;
+                }
+            }
+        }
+    }
+
+    /** Native ordinary D606 plaintext custom-boss saved-data bank.
+     * It is neither a viewer table nor a command-facing gameplay owner. */
+    public synchronized Optional<StockPlainBossSave> prepareOrdinaryPlainBossData()throws IOException{
+        active();requireKnownSave();
+        if(!ordinaryEmptyTraderScope()||ordinaryPlainBossOwner!=null)return Optional.empty();
+        try{
+            directory("data/minecraft",true);
+            var source=WorldTimeFiles.OrdinaryPlainBossSource.capture(root);
+            if(source==null)return Optional.empty();
+            var state=StockPlainBossBarsData.canonical(source.image());source.verify();
+            ordinaryPlainBossOwner=new StockPlainBossSave(source,state);
+            return Optional.of(ordinaryPlainBossOwner);
+        }catch(IOException|IllegalArgumentException unsuitable){return Optional.empty();}
+    }
+    public final class StockPlainBossSave{
+        private WorldTimeFiles.OrdinaryPlainBossSource source;
+        private final StockPlainBossBarsData data;
+        private boolean disabled;
+        private WorldTimeFiles.StagedWitness stagedWitness;
+        private StockPlainBossSave(WorldTimeFiles.OrdinaryPlainBossSource source,StockPlainBossBarsData data){this.source=source;this.data=data;}
+        void observeStage(WorldTimeFiles.StagedWitness witness)throws IOException{
+            synchronized(SavedWorldStart.this){
+                if(disabled||stagedWitness!=null||!ordinaryEmptyTraderScope())throw new IOException("plaintext boss witness is not owned");
+                stagedWitness=Objects.requireNonNull(witness);
+            }
+        }
+        public void disable(){synchronized(SavedWorldStart.this){disabled=true;}}
+        public void checkpoint()throws IOException{
+            synchronized(SavedWorldStart.this){
+                active();requireKnownSave();
+                if(disabled||!ordinaryEmptyTraderScope()){disabled=true;return;}
+                if(!data.dirty())return;
+                var publication=new SavePublication();
+                var expected=directory("data/minecraft",true).resolve("custom_boss_events.dat");
+                if(!source.image().path().equals(expected))throw new IOException("plaintext boss source changed");
+                try{
+                    source=WorldTimeFiles.writeOrdinaryPlainBossData(source,data.pack(),(witness,exact)->{
+                        publication.part=SaveWriteUncertain.Part.PLAIN_BOSS_DATA;
+                        if(rescue!=null)rescue.ordinaryPlainBossData(witness,exact);
+                        if(stagedWitness!=null&&!witness.alreadyNamed())
+                            stagedWitness.staged(List.of(new WorldTimeFiles.Staged(witness.target(),witness.physical())));
                     });
                     data.checkpointed();
                 }catch(IOException|RuntimeException failure){

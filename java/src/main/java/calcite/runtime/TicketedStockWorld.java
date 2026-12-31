@@ -2632,6 +2632,19 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             }
         }
 
+        private SavedWorldStart.StockPlainBossSave ordinaryPlainBoss;
+        public void restoreOrdinaryPlainBossData()throws IOException{
+            check();if(ordinaryPlainBoss!=null)throw new IllegalStateException("plaintext boss owner already bound");
+            ordinaryPlainBoss=save.prepareOrdinaryPlainBossData().orElse(null);
+        }
+        private void retirePlainBossOnUnsupportedRoster(){
+            if(ordinaryPlainBoss!=null&&!ordinaryTraderRoster())ordinaryPlainBoss.disable();
+        }
+        public void checkpointOrdinaryPlainBossData()throws IOException{
+            check();if(ordinaryPlainBoss==null)return;
+            retirePlainBossOnUnsupportedRoster();ordinaryPlainBoss.checkpoint();
+        }
+
         private boolean emptyPregenRoster(){
             if(closed)return false;
             for(var world:dimensions.values())if(!world.closed&&world.level.hasRegisteredPlayers())return false;
@@ -3210,6 +3223,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         /** Run the realm's environmental step at the start of its owner turn. */
         public void tickSettled(java.util.function.BiConsumer<String,Boolean> beforeLevel)throws IOException {
             check();
+            retirePlainBossOnUnsupportedRoster();
             var overworld=dimensions.get("minecraft:overworld");
             boolean normal=overworld.spec.runsNormally().getAsBoolean();
             for(var entry:dimensions.entrySet()){

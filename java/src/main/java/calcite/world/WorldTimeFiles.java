@@ -936,6 +936,62 @@ final class WorldTimeFiles {
         }
     }
 
+    /** Fixed world-level plaintext boss data name only, with the
+     * complete original parent/source and replacement identity. */
+    record OrdinaryPlainBossSource(Image image,RandomSequenceParents parents,ExactRandomSequenceFile identity){
+        static OrdinaryPlainBossSource capture(Path world)throws IOException{
+            var target=world.resolve(StockPlainBossBarsData.KEY);
+            var parents=RandomSequenceParents.capture(world);
+            if(parents==null||!Files.getFileStore(target.getParent()).supportsFileAttributeView("unix"))return null;
+            parents.verify();
+            var image=Image.capture(target);
+            var identity=image.bytes()==null?null:ExactRandomSequenceFile.capture(target,image.bytes());
+            if(image.bytes()!=null&&(identity==null||StockMapCheckpointCut.Identity.file(target)==null))return null;
+            var result=new OrdinaryPlainBossSource(image,parents,identity);result.verify();return result;
+        }
+        void verify()throws IOException{
+            parents.verify();
+            if(identity!=null){
+                if(StockMapCheckpointCut.Identity.file(image.path())==null)throw new IOException("plaintext boss source lacks unique identity");
+                identity.verify(image.path(),image.bytes());
+            }
+            image.verifyWritable();
+            if(identity!=null)identity.verify(image.path(),image.bytes());
+            parents.verify();
+        }
+    }
+    record OrdinaryPlainBossWitness(Path target,Path physical,boolean alreadyNamed){}
+    @FunctionalInterface interface OrdinaryPlainBossJournal {void durable(OrdinaryPlainBossWitness witness,byte[] exact)throws IOException;}
+
+    static OrdinaryPlainBossSource writeOrdinaryPlainBossData(OrdinaryPlainBossSource source,CompoundTag data,
+            OrdinaryPlainBossJournal journal)throws IOException{
+        var before=source.image;
+        // Native encoder always constructs a fresh canonical two-field
+        // envelope, even when loaded tags arrived in a different order.
+        var encoded=AnvilCompression.GZIP.compress(savedDataBytes(new Image(before.path(),null,null),data));
+        source.verify();
+        // Native take_save of every nonempty cleanly-loaded bank produces
+        // an intent even if replace_file subsequently keeps its inode.
+        if(Arrays.equals(before.bytes(),encoded)){
+            journal.durable(new OrdinaryPlainBossWitness(before.path(),before.path(),true),encoded.clone());
+            source.verify();return source;
+        }
+        try(var stage=Stage.copyExisting(before.path(),encoded)){
+            var identity=ExactRandomSequenceFile.capture(stage.temporary(),encoded);
+            if(identity==null||!identity.key().equals(stage.heldKey())
+                    ||StockMapCheckpointCut.Identity.file(stage.temporary())==null)
+                throw new IOException("plaintext boss stage identity missing");
+            source.verify();identity.verify(stage.temporary(),encoded);
+            journal.durable(new OrdinaryPlainBossWitness(stage.target(),stage.temporary(),false),encoded.clone());
+            source.verify();identity.verify(stage.temporary(),encoded);
+            stage.publish(ignored->{});
+            source.parents.verify();identity.verify(stage.target(),encoded);
+            if(!Files.notExists(stage.temporary(),NOFOLLOW_LINKS)||StockMapCheckpointCut.Identity.file(stage.target())==null)
+                throw new IOException("plaintext boss moved identity changed");
+            return new OrdinaryPlainBossSource(new Image(stage.target(),encoded,SavedWorldWritePlan.digest(encoded)),source.parents,identity);
+        }
+    }
+
     @FunctionalInterface interface OrdinaryMapJournal {void durable(List<Image> exact)throws IOException;}
     private record OwnedMapStage(StockMapCheckpointCut cut,Stage stage,Image image){
         Staged witness(){return new Staged(stage.target(),stage.temporary());}
