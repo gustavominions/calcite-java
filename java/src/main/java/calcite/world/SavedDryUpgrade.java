@@ -139,6 +139,7 @@ public final class SavedDryUpgrade {
         if(ChunkProperties.vanilla26_4_1().fluid(before))return false;
         if(LiveFencePaneSupport.handles(before)||LiveWallShape.handles(before))now=SavedPostProcessing.dryJoin(before,d->reads.neighbor(at,d),DIRECTIONS);
         else if(StockTemplateJoins.stair(before))now=StockTemplateJoins.stairs(before,d->reads.neighbor(at,d));
+        else if(name.endsWith("_door"))now=door(reads,at,before);
         else if(name.endsWith("_fence_gate")){
             int side=FeaturePredicates.facing(before)<4?4:2;
             int a=reads.neighbor(at,side),b=reads.neighbor(at,side^1);
@@ -171,6 +172,36 @@ public final class SavedDryUpgrade {
         if(now<0||now==0||BlockEntityStates.hasBlockEntity(now))return false;
         if(now!=before)reads.change(at,before,now,changes);
         return true;
+    }
+    /** Native upgrade_block uses DOWN, UP, NORTH, SOUTH, WEST, EAST,
+     * unlike the saved proto post-process pass. Keep only a complete
+     * same-material pair on known static sturdy support: a broken half
+     * or unsupported lower would need native destruction, not this owner. */
+    private static int door(Reads reads,BlockPos at,int state){
+        boolean lower=FeatureFacts.property(state,"half","lower")==state;
+        int kind=FeatureFacts.blockId(state),now=state;
+        for(int d:DIRECTIONS){
+            int neighbor=reads.neighbor(at,d);if(neighbor<0)return -1;
+            if(lower&&d==0){
+                // Native can_survive reads the below state again.
+                if(!doorSupport(reads.neighbor(at,0)))return -1;
+            }
+            if(d==(lower?1:0)){
+                if(FeatureFacts.blockId(neighbor)!=kind||
+                        (FeatureFacts.property(neighbor,"half","lower")==neighbor)==lower)return -1;
+                // The upper native update itself does not read the floor;
+                // this preflight excludes an unsupported pair, not a repair.
+                if(!lower&&!doorSupport(reads.neighbor(reads.beside(at,0),0)))return -1;
+                now=StockTemplateJoins.doorHalf(lower,neighbor,true);
+                if(now<0||now==0)return -1;
+            }
+        }
+        return now;
+    }
+    private static boolean doorSupport(int state){
+        if(state<0||SavedPostJoinFacts.dynamic(state))return false;
+        int mask=SavedPostProcessing.supportMask(state);
+        return mask>=0&&(mask&(1<<1))!=0;
     }
     private static int clockwise(int d){return switch(d){case 2->5;case 5->3;case 3->4;case 4->2;default->-1;};}
     private static ListTag items(CompoundTag row){return (ListTag)row.children().getOrDefault("Items",new ListTag(0,List.of()));}
