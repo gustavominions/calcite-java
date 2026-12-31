@@ -1,0 +1,80 @@
+/// Existing ordinary chest vehicle static cargo, original ItemStackWithSlot
+/// and native chest_read/save owners. No loot resolution, transfer or live
+/// entity admission.
+module native_stock_vehicle_cargo
+
+import nbt.tag.{Tag}
+import nbt.snbt.{parse}
+import server.log.{Entry}
+import world.minecart.{Minecart}
+import world.boat.{Boat}
+import world.uuids.{uuid_tag}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import registry.components.{ItemCodecs}
+import std.env.{args}
+
+fn fields(t:Tag)->JavaHashMap<String,Tag>{let Tag.Compound(m)=t else panic("compound");return m.copy()}
+fn kinds()->List<str>{return ["chest_minecart","oak_chest_boat","spruce_chest_boat","birch_chest_boat","jungle_chest_boat","acacia_chest_boat","cherry_chest_boat","dark_oak_chest_boat","pale_oak_chest_boat","mangrove_chest_boat","poplar_chest_boat","bamboo_chest_raft"]}
+fn incoming(mode:i32)->JavaHashMap<String,Tag>{
+    if mode==12 {
+        var list=List<Tag>()
+        for i in 0..31 {
+            var stack=JavaHashMap<String,Tag>()
+            stack.insert("id",Tag.Str(String(if i%2==0{"stone"}else{"paper"})))
+            stack.insert("Slot",Tag.Long(i64(i)+4294967296i64))
+            stack.insert("count",Tag.Int(i+1))
+            list.push(Tag.Compound(stack))
+        }
+        var out=JavaHashMap<String,Tag>();out.insert("Items",Tag.List(list));return out
+    }
+    let inputs:List<str>=[
+        #"{}"#,
+        #"{Items:[]}"#,
+        #"{Items:[{Slot:0b,id:"stone",count:4},{Slot:0b,id:"minecraft:missing_item"},{Slot:2b,id:"paper"},{Slot:2b,id:42},{Slot:7b}]}"#,
+        #"{Items:[{id:"stone"},{Slot:256,id:"paper",count:2},{Slot:257L,id:"dirt"},{Slot:1.9f,id:"glass",count:4},{Slot:-0.5d,id:"red_wool",count:5},{Slot:255,id:"stone"},{Slot:-1s,id:"stone"},{Slot:27b,id:"stone"}]}"#,
+        #"{Items:[{Slot:1b,id:"stone",count:0},{Slot:2b,id:"paper",count:100},{Slot:3b,id:"dirt",count:"bad"},{Slot:4b,id:"glass",count:-3},{Slot:5b,id:"paper",count:3.75d}]}"#,
+        #"{Items:"not a list"}"#,
+        #"{Items:[{Slot:4b,id:"paper",components:{"minecraft:custom_name":{text:"note",color:"gold"}}},{Slot:5b,id:"paper",components:{"minecraft:lore":["first",{text:"second",italic:1b}]}},{Slot:6b,id:"paper",components:{"minecraft:rarity":"common","minecraft:max_stack_size":64}},{Slot:7b,id:"red_wool",components:{"minecraft:enchantment_glint_override":1b}}]}"#,
+        #"{LootTable:"chests/abandoned_mineshaft",LootTableSeed:42L,Items:[{Slot:1b,id:"example:opaque"}]}"#,
+        #"{LootTable:"minecraft:Upper",LootTableSeed:99L,Items:[{Slot:0b,id:"glass",count:3}]}"#,
+        #"{LootTable:"minecraft:chests/simple_dungeon",LootTableSeed:0L}"#,
+        #"{Items:[I;0,1,2]}"#,
+        #"{Items:[{Slot:"bad",id:"stone",count:3},{Slot:[I;2],id:"paper"},{Slot:0b,id:"air"},{Slot:0b,id:"INVALID"},6,"wrong"]}"#
+    ]
+    return fields(parse(String(inputs[usize.wrap(mode)]))!)
+}
+fn through(codecs:ItemCodecs,tag:JavaHashMap<String,Tag>)->JavaHashMap<String,Tag>{
+    // The Items-only branch of native server/network.stacks_through.
+    var out=tag.copy()
+    if out.contains("Items") {
+        if let Tag.List(held)=out["Items"].copy(){
+            var kept=List<Tag>()
+            for stack in held {if let s=codecs.slotted(stack){kept.push(s)}}
+            out.insert("Items",Tag.List(kept))
+        }
+    }
+    return out
+}
+fn sample(codecs:ItemCodecs,k:usize,mode:i32){
+    let names=kinds();let kind="minecraft:{names[k]}"
+    let given=incoming(mode)
+    var raw=fields(parse(#"{Pos:[-20.5d,64d,65.5d],Motion:[0d,0d,0d],Rotation:[15f,0f]}"#)!)
+    raw.insert("id",Tag.Str(kind.copy()))
+    raw.insert("UUID",uuid_tag((315i64,i64.wrap(k)*1000i64+i64(mode)+1i64)))
+    for (key,value) in given {raw.insert(key.copy(),value.copy())}
+    let normal=through(codecs,raw.copy())
+    var lines=List<Entry>()
+    let saved=if k==0 {Minecart.loaded(1,123i64,kind.copy(),normal,mut lines)!.saved()}
+        else {Boat.loaded(1,123i64,kind.copy(),normal,mut lines)!.saved()}
+    let all=fields(saved);var cargo=JavaHashMap<String,Tag>()
+    for key in ["Items","LootTable","LootTableSeed"]{if all.contains(key){cargo.insert(String(key),all[key].copy())}}
+    println("{kind}|{mode}|{Tag.Compound(given).to_snbt()}|{Tag.Compound(cargo).to_snbt()}")
+}
+pub fn main(){
+    let argv=args();assert(argv.len()==1)
+    var logs=List<Entry>()
+    let reg=load_registries(vanilla_only(vanilla_jar(argv[0].copy())!),none,mut logs)!
+    let codecs=ItemCodecs.new(Shared(reg))
+    for k in 0..kinds().len(){for mode in 0..13{sample(codecs,k,mode)}}
+}

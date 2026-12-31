@@ -29,10 +29,11 @@ public final class StockVehiclePayload {
     private final long loadedLootSeed;
     private final List<Optional<CompoundTag>> unresolvedCargo;
     private final CompoundTag savedOwn;
+    private final Tag cargoGiven;
     private StockVehiclePayload(int row,String type,Kind kind,CartData cart,PendingLoot pending,long seed,
-                                List<Optional<CompoundTag>> cargo,CompoundTag savedOwn){
+                                List<Optional<CompoundTag>> cargo,CompoundTag savedOwn,Tag cargoGiven){
         this.row=row;this.type=type;this.kind=kind;this.cart=cart;this.pending=pending;this.loadedLootSeed=seed;
-        this.unresolvedCargo=List.copyOf(cargo);this.savedOwn=savedOwn;
+        this.unresolvedCargo=List.copyOf(cargo);this.savedOwn=savedOwn;this.cargoGiven=cargoGiven;
     }
     /** Physical root ordinal, not an allocated entity ID. */
     public int row(){return row;}
@@ -44,6 +45,11 @@ public final class StockVehiclePayload {
     public long loadedLootSeed(){return loadedLootSeed;}
     /** Actual native pending cargo slot projection, not a decoded inventory. */
     public List<Optional<CompoundTag>> unresolvedCargo(){return unresolvedCargo;}
+    /** Explicit read-only native ItemStackWithSlot projection for existing
+     * stock chest vehicles. The raw stage and physical roots stay untouched.
+     * Empty Optional means unsupported/opaque, not an empty container. */
+    public Optional<CompoundTag> stockCargo(){return StockVehicleCargo.read(kind,pending,cargoGiven);}
+
     /** Canonical native own subpayload only, not a replacement entity root. */
     public CompoundTag savedOwn(){return savedOwn;}
     static StockVehiclePayload read(int row,CompoundTag raw){
@@ -98,7 +104,7 @@ public final class StockVehiclePayload {
                 out.put("Items",new ListTag(slots.isEmpty()?0:10,slots));
             }
         }
-        return new StockVehiclePayload(row,id.value(),kind,cart,pending,seed,cargo,new CompoundTag(out));
+        return new StockVehiclePayload(row,id.value(),kind,cart,pending,seed,cargo,new CompoundTag(out),m.get("Items"));
     }
     /** Native Identifier.read_codec for an inert saved local tag, no lookup. */
     private static String identifier(String raw){
