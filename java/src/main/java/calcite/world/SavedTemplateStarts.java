@@ -25,14 +25,35 @@ final class SavedTemplateStarts {
             if(!e.getKey().equals(SavedStructureIndex.stock(e.getKey()))
                     ||!(e.getValue() instanceof CompoundTag saved))continue;
             var next=start(e.getKey(),document.position(),saved,geometry,seed);
-            if(next==null||next.equals(saved))continue;
+            // The fifteen newly recognized camp names gain their exact
+            // current native geometry and strict saved-jigsaw receipt.
+            // This generic reload doesn't own their unbound old templates
+            // or processors; preserve any noncanonical raw camp rather
+            // than publishing inferred/missing-template geometry.
+            if(newSavedCamp(e.getKey())&&!saved.equals(next))continue;
+            if(next==null){
+                // Exact ordinary non-template native rejection is distinct
+                // from an unavailable/unknown piece. Leave the entire latter
+                // start untouched, as the existing source did.
+                var diagnosed=definiteHandBuiltRejection(e.getKey(),document.position(),saved,geometry,seed);
+                if(diagnosed==null)continue;
+                next=diagnosed.remaining();
+            }
+            if(next!=null&&next.equals(saved))continue;
             if(rebuilt==null)rebuilt=new LinkedHashMap<>(starts.children());
-            rebuilt.put(e.getKey(),next);
+            if(next==null)rebuilt.remove(e.getKey());
+            else rebuilt.put(e.getKey(),next);
         }
         if(rebuilt==null)return document;
         var changed=new LinkedHashMap<>(structures.children());changed.put("starts",new CompoundTag(rebuilt));
         var root=new LinkedHashMap<>(fields);root.put("structures",new CompoundTag(changed));
         return document.withTag(new CompoundTag(root));
+    }
+
+    private static boolean newSavedCamp(String name){
+        return name.startsWith("minecraft:abandoned_camp_")&&!Set.of(
+                "minecraft:abandoned_camp_forest","minecraft:abandoned_camp_savanna",
+                "minecraft:abandoned_camp_snowy_taiga").contains(name);
     }
 
     /** Exactly reproducible canonical native-loaded immutable stock jigsaw
@@ -302,6 +323,67 @@ final class SavedTemplateStarts {
         if(!saved.equals(start(name,at,saved,geometry,OptionalLong.empty())))return java.util.Optional.empty();
         var result=new StructureStarts.Start(name,at.x(),at.z(),references.value(),List.copyOf(pieces));
         return result.tag().equals(saved)?java.util.Optional.of(result):java.util.Optional.empty();
+    }
+
+    private record StockRejectedChildren(CompoundTag remaining){}
+
+    /** Native start_of_tag keeps each successful child and drops one
+     * whose known loader throws. Only diagnose failures of the actual
+     * ordinary stock hand-built family; the native rejection is certain
+     * before any optional template/provider/geometry read. If any sibling
+     * is unowned or ambiguous, preserve the whole original start.
+     *
+     * This canonicalizes a loaded physical row, not a new placement or
+     * active-retrogen proof. A wholly rejected list produces no start,
+     * as native load_start does. The original document is still owned
+     * by the existing physical compare-before-save route. */
+    private static StockRejectedChildren definiteHandBuiltRejection(String name,ChunkPos at,CompoundTag saved,
+                         SavedTemplateGeometry geometry,OptionalLong seed){
+        var header=saved.children();
+        if(!header.keySet().equals(Set.of("ChunkX","ChunkZ","references","Children"))
+                ||!new IntTag(at.x()).equals(header.get("ChunkX"))||!new IntTag(at.z()).equals(header.get("ChunkZ"))
+                ||!(header.get("references") instanceof IntTag refs)||refs.value()<0
+                ||!(header.get("Children") instanceof ListTag list)||list.elementType()!=10||list.elements().isEmpty())return null;
+        var kept=new ArrayList<Tag>(list.elements().size());
+        boolean rejected=false;
+        for(var raw:list.elements()){
+            if(!(raw instanceof CompoundTag child)||!(child.children().get("id") instanceof StringTag id))return null;
+            var fields=child.children();String kind=SavedStructureIndex.pieceKind(id.value());
+            if(kind==null||!id.value().equals("minecraft:"+kind)||!geometry.stockHandBuiltReloadPiece(name,kind))return null;
+            var normalized=piece(fields,geometry);
+            if(normalized!=null){
+                if(!child.equals(normalized))return null;
+                kept.add(child);continue;
+            }
+            if(!definiteHandBuiltChildFailure(kind,fields,geometry))return null;
+            rejected=true;
+        }
+        if(!rejected)return null;
+        if(kept.isEmpty())return new StockRejectedChildren(null);
+        var source=new LinkedHashMap<>(saved.children());source.put("Children",new ListTag(10,kept));
+        var rebuilt=start(name,at,new CompoundTag(source),geometry,seed);
+        return rebuilt==null?null:new StockRejectedChildren(rebuilt);
+    }
+
+    private static boolean definiteHandBuiltChildFailure(String kind,Map<String,Tag> fields,SavedTemplateGeometry geometry){
+        var box=fields.get("BB");
+        // Native fixed_ints accepts a partial result for >6. Do not
+        // misclassify that, inverted boxes, or complex numeric-list rows.
+        boolean badBox=box==null||box instanceof IntArrayTag a&&a.value().length<6
+                ||box instanceof ByteArrayTag b&&b.value().length<6
+                ||box instanceof LongArrayTag c&&c.value().length<6;
+        // Exactly the required SmallDoorType.LEGACY_CODEC.
+        boolean badDoor=kind.startsWith("sh")&&!Set.of("OPENING","WOOD_DOOR","GRATES","IRON_DOOR")
+                .contains(SavedStructureIndex.text(fields,"EntryDoor"));
+        if(!badBox&&!badDoor)return false;
+        // Check the remaining fields against the exact canonical native
+        // hand-built codec after substituting only the already diagnosed
+        // failures in a private validation copy. The substitute is never
+        // published, placed, or used to infer a piece's geometry.
+        var validation=new LinkedHashMap<>(fields);
+        if(badBox)validation.put("BB",new IntArrayTag(new int[6]));
+        if(badDoor)validation.put("EntryDoor",new StringTag("OPENING"));
+        return new CompoundTag(validation).equals(piece(validation,geometry));
     }
 
     private static CompoundTag start(String name,ChunkPos at,CompoundTag saved,SavedTemplateGeometry geometry,OptionalLong seed) {

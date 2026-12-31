@@ -34,6 +34,22 @@ final class SavedTemplateGeometry {
     }
     SavedStructureIndex index(ChunkNbtDocument document){return document.structureGeometry(this);}
 
+    /** A verified ordinary hand-built stock source has no selected-pack
+     * change, template/provider dependency, or unrecognized piece family.
+     * This is narrower than the generic saved geometry lookup. */
+    boolean stockHandBuiltReloadPiece(String name,String kind){
+        if(!name.equals(SavedStructureIndex.stock(name))||!assets.registryOrder().contains(name)
+                ||packs.hasWorldChanges())return false;
+        String resource="worldgen/structure/"+name.substring(10)+".json";
+        if(!packs.includesStock("minecraft",resource)||packs.resource("minecraft",resource).isPresent())return false;
+        return switch(SurfaceAssets.text(assets.definition(name).get("type"))){
+            case "minecraft:mineshaft" -> name.equals("minecraft:mineshaft")
+                    &&java.util.Set.of("msroom","mscorridor","mscrossing","msstairs").contains(kind);
+            case "minecraft:stronghold" -> name.equals("minecraft:stronghold")&&StrongholdPlacement.supports("minecraft:"+kind);
+            default -> false; // other families and foreign/template loaders untouched
+        };
+    }
+
     boolean stockMonument(String name) {
         // Geometry is known to be this square independently of the loaded/drawn orientation.
         String path="worldgen/structure/monument.json";
