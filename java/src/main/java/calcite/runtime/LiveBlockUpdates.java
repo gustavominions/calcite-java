@@ -16,6 +16,7 @@ import calcite.world.LiveChunkEditor;
 import calcite.world.StockTripwireShape;
 import calcite.world.StockBellShape;
 import calcite.world.VanillaWorldRegistries;
+import calcite.world.VanillaLeafStates;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.HashMap;
@@ -1962,8 +1963,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             return;
         }
         if(leaves(s)) {
-            if(flag(s,"waterlogged"))fluids.scheduleDefault(pos,fluids.waterFluid());
-            if(leafDistance(neighbor)+1!=leafDistance(s))world.scheduleBlock(blockKind(s),pos,1,0);
+            if(VanillaLeafStates.wet(s))fluids.scheduleDefault(pos,fluids.waterFluid());
+            if(VanillaLeafStates.schedulesDistance(s,neighbor))world.scheduleBlock(blockKind(s),pos,1,0);
             return;
         }
         if(is(s,"observer")) {
@@ -2543,42 +2544,12 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             }
         } catch(IOException failure) { throw new UncheckedIOException(failure); }
     }
-    private boolean leaves(int s) {
-        return switch(name(s)) {
-            case "minecraft:oak_leaves","minecraft:spruce_leaves","minecraft:birch_leaves","minecraft:jungle_leaves",
-                 "minecraft:acacia_leaves","minecraft:cherry_leaves","minecraft:dark_oak_leaves","minecraft:pale_oak_leaves",
-                 "minecraft:mangrove_leaves","minecraft:red_poplar_leaves","minecraft:orange_poplar_leaves",
-                 "minecraft:yellow_poplar_leaves","minecraft:azalea_leaves","minecraft:flowering_azalea_leaves" -> true;
-            default -> false;
-        };
-    }
-    private static boolean keepsLeaves(String name) {
-        if(!name.startsWith("minecraft:"))return false;
-        String path=name.substring(10);
-        if(path.startsWith("stripped_"))path=path.substring(9);
-        int kind=path.lastIndexOf('_');
-        if(kind<0)return false;
-        String family=path.substring(0,kind);
-        return switch(path.substring(kind+1)) {
-            case "log","wood" -> switch(family) {
-                case "oak","spruce","birch","jungle","acacia","cherry","dark_oak","pale_oak","mangrove","poplar" -> true;
-                default -> false;
-            };
-            case "stem","hyphae" -> family.equals("crimson")||family.equals("warped");
-            default -> false;
-        };
-    }
-    private int leafDistance(int s) {
-        if(keepsLeaves(name(s)))return 0;
-        return leaves(s)?Integer.parseInt(Objects.requireNonNullElse(prop(s,"distance"),"7")):7;
-    }
+    private static final Direction[] LEAF_READ_ORDER=Direction.values();
+    private boolean leaves(int s) {return VanillaLeafStates.leaf(s);}
     private void tickLeaves(BlockPos pos,int s) {
-        int distance=7;
-        for(var direction:Direction.values()) {
-            distance=Math.min(distance,leafDistance(read(direction.move(pos)))+1);
-            if(distance==1)break;
-        }
-        if(distance!=leafDistance(s))set(pos,with(s,"distance",Integer.toString(distance)));
+        int distance=VanillaLeafStates.scheduledDistance(d->read(LEAF_READ_ORDER[d].move(pos)));
+        int next=VanillaLeafStates.withDistance(s,distance);
+        if(next!=s)set(pos,next);
     }
     private boolean lightningRod(int s) {
         return switch(name(s)) {

@@ -3,6 +3,7 @@ package calcite.runtime;
 import calcite.game.BlockPos;
 import calcite.world.VanillaRandomBlockTick;
 import calcite.world.VanillaAgeTick;
+import calcite.world.VanillaLeafStates;
 import calcite.world.VanillaBuddingTick;
 import calcite.world.VanillaStemTick;
 import calcite.world.VanillaPitcherTick;
@@ -20,7 +21,6 @@ final class LiveRandomBlockTicks {
     private final LivePlayWorld world;
     private final LiveFluidWorld fluids;
     private final boolean sky;
-    private static final java.util.BitSet DECAYING=decayingStates();
     @FunctionalInterface interface LeafDecay { void remove(BlockPos pos,int before,int next,RandomGenerator random); }
     private LeafDecay leafDecay=(pos,before,next,random)->{};
     @FunctionalInterface interface BerryGrowthVibrations{void grown(BlockPos pos,int before,int after);}
@@ -95,27 +95,11 @@ final class LiveRandomBlockTicks {
 
     void leafDecay(LeafDecay callback){leafDecay=Objects.requireNonNull(callback);}
 
-    private static java.util.BitSet decayingStates(){
-        var registry=calcite.world.VanillaWorldRegistries.v26_4_1();
-        var states=new java.util.BitSet(registry.blockStates().size());
-        var kinds=java.util.Set.of("oak_leaves","spruce_leaves","birch_leaves","jungle_leaves",
-                "acacia_leaves","cherry_leaves","dark_oak_leaves","pale_oak_leaves","mangrove_leaves",
-                "red_poplar_leaves","orange_poplar_leaves","yellow_poplar_leaves","azalea_leaves","flowering_azalea_leaves");
-        for(int i=0;i<registry.blockStates().size();i++){
-            String text=registry.commandText(i);
-            int bracket=text.indexOf('[');
-            if(bracket<0||!text.startsWith("minecraft:")||!kinds.contains(text.substring(10,bracket)))continue;
-            var props=java.util.Set.of(text.substring(bracket+1,text.length()-1).split(","));
-            if(props.contains("persistent=false")&&props.contains("distance=7"))states.set(i);
-        }
-        return states;
-    }
-
     void tick(BlockPos pos, RandomGenerator random) {
         var current = world.state(pos);
         if (current.isEmpty()) return;
         int before = current.getAsInt();
-        if(DECAYING.get(before)){
+        if(VanillaLeafStates.decaying(before)){
             var liquid=fluids.liquid(before);
             int replacement=liquid.id()==fluids.waterFluid()?fluids.legacyLiquidState(liquid.id(),0):0;
             leafDecay.remove(pos,before,replacement,random);

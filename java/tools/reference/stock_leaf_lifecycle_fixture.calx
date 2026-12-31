@@ -1,0 +1,91 @@
+/// Ordinary stock local LeavesBlock flags, shape and scheduled distance source.
+module test.stock_leaf_lifecycle_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import server.play.{block_states}
+import world.random_ticks.{RandomTicks}
+import worldgen.facts.{Facts,WATER_FLUID,step_x,step_y,step_z}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env}
+import worldgen.interval.{Thrown}
+import worldgen.shapes.{leaf_distance}
+import std.env.{args}
+
+const UPDATE_LIMIT:i32=512
+pub struct ShapeReceipt{
+    fluid:bool=false
+    block:bool=false
+}
+impl ShapeReceipt{
+    fn schedule_fluid(mut self,fluid:u32,x:i32,y:i32,z:i32){
+        assert(fluid==WATER_FLUID and x==8 and y==4 and z==8)
+        self.fluid=true
+    }
+    fn schedule_block(mut self,kind:u32,x:i32,y:i32,z:i32,delay:i32,priority:i8){
+        _=kind;assert(x==8 and y==4 and z==8 and delay==1 and priority==0)
+        self.block=true
+    }
+}
+pub struct Neighbors{
+    states:List<u32>
+}
+impl Neighbors{
+    fn state(self,f:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown{
+        _=f
+        for d in 0..6{
+            if x==8+step_x(d) and y==4+step_y(d) and z==8+step_z(d){
+                println("R\t{d}");return self.states[usize.wrap(d)]
+            }
+        }
+        panic("unexpected leaf read")
+    }
+    fn set_block_limited(self,x:i32,y:i32,z:i32,state:u32,flags:i32,limit:i32)->bool{
+        _=self;assert(x==8 and y==4 and z==8 and flags==3 and limit==UPDATE_LIMIT)
+        println("W\t{state}\t{flags}");return true
+    }
+}
+// source bodies inserted by reproduction script
+fn main(){
+    let argv=args();var logs=List<Entry>();let jar=vanilla_jar(argv[0].copy())!
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)??panic("registries")
+    let table=block_states(regs)!
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let fluids=regs.builtin[regs.find_builtin(String("fluid"))!].copy()
+    let f=Facts.new(blocks,fluids,table)!
+    let ticks=RandomTicks.new(f)!
+    let e=Env{facts:f.copy(),ctx:GenContext{min_y:0,depth:16,sea:0},sky_light:true,gen_depth:16}
+    let log_state=f.default_state(f.named_block("oak_log")!)
+    let leaf=f.default_state(f.named_block("oak_leaves")!)
+    var reps=List<u32>()
+    reps.push(log_state)
+    for d in 1..8{reps.push(f.with_int(leaf,"distance",d)!)}
+    reps.push(f.ids.air_state)
+    for state in 0..f.table.len(){
+        let is_leaf=f.tick_class(f.block(state))=="LeavesBlock"
+        let wet=is_leaf and f.state_waterlogged(state)
+        println("S\t{state}\t{if is_leaf{1}else{0}}\t{leaf_distance(e,state)}\t{if ticks.decaying_leaves(state){1}else{0}}\t{if wet{1}else{0}}")
+        if not is_leaf{continue}
+        for d in 1..8{
+            println("P\t{state}\t{d}\t{f.with_int(state,"distance",d)!}")
+        }
+        for neighbor in reps{
+            var receipt=ShapeReceipt{}
+            let result=leaf_shape(e,mut receipt,state,neighbor,8,4,8)
+            assert(result==state)
+            println("H\t{state}\t{neighbor}\t{if receipt.fluid{1}else{0}}\t{if receipt.block{1}else{0}}")
+        }
+        for pattern in 0..8{
+            var values=List<u32>()
+            for d in 0..6{
+                let index=if pattern<6 and pattern==d{0}else if pattern==6{[5,7,4,2,6,7][usize.wrap(d)]}else{8}
+                values.push(reps[usize.wrap(index)])
+            }
+            let plot=Neighbors{states:values}
+            println("T\t{state}\t{pattern}")
+            leaf_tick(e,plot,state,8,4,8)!
+            println("Q")
+        }
+    }
+}
