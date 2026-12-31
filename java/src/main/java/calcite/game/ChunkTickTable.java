@@ -49,7 +49,7 @@ final class ChunkTickTable extends AbstractMap<Long,Long> {
         count--;if(n>minimum && n>16 && count<3*n/16)resize(n/2);return old;
     }
     private void shift(int hole,List<Long> wrapped){shift(hole,wrapped,null);}
-    private void shift(int hole,List<Long> wrapped,NavigableMap<Integer,Long> ahead){
+    private void shift(int hole,List<Long> wrapped,TakeScratch ahead){
         int mask=n-1, from=hole;
         for(;;){
             int last=hole;hole=(hole+1)&mask;
@@ -62,31 +62,78 @@ final class ChunkTickTable extends AbstractMap<Long,Long> {
                 hole=(hole+1)&mask;
             }
             if(ahead!=null){
-                if(hole<from && ahead.remove(hole)!=null){
-                    if(last>hole)wrapped.add(key);else ahead.put(last,key);
-                }
+                // Native follow: only a key below the original cursor
+                // can be in the not-yet-visited selected slots.
+                if(hole<from)ahead.follow(hole,last,key);
             }else if(wrapped!=null && hole<last)wrapped.add(key);
             keys[last]=key;values[last]=values[hole];
         }
     }
+    /** Native NextTicks.take_places/follow. Sorted primitive selected
+     * slots and past keys, local to this table's executing owner;
+     * neither collection is a second authoritative key map. */
+    private static final class TakeScratch{
+        private int[] ahead=new int[16];
+        private long[] past=new long[16];
+        private int size,pastSize;
+        private boolean busy;
+
+        void add(int slot){
+            if(size==ahead.length)ahead=Arrays.copyOf(ahead,ahead.length*2);
+            ahead[size++]=slot;
+        }
+        void sortUnique(){
+            Arrays.sort(ahead,0,size);
+            // The normal scheduler supplies a set. Preserve the old
+            // selected-key de-duplication for arbitrary local callers.
+            int to=0;
+            for(int i=0;i<size;i++)if(to==0||ahead[i]!=ahead[to-1])ahead[to++]=ahead[i];
+            size=to;
+        }
+        void follow(int from,int to,long key){
+            int i=Arrays.binarySearch(ahead,0,size,from);
+            if(i<0)return;
+            if(to>from){
+                // Shift crossed the iterator cursor, in the same order
+                // fastutil's wrapped list would remember this key.
+                System.arraycopy(ahead,i+1,ahead,i,--size-i);
+                if(pastSize==past.length)past=Arrays.copyOf(past,past.length*2);
+                past[pastSize++]=key;
+            }else{
+                // Selected key stays ahead of the cursor in its new,
+                // lower slot. The shift path is followed in source order.
+                while(i>0&&ahead[i-1]>to){ahead[i]=ahead[i-1];i--;}
+                ahead[i]=to;
+            }
+        }
+        void reset(){size=pastSize=0;busy=false;}
+    }
+    private TakeScratch takeScratch;
+
     // Remove known keys in iterator order, visiting only their slots and backshifts (#1332).
     void takeKeys(Collection<Long> chosen, LongConsumer taken){
         if(chosen.isEmpty())return;
-        var ahead=new TreeMap<Integer,Long>();
-        for(long k:chosen){
-            int i=index(k);
-            if(i>=0)ahead.put(i,k);
-        }
-        var wrapped=new ArrayList<Long>();
-        while(!ahead.isEmpty()){
-            var entry=ahead.pollLastEntry();
-            int i=entry.getKey();
-            if(i==n)zero=false;else shift(i,wrapped,ahead);
-            count--;
-            taken.accept(entry.getValue());
-        }
-        // Keys shifted across the iterator cursor use normal removal (which can shrink).
-        for(long k:wrapped){remove(k);taken.accept(k);}
+        if(takeScratch==null)takeScratch=new TakeScratch();
+        // The production callback only records the taken key; never lend
+        // an in-flight scratch even if another caller were to reenter.
+        TakeScratch work=takeScratch.busy?new TakeScratch():takeScratch;
+        work.busy=true;
+        try{
+            for(long k:chosen){int i=index(k);if(i>=0)work.add(i);}
+            work.sortUnique();
+            while(work.size>0){
+                int slot=work.ahead[--work.size];
+                long key=keys[slot];
+                if(slot==n)zero=false;else shift(slot,null,work);
+                count--;
+                taken.accept(key);
+            }
+            // Keys shifted across the iterator cursor use normal removal
+            // (which can shrink); their encounter order is unchanged.
+            for(int i=0;i<work.pastSize;i++){
+                long k=work.past[i];remove(k);taken.accept(k);
+            }
+        }finally{work.reset();}
     }
     private void resize(int larger){
         long[] k2=new long[larger+1],v2=new long[larger+1];int mask=larger-1;

@@ -1,0 +1,114 @@
+/// Actual native LevelTicks.due_fast/collect_fast_with_owner, next table
+/// traversal and pack/unpack; adversarial signed wraparound slot inputs.
+module test.native_tick_slot_fixture
+import std.io.{write,flush}
+import storage.chunk.{SavedTick}
+import world.pos.{ChunkPos}
+import world.ticks.{ChunkTicks,LevelTicks,ScheduledTick}
+
+fn word(out:mut List<u8>,v:i32){for i in 0..4u32{out.push(u8.wrap(v>>>(8*i)))}}
+fn wide(out:mut List<u8>,v:i64){for i in 0..8u32{out.push(u8.wrap(v>>>(8*i)))}}
+fn tick(out:mut List<u8>,owner:i64,t:ScheduledTick){
+    wide(mut out,owner);word(mut out,i32.wrap(t.kind));word(mut out,t.x);word(mut out,t.y);word(mut out,t.z)
+    wide(mut out,t.trigger);word(mut out,t.priority);wide(mut out,t.sub)
+}
+fn saved(out:mut List<u8>,t:SavedTick){
+    word(mut out,i32.wrap(t.kind));word(mut out,t.x);word(mut out,t.y);word(mut out,t.z);word(mut out,t.delay);word(mut out,t.priority)
+}
+fn home(k:i64)->usize{
+    var h=u64.wrap(k)*0x9E3779B97F4A7C15u64
+    h=h^(h>>32);return usize.wrap(h^(h>>16))&127usize
+}
+fn keys(id:i32)->List<i64>{
+    var out:List<i64>=[0i64]
+    if id==0 or id==2{
+        let want=if id==0{73usize}else{65usize}
+        var x=-25000
+        while out.len()<want{
+            let k=ChunkPos{x:x,z:if id==0{0}else{1}}.pack()
+            let slot=home(k)
+            if k!=0 and (slot==126usize or (id==2 and slot==127usize)){out.push(k)}
+            x+=1
+        }
+    }else{
+        let n=if id==1{180}else{320}
+        for i in 1..n{
+            let x=(i*137)%2048-1024
+            let z=(i*53)%997-498
+            let k=ChunkPos{x:x,z:z}.pack()
+            assert(k!=0)
+            out.push(k)
+        }
+    }
+    return out
+}
+fn setup(ks:List<i64>)->LevelTicks{
+    var level=LevelTicks.new()
+    for i in 0..ks.len(){
+        let k=ks[i];let p=ChunkPos{x:i32.wrap(k),z:i32.wrap(k>>32)}
+        if i%5==0{
+            let rows:List<SavedTick>=[SavedTick{kind:1u32,x:p.x*16,y:64,z:p.z*16,delay:1,priority:0},
+                      SavedTick{kind:1u32,x:p.x*16+1,y:64,z:p.z*16,delay:3,priority:0}]
+            level.add_container(k,ChunkTicks.saved(rows));level.unpack(k,100)
+        }else{level.add_container(k,ChunkTicks.new())}
+        assert(level.schedule(ScheduledTick{kind:1u32,x:p.x*16+2,y:64,z:p.z*16,trigger:101+i64.wrap(i%3),
+                    priority:i32.wrap(i%3)-1,sub:0}))
+        assert(level.schedule(ScheduledTick{kind:1u32,x:p.x*16+3,y:64,z:p.z*16,trigger:102+i64.wrap(i%2),
+                    priority:0,sub:i64.wrap(i%7)}))
+    }
+    return level
+}
+fn ready(ks:List<i64>,key:i64,step:i32)->bool{
+    for i in 0..ks.len(){
+        if ks[i]==key{return step>=5 or (i32.wrap(i)+step)%3!=0}
+    }
+    panic("unknown due key")
+}
+fn refill(level:mut LevelTicks,ks:List<i64>){
+    for i in 0..ks.len(){if i%4==0{
+        let k=ks[i];let p=ChunkPos{x:i32.wrap(k),z:i32.wrap(k>>32)}
+        assert(level.schedule(ScheduledTick{kind:1u32,x:p.x*16+4,y:65,z:p.z*16+1,trigger:105,priority:0,sub:0}))
+    }}
+}
+fn snap(out:mut List<u8>,level:LevelTicks,ks:List<i64>,time:i64){
+    let next=level.next_ticks()
+    word(mut out,i32.wrap(next.len()));for (k,t) in next{wide(mut out,k);wide(mut out,t)}
+    for k in ks{
+        let pack=level.pack(k,time)!
+        word(mut out,i32.wrap(pack.len()));for t in pack{saved(mut out,t)}
+    }
+}
+pub fn main(){
+    var out=List<u8>();word(mut out,4)
+    let times=[101i64,101i64,102i64,103i64,104i64,105i64,106i64]
+    let limits=[0usize,23usize,17usize,37usize,73usize,113usize,65536usize]
+    for scene in 0..4{
+        let ks=keys(scene);word(mut out,scene);word(mut out,i32.wrap(ks.len()));for k in ks{wide(mut out,k)}
+        var level=setup(ks)
+        for step in 0..7{
+            if step==3{refill(mut level,ks)}
+            let time=times[usize.wrap(step)];let limit=limits[usize.wrap(step)]
+            let candidates=level.due_fast(time,true)
+            var eligible=OpenHashSet<i64>()
+            for k in candidates{
+                if ready(ks,k,step){eligible.insert(k)}
+                else{level.defer_stalled(k)}
+            }
+            let run=if eligible.is_empty(){List<(i64,ScheduledTick)>()}else{level.collect_fast_with_owner(time,limit,eligible)}
+            word(mut out,step);word(mut out,i32.wrap(run.len()));for (k,t) in run{tick(mut out,k,t)}
+            snap(mut out,level,ks,time)
+            if step==2{
+                // Actual native pack/reopen/unpack of the current remaining ticks, then continue.
+                var cold=LevelTicks.new()
+                for k in ks{
+                    let pending=level.pack(k,time)!
+                    cold.add_container(k,ChunkTicks.saved(pending))
+                    cold.unpack(k,time)
+                }
+                level=cold
+                snap(mut out,level,ks,time)
+            }
+        }
+    }
+    write(out);flush()
+}
