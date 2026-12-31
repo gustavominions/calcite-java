@@ -1245,11 +1245,25 @@ final class LiveResidentMobs {
     }
     private boolean canonicalParentBody(Mob m){
         var fields=m.original.children();
-        return m.name.equals("minecraft:cow")&&m.appearance!=null&&m.appearance.sound().equals("minecraft:classic")
-                &&(!fields.containsKey("sound_variant")||fields.get("sound_variant") instanceof StringTag
-                &&m.appearance.sound().equals(Appearance.key(fields.get("sound_variant"),"")))
-                &&(!fields.containsKey("variant")||fields.get("variant") instanceof StringTag
-                &&m.appearance.variant().equals(Appearance.key(fields.get("variant"),"")))
+        boolean family=switch(m.name){
+            case "minecraft:cow","minecraft:mooshroom","minecraft:pig","minecraft:sheep","minecraft:chicken" -> true;
+            default -> false;
+        };
+        if(!family)return false;
+        if(m.appearance!=null){
+            if(!m.appearance.sound().equals("minecraft:classic")
+                    ||fields.containsKey("sound_variant")&&(!(fields.get("sound_variant") instanceof StringTag)
+                    ||!m.appearance.sound().equals(Appearance.key(fields.get("sound_variant"),"")))
+                    ||fields.containsKey("variant")&&(!(fields.get("variant") instanceof StringTag)
+                    ||!m.appearance.variant().equals(Appearance.key(fields.get("variant"),""))))return false;
+        }else if(fields.containsKey("variant")||fields.containsKey("sound_variant"))return false;
+        if(m.name.equals("minecraft:mooshroom")){
+            if(fields.containsKey("Type")&&(!(fields.get("Type") instanceof StringTag t)||!Set.of("red","brown").contains(t.value())))return false;
+        }else if(fields.containsKey("Type"))return false;
+        if(m.name.equals("minecraft:sheep")&&(!savedAmbientBoolean(fields.get("Sheared"))
+                ||fields.containsKey("Color")&&(!(fields.get("Color") instanceof ByteTag color)||color.value()<0||color.value()>15)))return false;
+        if(m.name.equals("minecraft:chicken")&&(!stockEggVariant(m)||m.jockey||m.eggTime<=1))return false;
+        return !fields.containsKey("Saddle")&&!fields.containsKey("saddle")&&!fields.containsKey("saddle_item")
                 &&m.persistent()&&m.ground&&!m.noAi()&&!m.noGravity&&m.followRange==16
                 &&m.growth!=null&&m.growth.age()<=0&&!m.growth.locked()&&m.growth.inLove()==0
                 &&m.growth.forcedAgeTimer()==0&&m.growth.lockParticleTicks()==0
@@ -1262,6 +1276,7 @@ final class LiveResidentMobs {
     }
     private boolean ordinaryStillParent(Mob child,Mob adult){
         return adult.name.equals(child.name)&&adult.growth!=null&&adult.growth.age()>=0
+                &&(!adult.name.equals("minecraft:chicken")||stockEggVariant(adult)&&!adult.jockey&&adult.eggTime>1)
                 &&adult.growth.inLove()==0&&adult.health==adult.type.health()&&adult.noAi()&&adult.noGravity&&adult.persistent()
                 &&adult.velocity.equals(SavedBodyMotion.REST)&&adult.pos.y()==child.pos.y()
                 &&adult.column().equals(child.column())&&world.residentSearchAccessible(adult.column())
@@ -2808,8 +2823,8 @@ final class LiveResidentMobs {
         var before=m.nativeParent;var swarm=before.stroll();
         if(swarm.fence()!=null&&!world.nativeGroundFollowCurrent(swarm.fence()))return false;
         var parent=before.parent();int recalc=before.recalc();long requests=before.requests();boolean due=false;
-        var adult=mobs.get(parent);
-        if(runsOrdinaryGoals(m)){
+        var adult=mobs.get(parent);boolean full=runsOrdinaryGoals(m);
+        if(full){
             // Native FollowParent has no flags. STOP only clears the
             // parent, never the Navigation path it previously requested.
             double range=adult==null?Double.POSITIVE_INFINITY:distanceSquared(m.pos,adult.pos);
@@ -2822,12 +2837,22 @@ final class LiveResidentMobs {
             if(parent!=null&&--recalc<=0){recalc=5;requests++;due=true;}
         }
         var voice=ResidentIdleAmbient.stock(m.name,"minecraft:classic");
+        // Native stock variants select distinct baby pig/chicken sound
+        // sets; cows and mooshrooms keep their adult sound names.
+        String babyVoice=m.baby()?switch(m.name){
+            case "minecraft:pig" -> "minecraft:entity.baby_pig.";
+            case "minecraft:chicken" -> "minecraft:entity.baby_chicken.";
+            default -> null;
+        }:null;
+        if(babyVoice!=null)voice=new ResidentIdleAmbient.Kind(babyVoice+"ambient",voice.source(),voice.volume(),voice.interval());
+        boolean sheep=m.name.equals("minecraft:sheep");
+        var eat=sheep?new StockFollowParent.Eat(before,m.baby(),meal->world.nativeSheepTravelFood(m.pos,meal)):null;
         world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,true,true);
         try{
             // Lower Stroll still runs with FollowParent active: its
             // START path precedes the actual full-pass parent TICK.
             var turn=StockPigStroll.step(swarm,m.id,m.age+1,m.noAction+1,voice,m.pos,m.presentation.silent(),
-                    m.baby()?1.5F:1F,world::nativeGroundStrollSelect);
+                    m.baby()?1.5F:1F,nativeFarmSearch(m),eat);
             if(turn==null)return false;
             var nav=turn.nav();var fence=turn.fence();
             if(turn.started()){
@@ -2838,6 +2863,7 @@ final class LiveResidentMobs {
                 fence=world.nativeGroundFollowFence(m.pos);if(fence==null)return false;
                 nav.request(path,m.pos,1);
             }
+            double parentSpeed=m.name.equals("minecraft:cow")||m.name.equals("minecraft:mooshroom")?1.25:1.1;
             if(due){
                 var goal=world.nativeParentTarget(adult.pos,(float)m.height());
                 if(goal==null||goal.y()!=m.pos.y())return false;
@@ -2845,16 +2871,23 @@ final class LiveResidentMobs {
                     var path=world.nativeGroundAnimalPath(m.pos,goal,(float)m.width(),(float)m.height());
                     if(path==null||path.nodes().stream().anyMatch(n->n.pos().y()!=m.pos.y()))return false;
                     fence=world.nativeGroundFollowFence(m.pos);if(fence==null)return false;
-                    nav.request(path,m.pos,1.25);
-                }else nav.request(null,m.pos,1.25);
+                    nav.request(path,m.pos,parentSpeed);
+                }else nav.request(null,m.pos,parentSpeed);
             }
+            var meal=eat!=null&&full?eat.tick():StockSheepEat.Food.NONE;
+            // The EAT event is ordered after FollowParent's own TICK,
+            // and before ordinary motion. A positive growth that changes
+            // dimensions before travel, or a terrain edit under a retained
+            // native path, needs its separate source authority.
+            if(meal==null||meal!=StockSheepEat.Food.NONE&&(world.mobGriefing()
+                    ||m.baby()&&m.growth.age()>=-1200||!owner.noSlimeReceivers(m.pos)))return false;
             var waypoint=nav.tick(m.pos,(float)m.width(),true,gameTime);
             if(waypoint!=null){
                 Double y=world.nativeGroundFollowY(waypoint,(float)m.height());
                 if(y==null||y!=m.pos.y())return false;
                 nav.groundedWanted(y);
             }
-            nav.controls(m.pos,.2);
+            nav.controls(m.pos,groundTemptBase(m));
             var control=StockGroundMotion.control(m.pos,m.velocity,m.yaw,true,nav.wanted(),nav.moveSpeed(),StockGroundMotion.Jump.REST);
             if(control.lifted()||control.jump().moving())return false;
             var wanted=control.wanted();
@@ -2865,11 +2898,29 @@ final class LiveResidentMobs {
             if(!move.onGround()||at.y()!=m.pos.y()||!from.equals(ChunkPos.containing(at.x(),at.z())))return false;
             var actual=new Vec3(at.x()-m.pos.x(),0,at.z()-m.pos.z());
             float distance=m.moveEmissionDistance+(float)(Math.sqrt(wanted.x()*wanted.x()+wanted.z()*wanted.z())*(double).6F);
-            boolean step=distance>m.nextEmissionStep;var sound=step?neutralAdultStep(m,at):null;
+            boolean step=distance>m.nextEmissionStep;
+            var sound=step?neutralAdultStep(m,at):null;
+            if(sound!=null&&babyVoice!=null)sound=new ResidentIdleAmbient.Sound(new ResidentIdleAmbient.Kind(
+                    babyVoice+"step",sound.kind().source(),sound.kind().volume(),sound.kind().interval()),at,sound.pitch());
             if(step){
                 if(sound==null||!world.acceptNativeNeutralMovementEvents(m.uuid,move,m.pos,
                         (float)m.width(),(float)m.height(),wanted,true,false))return false;
             }else if(!world.acceptNativeResidentReads(move,m.pos,(float)m.width(),(float)m.height(),wanted,actual))return false;
+            if(eat!=null){
+                if(meal!=StockSheepEat.Food.NONE&&!world.nativeSheepTravelMeal(m.uuid,m.pos,(float)m.height()))
+                    throw new IOException("lost checked native lamb meal");
+                if(eat.started){m.grazing.start();m.grazes++;}
+                if(eat.goalTick){
+                    var cell=navTarget(m.pos);
+                    var observed=new SheepGrazing.Terrain(){
+                        public boolean edible(BlockPos p){return false;}
+                        public boolean grassBlock(BlockPos p){return p.equals(cell.offset(0,-1,0))&&meal==StockSheepEat.Food.GROUND;}
+                    };
+                    var consumed=m.grazing.tick(cell,m.pos,observed,false,(byte)(m.color|(m.sheared?16:0)),m.growth);
+                    if(consumed!=null)m.sheared=(consumed.wool()&16)!=0;
+                }
+                if(m.grazing.remaining()!=eat.remaining)throw new IllegalStateException("native lamb eating clock");
+            }
             if(turn.ambient()!=null)ambientSounds.accept(turn.ambient());
             if(sound!=null&&!m.presentation.silent())ambientSounds.accept(sound);
             m.noAction++;m.moveEmissionDistance=distance;if(step)m.nextEmissionStep=(float)((int)distance+1L);
@@ -2882,7 +2933,7 @@ final class LiveResidentMobs {
             m.nativeParent=null;relocate(m,at);
             m.parent=parent;m.parentRecalc=recalc;m.parentRequests=requests;
             m.nativeParent=new StockFollowParent(new StockPigStroll.State(turn.voice(),look,turn.running(),turn.target(),nav,fence),
-                    parent,recalc,requests);
+                    parent,recalc,requests,eat==null?0:eat.remaining,eat!=null&&eat.running);
             if(m.nativeBodyRandom)m.aiRandom.restore(turn.voice().random());
             finishOrdinaryBodyRain(m,true);return true;
         }finally{world.discardNativeResidentReads();}

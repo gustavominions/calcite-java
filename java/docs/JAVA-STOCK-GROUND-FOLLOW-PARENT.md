@@ -54,3 +54,8 @@ Fourteen actual near-peer withdrawals with the proven real shell
 overlap preserve the ordinary physical cohort and never restart its
 partial exact history. Native baby pitch formula is source-ported;
 these accepted rows do not contain an audible baby ambient event.
+
+The later [ordinary farm FollowParent](JAVA-STOCK-FARM-FOLLOW-PARENT.md)
+uses this same path/kin lifetime for young mooshroom, pig, chicken
+and sheep, including the source lamb EatBlock selection/tick order,
+species speed, actual young sound set and grounded egg/growth clocks.
