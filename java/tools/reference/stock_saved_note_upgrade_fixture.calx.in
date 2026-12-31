@@ -1,0 +1,165 @@
+/// Healthy ordinary stock note instrument metadata, actual UpgradeData source, no destruction or new holder.
+module test.stock_saved_note_upgrade_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import storage.chunk.{Upgrade}
+import world.chunk.{BlockStates}
+import world.event_source.{EventSource}
+import world.level_writer.{UPDATE_LIMIT}
+import random.source.{RandomSource}
+import worldgen.access.{BlockAccess}
+import worldgen.shapes.{update_shape}
+import worldgen.interval.{Thrown}
+import nbt.tag.{Tag}
+import registry.songs.{JukeboxSong}
+import worldgen.facts.{Facts,DOWN,UP,NORTH,SOUTH,WEST,EAST,EMPTY_FLUID,SHAPE_NOTE,clockwise,direction_name,direction_named,step_x,step_y,step_z}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env}
+import std.env.{args}
+
+pub interface BlockLevel {
+    fn set_block_limited(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32,limit:i32)->bool
+    fn swap_chest_items(mut self,x:i32,y:i32,z:i32,nx:i32,ny:i32,nz:i32)
+}
+fn destroy_block<L:BlockAccess+BlockLevel+RandomSource>(e:Env,level:mut L,x:i32,y:i32,z:i32,drop:bool,breaker:EventSource?,limit:i32)->bool!Thrown {
+    _=(drop,breaker,limit);level.schedule_block(e.facts.ids.air,x,y,z,0,0);panic("destructive note-state path excluded")
+}
+/* EXACT_UPGRADE_SOURCE */
+struct Local {cells:List<u32>; facts:Facts; trace:bool=false}
+fn index(x:i32,y:i32,z:i32)->usize {
+    if x< -16 or x>=32 or z< -16 or z>=32 or y< -64 or y>=320 {panic("unheld coordinate")}
+    return usize.wrap((((z>>4)+1)*3+(x>>4)+1)*98304+(y+64)*256+(z&15)*16+(x&15))
+}
+impl BlockAccess for Local {
+    fn state(self,facts:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown {if y< -64 or y>=320{return facts.ids.void_air_state};return self.cells[index(x,y,z)]}
+    fn schedule_block(mut self,block:u32,x:i32,y:i32,z:i32,delay:i32,priority:i32){_=(self.facts.ids.air_state,block,x,y,z,delay,priority);panic("scheduled block")}
+    fn hive_fire(mut self,facts:Facts,state:u32,x:i32,y:i32,z:i32)!Thrown{_=(self.facts.ids.air_state,facts.ids.air_state,state,x,y,z);panic("hive")}
+    fn schedule_fluid(mut self,fluid:u32,x:i32,y:i32,z:i32){_=(self.facts.ids.air_state,fluid,x,y,z);panic("scheduled fluid")}
+    fn has_block_tick(self,block:u32,x:i32,y:i32,z:i32)->bool{_=(self.facts.ids.air_state,block,x,y,z);panic("tick read")}
+    fn block_entity(mut self,facts:Facts,x:i32,y:i32,z:i32)->String? ! Thrown{_=(self.facts.ids.air_state,facts.ids.air_state,x,y,z);panic("BE read")}
+    fn block_entity_tag(self,x:i32,y:i32,z:i32)->Tag?{_=(self.facts.ids.air_state,x,y,z);panic("BE tag")}
+    fn raw_brightness(self,sky_light:bool,x:i32,y:i32,z:i32)->i32{_=(self.facts.ids.air_state,sky_light,x,y,z);panic("light read")}
+    fn jukebox_song(self,record:Tag)->JukeboxSong?{_=(self.facts.ids.air_state,record.copy());panic("song")}
+    fn open_count(self,x:i32,y:i32,z:i32)->i32{_=(self.facts.ids.air_state,x,y,z);panic("open count")}
+    fn frame_signal(self,x:i32,y:i32,z:i32,dir:i32)->i32?{_=(self.facts.ids.air_state,x,y,z,dir);panic("frame")}
+    fn detector_output(self,x:i32,y:i32,z:i32)->i32{_=(self.facts.ids.air_state,x,y,z);panic("detector")}
+    fn shulker_lid_open(self,x:i32,y:i32,z:i32)->bool{_=(self.facts.ids.air_state,x,y,z);panic("dynamic lid")}
+    fn moving_pieces_at(self,x:i32,y:i32,z:i32)->List<(u32,f64,f64,f64)>?{_=(self.facts.ids.air_state,x,y,z);panic("dynamic piston")}
+}
+impl RandomSource for Local {
+    fn set_seed(mut self,seed:i64){_=(self.facts.ids.air_state,seed);panic("RNG")}
+    fn next_int(mut self)->i32{_=self.facts.ids.air_state;panic("RNG")}
+    fn next_int_below(mut self,bound:i32)->i32{_=(self.facts.ids.air_state,bound);panic("RNG")}
+    fn next_long(mut self)->i64{_=self.facts.ids.air_state;panic("RNG")}
+    fn next_boolean(mut self)->bool{_=self.facts.ids.air_state;panic("RNG")}
+    fn next_float(mut self)->f32{_=self.facts.ids.air_state;panic("RNG")}
+    fn next_double(mut self)->f64{_=self.facts.ids.air_state;panic("RNG")}
+    fn next_gaussian(mut self)->f64{_=self.facts.ids.air_state;panic("RNG")}
+}
+
+impl BlockLevel for Local {
+    fn set_block_limited(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32,limit:i32)->bool {
+        assert(flags==18 and limit==UPDATE_LIMIT and x>=0 and x<16 and z>=0 and z<16)
+        let i=index(x,y,z);let old=self.cells[i]
+        assert(self.facts.shape_kind(self.facts.block(old))==SHAPE_NOTE and self.facts.block(old)==self.facts.block(state))
+        assert(old!=state and not self.facts.has_block_entity(old) and not self.facts.has_block_entity(state))
+        if self.trace {println("W\t{x}\t{y}\t{z}\t{old}\t{state}\t{flags}")}
+        self.cells[i]=state;return true
+    }
+    fn swap_chest_items(mut self,x:i32,y:i32,z:i32,nx:i32,ny:i32,nz:i32){_=(self.facts.ids.air_state,x,y,z,nx,ny,nz);panic("inventory excluded")}
+}
+fn named(f:Facts,name:str)->u32{return f.default_state(f.named_block(String(name))!)}
+fn note(f:Facts,base:u32,instrument:u32,n:i32,powered:bool)->u32 {
+    let s=f.with_name(base,"instrument",f.instrument_name(instrument))!
+    let tuned=f.with_int(s,"note",n)!
+    return f.with_bool(tuned,"powered",powered)!
+}
+fn put(level:mut Local,x:i32,y:i32,z:i32,state:u32){level.cells[index(x,y,z)]=state}
+fn seed_note(level:mut Local,sites:mut List<(i32,i32,i32)>,x:i32,y:i32,z:i32,state:u32,above:u32,below:u32,floor:u32){
+    assert(level.cells[index(x,y,z)]==level.facts.ids.air_state)
+    put(mut level,x,y,z,state);put(mut level,x,y+1,z,above);put(mut level,x,y-1,z,below);put(mut level,x,y-2,z,floor)
+    sites.push((x,y,z));println("C\t{x}\t{y}\t{z}\t{state}\t{above}\t{below}\t{floor}")
+}
+fn mark(rows:mut List<List<i32>>,x:i32,y:i32,z:i32){rows[usize.wrap((y+64)>>4)].push(((y&15)<<8)|(z<<4)|x)}
+fn result(e:Env,level:mut Local,state:u32,above:u32,below:u32){
+    let x=8;let y=0;let z=8
+    put(mut level,x,y,z,state);put(mut level,x,y+1,z,above);put(mut level,x,y-1,z,below)
+    upgrade_block(e,mut level,x,y,z)!
+    let next=level.cells[index(x,y,z)]
+    println("N\t{state}\t{above}\t{below}\t{next}")
+}
+fn main(){
+    let argv=args();var logs=List<Entry>();let jar=vanilla_jar(argv[0].copy())!
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)??panic("registries")
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let fluids=regs.builtin[regs.find_builtin(String("fluid"))!].copy()
+    let biomes=regs.synced[regs.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let count=u32.wrap(blocks.entries.len());let f=Facts.new(blocks,fluids,BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len())))!
+    let e=Env {facts:f.copy(),ctx:GenContext {min_y:-64,depth:384,sea:63},sky_light:true,gen_depth:384}
+    let base=named(f,"note_block");let stone=named(f,"stone");let air=f.ids.air_state
+    assert(f.shape_kind(f.block(base))==SHAPE_NOTE)
+    var reps=List<u32?>();for _ in 0..27{reps.push(none)}
+    for block in 0u32..count {
+        let s=f.default_state(block);let instrument=f.instrument(s)
+        if reps[usize(instrument)]!=none {continue}
+        if f.plays_above(instrument){if f.has_block_entity(s){reps[usize(instrument)]=some(s)}}
+        else if f.fluid(s)==EMPTY_FLUID and not f.has_block_entity(s) and (f.shape_class(block)=="BlockBehaviour" or fixer_of(f,s)==KEPT){
+            reps[usize(instrument)]=some(s)
+        }
+    }
+    var materials=List<u32>()
+    for i in 0u32..27{
+        let s=reps[usize(i)]??panic("missing native instrument {i}")
+        materials.push(s);assert(f.instrument(s)==i)
+        println("R\t{i}\t{s}")
+    }
+    // All 1,350 note states crossed with all 20 ordinary below instruments.
+    // Above non-BE classes are cycled. Native head/header cases are
+    // detached controls: their physical BE rows are not admitted by Java.
+    var local=Local{cells:[air;9usize*98304],facts:f.copy()}
+    for instrument in 0u32..27{for n in 0..25{for power in 0..2{
+        let state=note(f,base,instrument,n,power==1)
+        for target in 0usize..20{
+            let above=materials[usize.wrap((i32.wrap(instrument)+n+power+i32.wrap(target))%20)]
+            result(e,mut local,state,above,materials[target])
+        }
+    }}}
+    for instrument in 0u32..27{for head in 20usize..27{
+        let state=note(f,base,instrument,12,true)
+        result(e,mut local,state,materials[head],stone)
+        result(e,mut local,state,stone,materials[head])
+    }}
+    // Same original upgrade_chunk traversal, every current note state and
+    // all eight sides, a healthy inert physical body without BE headers.
+    let columns=[2,5,9,12]
+    var level=Local{cells:[air;9usize*98304],facts:f.copy(),trace:true}
+    var rows=List<List<i32>>();for _ in 0..24{rows.push([])}
+    var sites=List<(i32,i32,i32)>();var i=0i32
+    for instrument in 0u32..27{for n in 0..25{for power in 0..2{
+        let x=columns[usize.wrap(i%4)];let z=columns[usize.wrap((i/4)%4)];let y=-48+4*(i/16)
+        let state=note(f,base,instrument,n,power==1)
+        let above=materials[usize.wrap((i32.wrap(instrument)+n+power)%20)]
+        let below=materials[usize.wrap((i32.wrap(instrument)+n+power+1)%20)]
+        seed_note(mut level,mut sites,x,y,z,state,above,below,stone)
+        mark(mut rows,x,y,z);if i%5==0{mark(mut rows,x,y,z)};i+=1
+    }}}
+    assert(i==1350)
+    let sides:List<(i32,i32)>=[(6,0),(15,0),(15,6),(15,15),(6,15),(0,15),(0,6),(0,0)]
+    for s in 0usize..8{
+        let (x,z)=sides[s];let y=304
+        seed_note(mut level,mut sites,x,y,z,note(f,base,u32.wrap(20+s%7),4,true),materials[s],materials[s+1],stone)
+    }
+    var indices=List<List<i32>?>()
+    for s in 0usize..24{
+        let marks=rows[s].copy();for offset in marks{println("I\t{s}\t{offset}")}
+        indices.push(if marks.is_empty(){none}else{some(marks.copy())})
+    }
+    let upgrade=Upgrade{indices:indices,sides:255u8,neighbor_block_ticks:[],neighbor_fluid_ticks:[]}
+    upgrade_chunk(e,mut level,0,0,-64,384,upgrade)!
+    for (x,y,z) in sites{println("Q\t{x}\t{y}\t{z}\t{level.cells[index(x,y,z)]}\t{level.cells[index(x,y+1,z)]}\t{level.cells[index(x,y-1,z)]}\t{level.cells[index(x,y-2,z)]}")}
+}

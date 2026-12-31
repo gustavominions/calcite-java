@@ -24,6 +24,17 @@ public final class StockNoteInstruments {
         return updateBelow(state,data,belowState);
     }
 
+    /** Healthy saved dry UpgradeData only: both material reads must be
+     * held ordinary stock, and above-playing heads have an unadmitted BE
+     * source. The normal live/detached instrument routes stay unchanged. */
+    static int upgradeOrdinary(int state,java.util.function.IntSupplier above,java.util.function.IntSupplier below){
+        var data=Table.DATA;
+        int top=above.getAsInt();
+        if(top<0||BlockEntityStates.hasBlockEntity(top)||data.playsAbove(data.instrument(top)))return -1;
+        int base=below.getAsInt();
+        if(base<0||BlockEntityStates.hasBlockEntity(base))return -1;
+        return updateBelow(state,data,base);
+    }
     private static int updateBelow(int state,Instruments data,int belowState){
         int below=data.instrument(belowState);
         return FeatureFacts.property(state,"instrument",data.names[data.playsAbove(below)?0:below]);

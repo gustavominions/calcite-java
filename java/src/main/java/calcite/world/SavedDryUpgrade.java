@@ -140,6 +140,7 @@ public final class SavedDryUpgrade {
         if(LiveFencePaneSupport.handles(before)||LiveWallShape.handles(before))now=SavedPostProcessing.dryJoin(before,d->reads.neighbor(at,d),DIRECTIONS);
         else if(StockTemplateJoins.stair(before))now=StockTemplateJoins.stairs(before,d->reads.neighbor(at,d));
         else if(name.endsWith("_door"))now=door(reads,at,before);
+        else if(name.equals("minecraft:note_block"))now=note(reads,at,before);
         else if(name.endsWith("_fence_gate")){
             int side=FeaturePredicates.facing(before)<4?4:2;
             int a=reads.neighbor(at,side),b=reads.neighbor(at,side^1);
@@ -172,6 +173,19 @@ public final class SavedDryUpgrade {
         if(now<0||now==0||BlockEntityStates.hasBlockEntity(now))return false;
         if(now!=before)reads.change(at,before,now,changes);
         return true;
+    }
+    /** Native SHAPE_NOTE recalculates the inert instrument enum on either
+     * vertical notice, including its above-then-below reads. No playback,
+     * redstone event or block entity source is admitted by this pass. */
+    private static int note(Reads reads,BlockPos at,int state){
+        for(int d:DIRECTIONS){
+            if(reads.neighbor(at,d)<0)return -1;
+            if(d==0||d==1){
+                state=StockNoteInstruments.upgradeOrdinary(state,()->reads.neighbor(at,1),()->reads.neighbor(at,0));
+                if(state<0)return -1;
+            }
+        }
+        return state;
     }
     /** Native upgrade_block uses DOWN, UP, NORTH, SOUTH, WEST, EAST,
      * unlike the saved proto post-process pass. Keep only a complete
