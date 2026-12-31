@@ -93,7 +93,9 @@ final class StructureStarts {
                     NoiseTerrain.Level level,FlatWorldSettings flat,ClimateBiomeSource source,JigsawPools pools) {
         this.assets=assets;this.surfaces=surfaces;this.placement=placement;this.seed=seed;this.level=level;
         jigsawPools=pools;possibleBiomes=Set.copyOf(source.possibleBiomes());
-        sea=-63;noiseBottom=level.minY();gen=new CarverProviders.Bounds(level.minY(),level.height(),sea);
+        // Native FlatLevelSource.getMinY is zero, distinct from the
+        // level's bottom used by the actual flat columns and bounds.
+        sea=-63;noiseBottom=0;gen=new CarverProviders.Bounds(level.minY(),level.height(),sea);
         terrain=null;flatColumn=flat.column(level,true);
         biomes=source.resolver(new ClimateRouter("minecraft:overworld",seed));
         pristine=null;

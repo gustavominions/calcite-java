@@ -75,7 +75,7 @@ public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
             var source=ClimateBiomeSource.read(Map.of("type","minecraft:fixed","biome",settings.biome()));
             var registered=assets.sets().stream().map(StructurePlacements.Entry::name).toList();
             var selected=java.util.Set.copyOf(settings.structureSets(registered,assets::setTag));
-            var placement=new StructurePlacements(assets,"minecraft:overworld",seed,source,new ChunkPos(0,0),selected);
+            var placement=StructurePlacements.forFlat(assets,seed,source,selected);
             starts=new StructureStarts(surfaces,assets,placement,seed,level,settings,source,structures.pools());
         }
     }

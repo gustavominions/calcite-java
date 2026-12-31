@@ -1,0 +1,65 @@
+/// Native flat Worker placement: ring_seed is fixed at zero independently
+/// of ordinary world-seeded random spread and structure piece construction.
+module native_flat_ring_seed
+import json.tree.{parse}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import worldgen.generator.{GenSetup,Worker,Job,Made}
+import worldgen.structures.{Rings,Placement,potential_chunk}
+import worldgen.flat_gen.{FlatGen}
+import worldgen.facts.{Facts}
+import std.io.{write,flush}
+fn word(out:mut List<u8>,v:i32){for i in 0..4u32{out.push(u8.wrap(u32.wrap(v)>>(8*i)))}}
+pub fn main(){
+    var logs=List<Entry>()
+    let jar=vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!
+    let reg=load_registries(vanilla_only(jar.copy()),none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let leaves=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,leaves,u32.wrap(biomes.entries.len()))
+    let f=Facts.new(blocks.copy(),fluids.copy(),table.copy())!
+    let bedrock=f.default_state(f.named_block(String("bedrock"))!)
+    let dirt=f.default_state(f.named_block(String("dirt"))!)
+    let grass=f.default_state(f.named_block(String("grass_block"))!)
+    var out=List<u8>()
+    for seed in [42i64,-43i64] {
+        let setup=GenSetup {settings:"minecraft:overworld",blocks:blocks.copy(),fluids:fluids.copy(),biomes:biomes.copy(),
+            table:table.copy(),uncarvable:blocks.tag_values(String("uncarvable")),seed:seed,
+            source:some(parse(String(#"{"type":"minecraft:fixed","biome":"minecraft:plains"}"#))!),
+            flat:some(FlatGen{layers:[bedrock,dirt,dirt,grass],overrides:some(parse(String(#"["minecraft:strongholds","minecraft:villages"]"#))!)})}
+        var worker=Worker.new(Data.of_zip(jar.copy()),setup)!
+        let searches=worker.ring_searches()
+        assert(searches.len()==128)
+        let set=searches[0].set
+        var rings=List<(i32,i32)>()
+        word(mut out,i32.wrap(searches.len()))
+        for search in searches {
+            assert(search.set==set)
+            let Made.Ring(set_id,index,x,z,problems)=worker.run(Job.Ring(search.copy())) else panic("actual ring")
+            assert(set_id==set and index==rings.len() and problems.is_empty())
+            rings.push((x,z));word(mut out,x);word(mut out,z)
+        }
+        let (cx,cz)=rings[0]
+        let (starts,problems)=worker.starts_one(cx,cz,Rings{sets:[set],lists:[rings]},false)
+        assert(problems.is_empty())
+        let start=starts.find(|s|s.id=="minecraft:stronghold") else panic("actual stronghold start")
+        var tag=List<u8>()
+        start.tag(false).write_unnamed(mut tag)
+        word(mut out,i32.wrap(tag.len()));out.extend(tag)
+        let structures=worker.structures()
+        let village=structures.sets.find(|s|s.id=="minecraft:villages") else panic("actual village set")
+        let Placement.RandomSpread{common,spacing,separation,triangular}=village.placement else panic("village spread")
+        for (x,z) in [(0,0),(-1,-1),(100,-100),(-321,257),(13,-7)] {
+            let (px,pz)=potential_chunk(seed,none,common.salt,spacing,separation,triangular,x,z)
+            word(mut out,px);word(mut out,pz)
+        }
+    }
+    write(out);flush()
+}

@@ -18,7 +18,7 @@ public final class StructurePlacements {
     record Entry(String name,Placement placement,List<Member> members) {}
 
     private static final int NEAR=112;
-    private final long seed;
+    private final long seed,ringSeed;
     private final ClimateBiomeSource source;
     private final ClimateRouter climate;
     private final ClimateBiomeSource.Resolver biomes;
@@ -37,7 +37,16 @@ public final class StructurePlacements {
     }
     StructurePlacements(StructureAssets assets,String setting,long seed,ClimateBiomeSource source,ChunkPos origin,
                         Set<String> selected) {
-        this.seed=seed; this.source=source; this.origin=origin;
+        this(assets,setting,seed,source,origin,selected,seed);
+    }
+    /** The native flat StructureState retains the world seed for spreading,
+     * frequency and starts, but uses zero only for concentric rings. */
+    static StructurePlacements forFlat(StructureAssets assets,long seed,ClimateBiomeSource source,Set<String> selected) {
+        return new StructurePlacements(assets,"minecraft:overworld",seed,source,new ChunkPos(0,0),selected,0L);
+    }
+    private StructurePlacements(StructureAssets assets,String setting,long seed,ClimateBiomeSource source,ChunkPos origin,
+                                Set<String> selected,long ringSeed) {
+        this.seed=seed; this.ringSeed=ringSeed; this.source=source; this.origin=origin;
         climate=new ClimateRouter(setting,seed);
         biomes=source.resolver(climate);
         Set<String> possibilities=Set.copyOf(source.possibleBiomes());
@@ -132,7 +141,7 @@ public final class StructurePlacements {
 
     private List<ChunkPos> rings(Concentric placement) {
         var result=new ArrayList<ChunkPos>();
-        var rng=new WorldgenRandom.Legacy(seed);
+        var rng=new WorldgenRandom.Legacy(ringSeed);
         double angle=rng.nextDouble()*Math.PI*2.0;
         int circle=0,slot=0,spread=placement.spread;
         for(int i=0;i<placement.count;i++) {
