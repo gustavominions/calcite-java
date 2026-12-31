@@ -2492,6 +2492,7 @@ public final class LiveItemEntities {
     UUID residentKinTarget(UUID uuid,boolean partner){check();return mobs.kinTarget(uuid,partner);}
     LiveResidentMobs.ParentGoalView residentParentGoal(UUID uuid){check();return mobs.parentGoal(uuid);}
     UUID residentTemptTarget(UUID uuid){check();return mobs.temptingPlayer(uuid);}
+    ResidentTemptGoal.View nativeFarmTemptView(UUID uuid){check();return mobs.nativeFarmTemptView(uuid);}
     /** Shared native found-section receipt. The current admitted one-column
      * body owner uses its signed packed Y section then actual entry order. */
     private record PushTurn(int section,long order,Item item,int mob,int orb,int rocket,int snowball,int fireball){}

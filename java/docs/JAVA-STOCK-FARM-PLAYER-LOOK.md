@@ -24,9 +24,11 @@ has been checked. A private observer incarnation witness survives
 routine follower-map clears but not actual withdrawal or re-enrolment,
 even if the UUID and entity ID are reused between mob turns. The
 existing ordinary standings, dry held path/geometry, effective
-audience, collision, body and receiver gates remain. Moving, multiple,
-tempting or uncertain observers, real registered client audiences,
+audience, collision, body and receiver gates remain. Moving, multiple
+or uncertain observers, real registered client audiences,
 young/wet/airborne bodies and other resident species are not included.
+A same-player held-item transition now has its own separately proved
+[Tempt/Stroll owner](JAVA-STOCK-FARM-TEMPT-TRANSITION.md).
 Neither a new subscriber/player/holder nor a new terrain mutation is
 introduced.
 

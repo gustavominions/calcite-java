@@ -14,6 +14,16 @@ final class ResidentTemptGoal {
     private int stickCalm,foodCalm;
     ResidentTemptGoal(boolean pig){this.pig=pig;}
     UUID player(){return player;}
+    Kind running(){return running;}
+    record View(Kind running,UUID player,int foodCalm,int stickCalm){}
+    View view(){return new View(running,player,foodCalm,stickCalm);}
+    ResidentTemptGoal copy(){
+        var goal=new ResidentTemptGoal(pig);goal.restore(this);return goal;
+    }
+    void restore(ResidentTemptGoal other){
+        if(pig!=other.pig)throw new IllegalArgumentException("different stock tempt goals");
+        running=other.running;player=other.player;foodCalm=other.foodCalm;stickCalm=other.stickCalm;
+    }
     void stop(){
         if(running==Kind.STICK)stickCalm=50;
         else if(running==Kind.FOOD)foodCalm=50;

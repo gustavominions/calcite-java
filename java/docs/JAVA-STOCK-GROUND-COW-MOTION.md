@@ -49,6 +49,9 @@ explicit controls. Each refuses or retires without restarting an
 unproved seed stream or changing stock ordinary admission. A required
 step still must satisfy the existing native step/event authority
 (including its present audience/receiver guards); this port never
-weakens that gate. It does not infer jump/ledge/wall collision,
+weakens that gate. Actual same-player food withdrawal from a continuously
+proved flat Tempt body may transfer into the separate
+[Tempt/Stroll transition owner](JAVA-STOCK-FARM-TEMPT-TRANSITION.md).
+This original witness does not infer jump/ledge/wall collision,
 arbitrary terrain, non-temptation goals, cross-column movement,
 other active entity AI, dynamic recomputation or official clients.
