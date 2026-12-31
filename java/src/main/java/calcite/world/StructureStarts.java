@@ -66,6 +66,7 @@ final class StructureStarts {
     private final StructureChunkBits emptyStarts=new StructureChunkBits();
     private final StructureStarts pristine;
     private StructureStartIndex index;
+    private boolean nativeBlockSpreads;
     private final StructureChunkBits referenceWindows=new StructureChunkBits();
 
     StructureStarts(SurfaceAssets surfaces,StructureAssets assets,StructurePlacements placement,long seed,String settings,
@@ -250,12 +251,36 @@ final class StructureStarts {
         TerrainOracle.writeChunk(filled,out);
     }
 
-    List<Start> startsAt(int cx,int cz) {
+    /** Explicit native 4x4 source comparison owner. Retained views keep
+     * their physical start authority and ordinary scalar defaults. */
+    StructureStarts withNativeBlockSpreads(){
+        if(pristine!=null||!starts.isEmpty()||emptyStarts.regionCount()!=0||index!=null)
+            throw new IllegalStateException("block spread comparison requires a fresh starts owner");
+        nativeBlockSpreads=true;return this;
+    }
+    /** Original native job visits its block in z-major/x-minor order. */
+    List<List<Start>> startsBlock(int bx,int bz){
+        if(!nativeBlockSpreads)throw new IllegalStateException("block spread source comparison not selected");
+        int x0=Math.multiplyExact(bx,4),z0=Math.multiplyExact(bz,4);
+        var spread=placement.prepareBlockSpread(x0,z0);
+        var rows=new ArrayList<List<Start>>(16);
+        for(int z=z0;z<z0+4;z++)for(int x=x0;x<x0+4;x++)rows.add(startsAt(x,z,spread,null));
+        return List.copyOf(rows);
+    }
+    List<Start> startsAt(int cx,int cz) {return startsAt(cx,cz,null,null);}
+    private List<Start> startsAt(int cx,int cz,StructurePlacements.BlockSpread spread,
+                                 Map<ChunkPos,StructurePlacements.BlockSpread> window){
         if(emptyStarts.contains(cx,cz))return List.of();
         var p=new ChunkPos(cx,cz);
         var found=starts.get(p);
         if(found!=null)return found;
-        var built=pristine==null?build(cx,cz):pristine.startsAt(cx,cz);
+        if(pristine==null&&spread==null&&window!=null){
+            final int limit=30_000_000>>4;
+            int x0=cx&~3,z0=cz&~3;
+            if(x0>=-limit&&x0<=limit-4&&z0>=-limit&&z0<=limit-4)
+                spread=window.computeIfAbsent(new ChunkPos(x0,z0),at->placement.prepareBlockSpread(at.x(),at.z()));
+        }
+        var built=pristine==null?build(cx,cz,spread):pristine.startsAt(cx,cz);
         putStarts(p,built);
         return built;
     }
@@ -287,20 +312,23 @@ final class StructureStarts {
             starts.forEach((k,v)->{if(!v.isEmpty())index.put(k,v);});
         }
         if(!referenceWindows.contains(cx,cz)) {
+            // A 17x17 reference scan uses at most 25 native block masks;
+            // release them at the call boundary, preserve original scan order.
+            Map<ChunkPos,StructurePlacements.BlockSpread> spreads=nativeBlockSpreads?new HashMap<>():null;
             // A completed adjacent reference window has already prepared
             // every start in the overlap. As in StartsCame's native bit
             // coverage, never infer completion from a missing start.
             // Only the uncovered strip needs the original x-then-z scan.
             if(referenceWindows.contains(cx-1,cz)){
-                for(int z=cz-8;z<=cz+8;z++)startsAt(cx+8,z);
+                for(int z=cz-8;z<=cz+8;z++)startsAt(cx+8,z,null,spreads);
             }else if(referenceWindows.contains(cx+1,cz)){
-                for(int z=cz-8;z<=cz+8;z++)startsAt(cx-8,z);
+                for(int z=cz-8;z<=cz+8;z++)startsAt(cx-8,z,null,spreads);
             }else if(referenceWindows.contains(cx,cz-1)){
-                for(int x=cx-8;x<=cx+8;x++)startsAt(x,cz+8);
+                for(int x=cx-8;x<=cx+8;x++)startsAt(x,cz+8,null,spreads);
             }else if(referenceWindows.contains(cx,cz+1)){
-                for(int x=cx-8;x<=cx+8;x++)startsAt(x,cz-8);
+                for(int x=cx-8;x<=cx+8;x++)startsAt(x,cz-8,null,spreads);
             }else{
-                for(int x=cx-8;x<=cx+8;x++)for(int z=cz-8;z<=cz+8;z++)startsAt(x,z);
+                for(int x=cx-8;x<=cx+8;x++)for(int z=cz-8;z<=cz+8;z++)startsAt(x,z,null,spreads);
             }
             // A failed build leaves this center incomplete, as before.
             referenceWindows.insert(cx,cz);
@@ -324,12 +352,14 @@ final class StructureStarts {
         throw new IllegalStateException("missing structure start");
     }
 
-    private List<Start> build(int cx,int cz) {
+    private List<Start> build(int cx,int cz,StructurePlacements.BlockSpread spread) {
         var result=new ArrayList<Start>();
         var seen=new HashSet<String>();
-        for(var entry:placement.eligible()) {
+        var eligible=placement.eligible();
+        for(int i=0;i<eligible.size();i++) {
+            var entry=eligible.get(i);
             if(entry.members().stream().anyMatch(m->seen.contains(m.name()))) continue;
-            if(!placement.canStart(entry,cx,cz)) continue;
+            if(!(spread==null?placement.canStart(entry,cx,cz):spread.permits(i,cx,cz))) continue;
             var next=weighted(entry.members(),cx,cz);
             if(next!=null) { result.add(next); seen.add(next.id); }
         }

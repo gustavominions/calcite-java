@@ -1,0 +1,73 @@
+/// Actual native 4x4 Starts jobs, including original prepare_block_spread
+/// and create_structures_in_block, not a detached placement approximation.
+module native_stock_block_spread
+import json.tree.{parse}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import worldgen.generator.{GenSetup,Worker,Job,Made}
+import worldgen.structures.{Rings}
+import worldgen.flat_gen.{FlatGen}
+import worldgen.facts.{Facts}
+import std.io.{write,flush}
+fn word(out:mut List<u8>,v:i32){for i in 0..4u32{out.push(u8.wrap(u32.wrap(v)>>(8*i)))}}
+pub fn main(){
+    var logs=List<Entry>()
+    let jar=vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!
+    let reg=load_registries(vanilla_only(jar.copy()),none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let leaves=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,leaves,u32.wrap(biomes.entries.len()))
+    let f=Facts.new(blocks.copy(),fluids.copy(),table.copy())!
+    let bedrock=f.default_state(f.named_block(String("bedrock"))!)
+    let dirt=f.default_state(f.named_block(String("dirt"))!)
+    let grass=f.default_state(f.named_block(String("grass_block"))!)
+    var out=List<u8>()
+    for (spec,setting,seed,src,low,height) in [
+        (0,"overworld",42i64,#"{"type":"minecraft:multi_noise","preset":"minecraft:overworld"}"#,-64,384),
+        (1,"overworld",20261110i64,#"{"type":"minecraft:fixed","biome":"minecraft:plains"}"#,-64,384),
+        (2,"nether",42i64,#"{"type":"minecraft:fixed","biome":"minecraft:nether_wastes"}"#,0,256),
+        (3,"overworld",-43i64,#"{"type":"minecraft:fixed","biome":"minecraft:plains"}"#,-64,384)] {
+        var setup=GenSetup {settings:"minecraft:{setting}",blocks:blocks.copy(),fluids:fluids.copy(),biomes:biomes.copy(),
+            table:table.copy(),uncarvable:blocks.tag_values(String("uncarvable")),seed:seed,min_y:low,height:height,sky_light:spec!=2,
+            source:some(parse(String(src))!)}
+        if spec==3 {setup.flat=some(FlatGen{layers:[bedrock,dirt,dirt,grass],overrides:some(parse(String(#"["minecraft:strongholds","minecraft:villages"]"#))!)})}
+        var worker=Worker.new(Data.of_zip(jar.copy()),setup)!
+        let searches=worker.ring_searches()
+        var ring_data=Rings{sets:List<usize>(),lists:List<List<(i32,i32)>>()}
+        var cases:List<(i32,i32)>=if spec==2 {[(0,0),(4,7),(3,-5),(-1,-1),(10,10)]}else{[(0,0),(-1,-1),(-31,25),(13,-14)]}
+        if not searches.is_empty(){
+            let set=searches[0].set;var rings=List<(i32,i32)>()
+            for search in searches {
+                assert(search.set==set)
+                let Made.Ring(set_id,index,x,z,problems)=worker.run(Job.Ring(search.copy())) else panic("actual ring")
+                assert(set_id==set and index==rings.len() and problems.is_empty())
+                rings.push((x,z))
+            }
+            let (x,z)=rings[0]
+            cases.push((x>>2,z>>2))
+            ring_data=Rings{sets:[set],lists:[rings]}
+        }
+        if spec==1 {cases.push((-24,-9));cases.push((21,-18));cases.push((2,27))}
+        word(mut out,spec);word(mut out,i32.wrap(cases.len()))
+        for (bx,bz) in cases {
+            let Made.Starts(x,z,rows,problems,rebuilt)=worker.run(Job.Starts(bx,bz,ring_data.copy(),false,[])) else panic("actual Starts job")
+            assert(x==bx and z==bz and rows.len()==16 and problems.is_empty() and rebuilt.is_empty())
+            word(mut out,bx);word(mut out,bz)
+            for starts in rows {
+                word(mut out,i32.wrap(starts.len()))
+                for start in starts {
+                    var tag=List<u8>();start.tag().write_unnamed(mut tag)
+                    word(mut out,i32.wrap(tag.len()));out.extend(tag)
+                }
+            }
+        }
+    }
+    write(out);flush()
+}

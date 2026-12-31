@@ -74,6 +74,55 @@ public final class StructurePlacements {
         return ringLocations.computeIfAbsent(entry.name,unused->rings(r));
     }
 
+    /** Native prepare_block_spread for one stock 4x4 Starts job. This
+     * is a positional candidate mask, never a generated start or an
+     * authorization to skip the remaining frequency/exclusion checks. */
+    final class BlockSpread {
+        private final int x0,z0;
+        private final byte[] status=new byte[eligible.size()];
+        private final short[] masks=new short[eligible.size()];
+        private BlockSpread(int x0,int z0){
+            this.x0=x0;this.z0=z0;
+            int x1=x0+3,z1=z0+3;
+            for(int i=0;i<eligible.size();i++){
+                var place=eligible.get(i).placement;
+                int mask=0;
+                if(place instanceof RandomSpread s && s.spacing>=4){
+                    int gx0=Math.floorDiv(x0,s.spacing),gx1=Math.floorDiv(x1,s.spacing);
+                    int gz0=Math.floorDiv(z0,s.spacing),gz1=Math.floorDiv(z1,s.spacing);
+                    for(int gx=gx0;gx<=gx1;gx++)for(int gz=gz0;gz<=gz1;gz++){
+                        var at=potentialCell(seed,s,gx,gz);
+                        if(at.x()>=x0&&at.x()<=x1&&at.z()>=z0&&at.z()<=z1)
+                            mask|=1<<(((at.z()-z0)<<2)|(at.x()-x0));
+                    }
+                }else if(place instanceof Origin){
+                    if(origin.x()>=x0&&origin.x()<=x1&&origin.z()>=z0&&origin.z()<=z1)
+                        mask=1<<(((origin.z()-z0)<<2)|(origin.x()-x0));
+                }else continue; // rings and spacing <4 retain the original path
+                status[i]=(byte)(mask==0?1:2);masks[i]=(short)mask;
+            }
+        }
+        boolean permits(int index,int x,int z){
+            if(x<x0||x>x0+3||z<z0||z>z0+3)throw new IllegalArgumentException("foreign block spread coordinate");
+            var entry=eligible.get(index);
+            if(status[index]==1)return false;
+            if(status[index]!=2)return canStart(entry,x,z);
+            int bit=1<<(((z-z0)<<2)|(x-x0));
+            if((masks[index]&bit)==0)return false;
+            return switch(entry.placement){
+                case RandomSpread s -> allows(s.rule,x,z,0);
+                case Origin ignored -> true;
+                case Concentric ignored -> canStart(entry,x,z);
+            };
+        }
+    }
+    BlockSpread prepareBlockSpread(int x0,int z0){
+        final int limit=30_000_000>>4;
+        if((x0&3)!=0||(z0&3)!=0||x0<-limit||x0>limit-4||z0<-limit||z0>limit-4)
+            throw new IllegalArgumentException("block spread outside stock world");
+        return new BlockSpread(x0,z0);
+    }
+
     boolean canStart(Entry entry,int x,int z) { return canStart(entry,x,z,0); }
 
     private boolean canStart(Entry entry,int x,int z,int depth) {
@@ -89,7 +138,10 @@ public final class StructurePlacements {
     }
 
     static ChunkPos potential(long seed,RandomSpread place,int x,int z) {
-        int cellX=Math.floorDiv(x,place.spacing),cellZ=Math.floorDiv(z,place.spacing),bound=place.spacing-place.separation;
+        return potentialCell(seed,place,Math.floorDiv(x,place.spacing),Math.floorDiv(z,place.spacing));
+    }
+    private static ChunkPos potentialCell(long seed,RandomSpread place,int cellX,int cellZ) {
+        int bound=place.spacing-place.separation;
         int rx=0,rz=0;
         if(bound!=1) {
             var rng=WorldgenRandom.legacy(0);
