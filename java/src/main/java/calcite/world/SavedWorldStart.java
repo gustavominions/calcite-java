@@ -78,6 +78,8 @@ public final class SavedWorldStart implements AutoCloseable {
     // contain at most one resident checkpoint and one later departing family.
     private final Map<UUID,ArrayList<PendingPlayerSave>> pendingPlayerSaves=new HashMap<>();
     private long pendingPlayerSequence;
+    // Reservation monitor: lease retirement must never strand an accepted write.
+    private boolean closingPlayerWrites;
     private final Map<UUID,PendingReconnect> pendingReconnects=new HashMap<>();
     private final Set<UUID> failedPlayerMigrations=new HashSet<>();
     private final Set<UUID> failedPlayerSessions=new HashSet<>();
@@ -6182,6 +6184,7 @@ public final class SavedWorldStart implements AutoCloseable {
             var id=verified.profile().id();
             if(failedPlayerMigrations.contains(id))throw new IOException("player migration requires inspection before reconnecting");
             if(failedPlayerSessions.contains(id))throw new IOException("player session requires inspection before reconnecting");
+            if(closingPlayerWrites)throw new IOException("saved world lease is closing");
             if(playerSessions.containsKey(id)||pendingPlayerSaves.containsKey(id))
                 throw new IOException("verified player session or pose write is still in progress");
             if(playerSessions.size()>=MAX_PLAYER_SESSIONS)throw new IOException("too many verified player continuity sessions");
@@ -6386,8 +6389,8 @@ public final class SavedWorldStart implements AutoCloseable {
         synchronized(playerSessions){
             UUID id=owner.verified.profile().id();
             active();
-            if(playerSessions.get(id)!=owner||(checkpoint!=null&&failedPlayerSessions.contains(id))||failedPlayerMigrations.contains(id))
-                throw new IOException("stale or failed player save owner");
+            if(closingPlayerWrites||playerSessions.get(id)!=owner||(checkpoint!=null&&failedPlayerSessions.contains(id))||failedPlayerMigrations.contains(id))
+                throw new IOException("stale, closing or failed player save owner");
             var queued=pendingPlayerSaves.get(id);
             if(queued!=null&&(checkpoint!=null||queued.size()!=1||queued.getFirst().departure!=null
                     ||queued.getFirst().owner!=owner||queued.getFirst().lane!=lane))
@@ -8096,23 +8099,35 @@ public final class SavedWorldStart implements AutoCloseable {
         if(stockTerrainCheckpoint!=null)throw new IOException("stock terrain checkpoint must drain before closing saved world lease");
         if(declaredBlockStorage!=null&&!declaredBlockStorage.closed())throw new IOException("declared-block physical owner must close before saved world lease");
         if(!closed){
-            if(managedProviderQueue!=null)managedProviderQueue.close();
-            var firstFailure=drainFirstLevel();
-            closed=true;
-            stockRegionInbox.close();
-            try(var channel=lockFile;var lease=lock;var journal=rescue){
-                for(var stage:List.copyOf(stagedStockRegions.values()))stage.close();
-                awaitingStockRegionResults.clear();publishRegionReceiptCut();
-                if(firstFailure!=null)throw firstFailure;
-                if(stockClockSave!=null&&stockClockSave.inFlight!=null)stockClockSave.inFlight.close();
-                if(journal!=null&&uncertainSave!=null)
-                    throw new IOException("rescue journal retained after a possibly partial "+uncertainSave.part()+" write",uncertainSave);
-                var pendingSaved=ordinarySavedDataPending();
-                if(pendingSaved!=null)throw new IOException(ordinaryRandomSequenceOwner!=null&&ordinaryRandomSequenceOwner.pending!=null?
-                        "rescue journal retained with pending ordinary random sequences":"rescue journal retained with pending ordinary saved data",pendingSaved);
-                var journalFailed=rescueFailure();
-                if(journalFailed!=null)
-                    throw new IOException("rescue journal retained after a failed journal write",journalFailed);
+            synchronized(playerSessions){
+                // Native Saving.wait is called by the stop owner before releasing its
+                // world lock. Here the cohort owns the storage lane and drains it
+                // before closing us. Never await under this I/O monitor or release
+                // its lease while a previously accepted family needs that monitor.
+                if(!pendingPlayerSaves.isEmpty())throw new IOException("player saves must drain before closing saved world lease");
+                closingPlayerWrites=true;
+            }
+            try{
+                if(managedProviderQueue!=null)managedProviderQueue.close();
+                var firstFailure=drainFirstLevel();
+                closed=true;
+                stockRegionInbox.close();
+                try(var channel=lockFile;var lease=lock;var journal=rescue){
+                    for(var stage:List.copyOf(stagedStockRegions.values()))stage.close();
+                    awaitingStockRegionResults.clear();publishRegionReceiptCut();
+                    if(firstFailure!=null)throw firstFailure;
+                    if(stockClockSave!=null&&stockClockSave.inFlight!=null)stockClockSave.inFlight.close();
+                    if(journal!=null&&uncertainSave!=null)
+                        throw new IOException("rescue journal retained after a possibly partial "+uncertainSave.part()+" write",uncertainSave);
+                    var pendingSaved=ordinarySavedDataPending();
+                    if(pendingSaved!=null)throw new IOException(ordinaryRandomSequenceOwner!=null&&ordinaryRandomSequenceOwner.pending!=null?
+                            "rescue journal retained with pending ordinary random sequences":"rescue journal retained with pending ordinary saved data",pendingSaved);
+                    var journalFailed=rescueFailure();
+                    if(journalFailed!=null)
+                        throw new IOException("rescue journal retained after a failed journal write",journalFailed);
+                }
+            }finally{
+                synchronized(playerSessions){closingPlayerWrites=false;}
             }
         }
     }

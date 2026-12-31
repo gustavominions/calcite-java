@@ -2010,14 +2010,7 @@ public final class PreparedCohortService {
                             if(moved)slot.owner.publishedRealmChange(from);
                             afterTick.transferred(new TransferResult(request,moved,Optional.ofNullable(failure)));
                         }
-                        if(slot.checkpoint!=null&&slot.checkpoint.isDone()){
-                            try{storageResult(slot.checkpoint);}
-                            catch(IOException failed){
-                                saveFailed(slot,saveLines);
-                                slot.failure=failed;slot.ownerFailed=true;slot.closeOwner();
-                            }
-                            slot.checkpoint=null;
-                        }
+                        if(slot.checkpoint!=null&&slot.checkpoint.isDone())settleCheckpoint(slot,saveLines);
                         if(slot.finished){
                             slot.closeOwner();
                             if(slot.write==null){
@@ -2025,7 +2018,9 @@ public final class PreparedCohortService {
                                 boolean allowed=!slot.ownerFailed&&(slot.failure==null||slot.failure instanceof IOException);
                                 slot.write=owner==null?CompletableFuture.completedFuture(false):owner.submitVerifiedPose(storage,allowed);
                             }
-                            if(slot.write.isDone()){
+                            // A terminal refusal can be an already-completed future.
+                            // It cannot retire the earlier accepted player's checkpoint.
+                            if(slot.write.isDone()&&slot.checkpoint==null){
                                 try{collect(slot,exits,saveLines);}
                                 catch(InterruptedException interrupted){
                                     Thread.currentThread().interrupt();
@@ -2659,6 +2654,10 @@ public final class PreparedCohortService {
             if(!slot.finished){
                 var failure=new IOException("cohort connection did not stop after close");
                 if(unfinished==null)unfinished=failure;else unfinished.addSuppressed(failure);
+                // Even an unresponsive peer cannot cancel a snapshot already
+                // handed to its ordered writer. Report its exact receipt.
+                shutdown.enter("player storage lane");
+                settleCheckpoint(slot,saveLines);
                 continue;
             }
             if(slot.write==null){
@@ -2669,9 +2668,21 @@ public final class PreparedCohortService {
                 slot.write=owner==null?CompletableFuture.completedFuture(false):owner.submitVerifiedPose(storage,allowed);
             }
             shutdown.enter("player storage lane");
+            // Keep the final handoff pipelined behind its immutable predecessor.
+            // Observe both receipts even if the final request was not accepted.
+            settleCheckpoint(slot,saveLines);
             collect(slot,exits,saveLines);
         }
         if(unfinished!=null)throw unfinished;
+    }
+
+    private static void settleCheckpoint(Slot slot,java.util.ArrayDeque<ReplayInputTape.LogLine> saveLines){
+        if(slot.checkpoint==null)return;
+        try{storageResult(slot.checkpoint);}
+        catch(IOException failed){
+            saveFailed(slot,saveLines);
+            slot.failure=failed;slot.ownerFailed=true;slot.closeOwner();
+        }finally{slot.checkpoint=null;}
     }
 
     private static void saveFailed(Slot slot,java.util.ArrayDeque<ReplayInputTape.LogLine> lines){

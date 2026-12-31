@@ -29,6 +29,10 @@ public final class CompletePlayerCheckpointTest {
     public static void main(String[] args)throws Exception{
         var scratch=Files.createTempDirectory("complete-player-checkpoint");
         try{
+            if(args.length==2&&args[0].equals("--local-save-witness")){
+                localLeaseDrains(Files.createDirectory(scratch.resolve("local-lease-drain")),Path.of(args[1]));return;
+            }
+            if(args.length!=0)throw new IllegalArgumentException("optional --local-save-witness <folder>");
             var success=Files.createDirectory(scratch.resolve("success"));
             completed(success);
             refusal(Files.createDirectory(scratch.resolve("refusal")));
@@ -36,6 +40,7 @@ public final class CompletePlayerCheckpointTest {
             indexedSparseFamily(Files.createDirectory(scratch.resolve("indexed-sparse")));
             outOfOrderFamily(Files.createDirectory(scratch.resolve("out-of-order")));
             malformedPendingRead(Files.createDirectory(scratch.resolve("invalid-pending")));
+            localLeaseDrains(Files.createDirectory(scratch.resolve("local-lease-drain")),null);
             var registryPath=System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
             if(registryPath!=null)configurationAckBarrier(Files.createDirectory(scratch.resolve("config-ack")),Path.of(registryPath));
             var direct=departing(Files.createDirectory(scratch.resolve("direct")),false);
@@ -497,6 +502,71 @@ public final class CompletePlayerCheckpointTest {
             assert Arrays.equals(fixture.oldStats,Files.readAllBytes(fixture.world.resolve(STATS)));
             assert Arrays.equals(fixture.oldAdv,Files.readAllBytes(fixture.world.resolve(ADV)));
         }
+    }
+
+    /** Accepted local player saves keep their exclusive lease until the real
+     * ordered checkpoint and departure have both acknowledged publication. */
+    private static void localLeaseDrains(Path folder,Path witness)throws Exception{
+        var fixture=setup(folder);
+        var gate=new CountDownLatch(1);var between=new CountDownLatch(1);
+        byte[] first,firstStats,firstAdv,finalData,finalStats,finalAdv;
+        try(var owner=SavedWorldStart.openWithPlayerPoseContinuity(fixture.world);
+            var storage=Executors.newSingleThreadExecutor();var lease=owner.reservePlayer(VERIFIED)){
+            var prepared=storage.submit(lease::prepare).get();
+            var joined=joined(prepared);var anchor=prepared.realmAnchor(VERIFIED,joined);
+            var snapshot=lease.checkpointLiveStockSnapshot(VERIFIED,close(joined,anchor,8.625),new PlayerInventory<>(),0,
+                    new StockPlayVitals(joined.savedData()),null,null,stats(8).saveJson(),adv("2026-12-23 11:00:01 +0000"));
+            storage.submit(()->{gate.await();return null;});
+            try{
+                var checkpoint=lease.queueCheckpoint(snapshot,storage);
+                storage.submit(()->{between.await();return null;});
+                lease.drained(VERIFIED,close(joined,anchor,8.875));
+                lease.stageStatistics(VERIFIED,stats(13).saveJson());
+                var advancements=adv("2026-12-23 11:00:02 +0000");
+                lease.stageAdvancements(VERIFIED,advancements);
+                var departing=lease.queueOrdinaryDeparture(storage).orElseThrow();
+                // A refused close neither ends the real session lock nor
+                // cancels previously accepted work. New admission remains fenced.
+                denied(owner::close);
+                denied(()->SavedWorldStart.open(fixture.world));
+                denied(()->owner.reservePlayer(VERIFIED));
+                assert !checkpoint.isDone()&&!departing.isDone();
+                assert Arrays.equals(fixture.oldNbt,Files.readAllBytes(fixture.world.resolve(NBT)));
+                gate.countDown();checkpoint.get(5,TimeUnit.SECONDS);
+                first=Files.readAllBytes(fixture.world.resolve(NBT));
+                assert SavedPlayerPosition.read(new PlayerSaveFiles(fixture.world.resolve("players/data"),Clock.systemUTC())
+                        .load(ID).orElseThrow().data()).position().orElseThrow().x()==8.625;
+                firstStats=Files.readAllBytes(fixture.world.resolve(STATS));
+                firstAdv=Files.readAllBytes(fixture.world.resolve(ADV));
+                assert Arrays.equals(firstStats,stats(8).saveJson().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                denied(owner::close);denied(()->SavedWorldStart.open(fixture.world));
+                between.countDown();assert departing.get(5,TimeUnit.SECONDS);
+                assertEmptyVersions(lease);
+                finalData=Files.readAllBytes(fixture.world.resolve(NBT));
+                finalStats=Files.readAllBytes(fixture.world.resolve(STATS));
+                finalAdv=Files.readAllBytes(fixture.world.resolve(ADV));
+                assert Arrays.equals(first,Files.readAllBytes(fixture.world.resolve(NBT+"_old")));
+                assert Arrays.equals(finalStats,stats(13).saveJson().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                assert Arrays.equals(finalAdv,advancements);
+            }finally{gate.countDown();between.countDown();}
+        }
+        try(var cold=SavedWorldStart.openWithPlayerPoseContinuity(fixture.world)){
+            var saved=new PlayerSaveFiles(fixture.world.resolve("players/data"),Clock.systemUTC()).load(ID).orElseThrow();
+            assert SavedPlayerPosition.read(saved.data()).position().orElseThrow().x()==8.875;
+            assert Arrays.equals(first,Files.readAllBytes(fixture.world.resolve(NBT+"_old")));
+            assert Arrays.equals(finalData,Files.readAllBytes(fixture.world.resolve(NBT)));
+            assert Arrays.equals(finalStats,Files.readAllBytes(fixture.world.resolve(STATS)));
+            assert Arrays.equals(finalAdv,Files.readAllBytes(fixture.world.resolve(ADV)));
+        }
+        if(witness!=null){
+            Files.createDirectories(witness);
+            Files.write(witness.resolve("old.dat"),fixture.oldNbt);
+            Files.write(witness.resolve("first.dat"),first);Files.write(witness.resolve("first-stats.json"),firstStats);
+            Files.write(witness.resolve("first-adv.json"),firstAdv);
+            Files.write(witness.resolve("last.dat"),finalData);Files.write(witness.resolve("last-stats.json"),finalStats);
+            Files.write(witness.resolve("last-adv.json"),finalAdv);
+        }
+        System.out.println("ordered local player lease close: two held generations, both close refusals preserve lease and bytes, exact four cold files");
     }
 
     /** A bad kept document is never replaced by valid but older disk data. */

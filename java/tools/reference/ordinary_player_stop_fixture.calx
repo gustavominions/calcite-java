@@ -1,0 +1,71 @@
+// Actual native Saving across two ordered snapshots and terminal stop.
+module test.ordinary_player_stop_fixture
+
+import java.uuid.{Uuid}
+import json.tree.{Json, Member, parse_object}
+import nbt.tag.{Tag, Accounter}
+import server.saving.{Saving, Save}
+import storage.players.{PlayerFiles}
+import storage.progress.{ProgressFiles, Kind}
+import storage.world.{read_gzipped}
+import std.fs.{make_dir_all, read, read_text, write, remove_dir_all, temp_dir}
+import std.net.{Net}
+import std.path.{join}
+import std.env.{args}
+
+fn nbt(path: String) -> Tag {
+    var accounter=Accounter.unlimited()
+    return Tag.Compound(read_gzipped(read(path)!,mut accounter)!)
+}
+
+fn queue_family(saving: mut Saving, id: Uuid, source: String, prefix: str, stats: ProgressFiles, advancements: ProgressFiles, leaves: bool){
+    saving.save(Save.Player(id,String("ResidentCheckpoint"),Shared(nbt(join(source.copy(),"{prefix}.dat")))),leaves)
+    let st_root=parse_object(read_text(join(source.copy(),"{prefix}-stats.json"))! ?? panic("statistics")) ?? panic("statistics object")
+    var st=List<Member>()
+    for m in st_root {
+        if m.key=="stats" {
+            let Json.Object(members)=m.value else panic("statistics members")
+            st=members.copy()
+        }
+    }
+    assert(not st.is_empty(),"statistics payload")
+    let adv=parse_object(read_text(join(source.copy(),"{prefix}-adv.json"))! ?? panic("advancements")) ?? panic("advancements object")
+    saving.save(Save.Progress(id,stats.copy(),stats.file(id.to_string()),Shared(st)),leaves)
+    saving.save(Save.Progress(id,advancements.copy(),advancements.file(id.to_string()),Shared(adv)),leaves)
+}
+
+pub fn main(){
+    assert(args().len()==1,"expected Java stop witness")
+    let source=args()[0].copy()
+    let base=temp_dir()!
+    let world=join(base.copy(),"calcite-player-stop-{Uuid.random().to_string()}")
+    let player_dir=join(world.copy(),"players/data")
+    let stats=ProgressFiles.at(Kind.Stats,join(world.copy(),"players/stats"))
+    let adv=ProgressFiles.at(Kind.Advancements,join(world.copy(),"players/advancements"))
+    make_dir_all(player_dir.copy())!
+    make_dir_all(stats.folder.copy())!
+    make_dir_all(adv.folder.copy())!
+    let id=Uuid.new(506i64,202i64)
+    let path=join(player_dir.copy(),"{id.to_string()}.dat")
+    let old=read(join(source.copy(),"old.dat"))!
+    write(path.copy(),old.copy())!
+    let net=Net.new()!
+    var saving=Saving.start(PlayerFiles{folder:player_dir.copy()},world.copy(),net.waker()!,false)
+    saving.hold()
+    queue_family(mut saving,id,source.copy(),"first",stats.copy(),adv.copy(),false)
+    queue_family(mut saving,id,source.copy(),"last",stats.copy(),adv.copy(),true)
+    assert(saving.has_pending_player_save(id) and saving.away()==6,"unheld save")
+    assert(read(path.copy())! == old,"published before stop wait")
+    // The native stop waits for every handed file, and retires only then.
+    saving.wait()
+    assert(not saving.has_pending_player_save(id) and saving.waiting_player(id).is_empty(),"pending after stop")
+    _=saving.take_done()
+    assert(nbt(path.copy())==nbt(join(source.copy(),"last.dat")),"latest data differs")
+    assert(nbt("{path}_old")==nbt(join(source.copy(),"first.dat")),"previous data differs")
+    let current_stats=parse_object(read_text(stats.file(id.to_string()))! ?? panic("missing stats"))
+    let current_adv=parse_object(read_text(adv.file(id.to_string()))! ?? panic("missing adv"))
+    assert(current_stats==parse_object(read_text(join(source.copy(),"last-stats.json"))! ?? panic("expected stats")),"statistics differ")
+    assert(current_adv==parse_object(read_text(join(source.copy(),"last-adv.json"))! ?? panic("expected advancements")),"advancements differ")
+    println("6 native saver receipts in order; 4 exact decoded cold files after wait")
+    remove_dir_all(world)!
+}

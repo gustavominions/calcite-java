@@ -89,3 +89,53 @@ No new login path calls this receipt and it does no publication: separate
 read/admission ownership and a chain of same-UUID reconnect generations are
 still required. No admission, legacy migration, save timing or performance
 change is asserted here.
+
+## ordinary stop drains all handed player files
+
+D2664 says a stop waits for the same per-file saves in their issued order.
+The native `Saving.wait` releases held work, waits for every answer and
+clears its pending file index only then. The Java cohort already has its
+ordered storage lane, but a completed terminal-refusal future used to retire
+a slot even if an earlier accepted resident checkpoint was not finished.
+On stop it also only collected the terminal future. It now preserves the
+slot until the predecessor receipt settles, drains and reports that receipt
+independently when stopping (even if the peer or final write failed), and
+keeps the final immutable handoff pipelined behind earlier work.
+
+The exclusive saved-world lease rejects premature close while any indexed
+player family is pending. A caller must drain on the existing storage lane,
+not wait inside the world I/O monitor needed by that lane. The reservation
+monitor also prevents a new family racing into an otherwise empty lease
+during retirement. Premature close neither closes the lease nor discards a
+capture. No authentication, current-UUID, replay, coupled-save or failed-save
+gate was relaxed; PLAY after reconnect remains gated on the actual previous
+durable acknowledgement.
+
+`CompletePlayerCheckpointTest` adds a local no-journal case with an actual
+verified reservation, held earlier resident capture and later departure.
+Against baseline `364ba53`'s pre-change owner a close with both writes held
+was accepted (failing the test). The candidate refuses close both before
+and after the earlier writer completes, preserves the exclusive physical
+session lock and the old files, then writes both generations and permits
+close. On cold reopen the four files are byte-for-byte unchanged since the
+actual final publication: previous and current NBT, current statistics and
+advancements. The prior pose is 8.625 and the latest 8.875; the jump statistic
+is respectively 8 and 13. The previous NBT is exactly the first published
+513-byte file, and the latest primary is 222 bytes in the witness run.
+
+Run the test with `--local-save-witness <folder>` to export its actual
+ordered player file images. The accompanying
+`tools/reference/ordinary_player_stop_fixture.calx` ran the real native
+`Saving.start/hold/save/wait` path using pinned d41d6e11, handing six
+independently decoded NBT/statistics/advancement requests from the same
+images (the statistics codec takes the inner `stats` members). All six
+native receipts are issued before the wait, and all four physical decoded
+cold documents equal the Java witness afterward, including the exact
+previous NBT content. Native and Java gzip encodings are not asserted to
+be byte-identical to one another. The full checkpoint suite, real
+encrypted CONFIG ACK/rejoin witness, local cohort, and encrypted three-peer
+TCP cohort warm/cold save suites also passed.
+
+Nonblocking PLAY admission before a predecessor's physical write,
+multiple concurrent generations of one UUID, migration of legacy-name
+statistics and native failed-file retry lifetime remain outside this slice.
