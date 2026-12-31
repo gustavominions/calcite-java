@@ -693,6 +693,12 @@ public final class SavedWorldStart implements AutoCloseable {
         coalesceOrdinaryRegionSync=true;return true;
     }
 
+    /** The separate synchronous periodic queue lane uses the existing
+     * explicit ordinary journal policy, not the no-rescue async lane. */
+    public synchronized boolean journaledOrdinaryQueueCheckpoint(){
+        return coalesceOrdinaryRegionSync&&rescue!=null;
+    }
+
     synchronized void observeOrdinaryRegionFence(OrdinaryRegionFenceWitness witness)throws IOException {
         active();
         if(!coalesceOrdinaryRegionSync||!stockStorageOpened.isEmpty()||ordinaryRegionFenceWitness!=null)
@@ -4549,7 +4555,7 @@ public final class SavedWorldStart implements AutoCloseable {
 
             @Override public boolean groupsPeriodicQueueRegion(){
                 synchronized(playerSessions){
-                    return rescue==null&&!lock.isShared()&&!editableContinuity&&ticketedBootstrap&&ticks.isStockOwner()&&level.initialized()
+                    return (rescue==null||coalesceOrdinaryRegionSync)&&!lock.isShared()&&!editableContinuity&&ticketedBootstrap&&ticks.isStockOwner()&&level.initialized()
                             &&managedRuntime==null&&managedPlayerSource==null&&managedProviderQueue==null
                             &&!declaredRegistryPresent&&declaredBlockStorage==null&&voidFrontier==null
                             &&playerSessions.isEmpty()&&pendingPlayerSaves.isEmpty()&&pendingReconnects.isEmpty()
@@ -4559,7 +4565,10 @@ public final class SavedWorldStart implements AutoCloseable {
                 }
             }
             @Override public boolean savePeriodicQueueRegion(List<TicketedStockChunks.Storage.SaveRequest> requests)throws IOException{
-                var receipt=beginPeriodicQueueRegion(requests).orElse(null);
+                // Journaled periodic queue groups are synchronous receipts.
+                // Do not expose the disjoint multi-run or async unjournaled lane.
+                if(!groupsPeriodicQueueRegion()||Thread.holdsLock(SavedWorldStart.this))return false;
+                var receipt=beginOrdinaryRegion(requests,true).orElse(null);
                 return receipt!=null&&receipt.await();
             }
             /** Same private periodic admission/codec, but allow successive
@@ -4567,7 +4576,7 @@ public final class SavedWorldStart implements AutoCloseable {
              * inbox before awaiting their ordered durable receipts. */
             @Override public Optional<TicketedStockChunks.Storage.RegionSave> beginPeriodicQueueRegion(
                     List<TicketedStockChunks.Storage.SaveRequest> requests)throws IOException{
-                if(!groupsPeriodicQueueRegion()||Thread.holdsLock(SavedWorldStart.this))return Optional.empty();
+                if(rescue!=null||!groupsPeriodicQueueRegion()||Thread.holdsLock(SavedWorldStart.this))return Optional.empty();
                 return beginOrdinaryRegion(requests,true);
             }
 
@@ -4799,9 +4808,17 @@ public final class SavedWorldStart implements AutoCloseable {
                                 if(journal==null&&hasAcceptedLocalPlayerFamily()&&(dimension.equals(OVERWORLD)||dimension.equals(NETHER)||dimension.equals(END)))
                                     localBefore=captureLocalTerrainBefore(region.resolve(rows.getFirst().request.position().regionFilename()),
                                             rows.stream().map(OrdinaryRow::request).toList());
-                                if(journal!=null)receipt=journal.terrainBatch(folder+"/region",rows.stream().map(row->
-                                        new StockWorldRescue.TerrainImage(row.request.position(),row.request.updated().tag(),row.encoded.packed())).toList(),
-                                        savedTick,generation);
+                                if(journal!=null){
+                                    var images=rows.stream().map(row->new StockWorldRescue.TerrainImage(
+                                            row.request.position(),row.request.updated().tag(),row.encoded.packed())).toList();
+                                    if(periodicQueues&&singleFence){
+                                        // A failed exact source append may already have committed.
+                                        // Use the existing owner uncertainty barrier; never publish
+                                        // a physical queue body without its complete receipt.
+                                        writing=true;
+                                        receipt=journal.ordinaryQueueBatch(folder+"/region",images,savedTick,generation);
+                                    }else receipt=journal.terrainBatch(folder+"/region",images,savedTick,generation);
+                                }
                                 writing=true;
                                 if(singleFence)witnessOrdinaryRegionFence(OrdinaryRegionFencePhase.JOURNALED,file);
                                 file.writePreflightBatch(rows.stream().map(OrdinaryRow::encoded).toList(),AnvilCompression.DEFLATE,timestamp);
@@ -4827,8 +4844,8 @@ public final class SavedWorldStart implements AutoCloseable {
                             if(writing){
                                 logChunkSaveFailure(rows.getFirst().request.position(),failure);
                                 var fenced=fenceVoidFrontier(failure);
-                                // writing was set only AFTER this exact ordinary
-                                // batch's journal returned successfully.
+                                // Only a complete returned journal receipt can
+                                // attest the source for the separate isolated drain.
                                 if(journal!=null&&journal==rescue&&journal.failure()==null&&receipt!=null)
                                     isolatedTerrainFailure=new IsolatedTerrainFailure(fenced,journal,receipt);
                                 else if(journal==null)keepLocalPlayerDrain(fenced,localBefore);

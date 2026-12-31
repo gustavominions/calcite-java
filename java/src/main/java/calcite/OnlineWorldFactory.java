@@ -805,7 +805,9 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 boolean due=metadataCheckpoint.due(nextAutosaveInterval);
                 if(due){
                     if(beforeAutosave!=null)beforeAutosave.beforeSave();
-                    checkpointStock(nowNanos,ordinaryEntityCheckpoints&&stockSelectorOwner&&!recoverFunctionFaults&&selectedFunctionHold==null);
+                    boolean ordinary=stockSelectorOwner&&!recoverFunctionFaults&&selectedFunctionHold==null;
+                    boolean deferred=ordinary&&ordinaryEntityCheckpoints;
+                    checkpointStock(nowNanos,deferred,ordinary&&(ordinaryEntityCheckpoints||save.journaledOrdinaryQueueCheckpoint()));
                 }else if(deferredSequences)metadataCheckpoint.retryLevelDue(clockSave,nowNanos,metadataLane);
                 return due;
             }
@@ -815,10 +817,10 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                     drainStockCheckpoint();metadataCheckpoint.forceLevelRetry(clockSave,metadataLane);
                     scheduleSave.forcePending();sequenceSave.checkpoint();stopwatchSave.forcePending();
                 }
-                checkpointStock(deferredSequences?System.nanoTime():0,false);
+                checkpointStock(deferredSequences?System.nanoTime():0,false,false);
                 drainStockCheckpoint();
             }
-            private void checkpointStock(long nowNanos,boolean deferredEntities)throws IOException {
+            private void checkpointStock(long nowNanos,boolean deferredEntities,boolean ordinaryPeriodicQueues)throws IOException {
                     drainStockCheckpoint(); // no overlapping metadata bases
                     boolean savedDataHanded=deferredEntities&&!deferredSequences&&!world.hasOrdinaryEntityCheckpointWork()
                             &&save.beginStockSavedDataCheckpoint(scheduleSave,sequenceSave,stopwatchSave,metadataLane);
@@ -830,7 +832,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                         }
                     }
                     boolean terrainHanded=deferredEntities&&!savedDataHanded&&world.beginOrdinaryTerrainCheckpoint(metadataLane);
-                    if(!terrainHanded)world.checkpointChunks(deferredEntities);
+                    if(!terrainHanded)world.checkpointChunks(ordinaryPeriodicQueues);
                     boolean entityHanded=deferredEntities&&!savedDataHanded&&!terrainHanded&&world.beginOrdinaryEntityCheckpoint(metadataLane);
                     if(!entityHanded)world.checkpointEntities();
                     if(!savedDataHanded)save.checkpointStockMapFrames();

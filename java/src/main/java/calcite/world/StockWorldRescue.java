@@ -362,6 +362,29 @@ final class StockWorldRescue implements AutoCloseable {
         return new TerrainBatchReceipt(acceptedGeneration,records);
     }
 
+    /** Exact complete ready source for the bounded ordinary synchronous
+     * canonical scheduled queue region; no checksum-only receipt. */
+    synchronized TerrainBatchReceipt ordinaryQueueBatch(String folder,List<TerrainImage> images,long savedTick,long acceptedGeneration)throws IOException{
+        if(generation!=acceptedGeneration||!java.util.Set.of("dimensions/minecraft/overworld/region",
+                "dimensions/minecraft/the_nether/region","dimensions/minecraft/the_end/region").contains(folder)
+                ||images.size()<2||images.size()>calcite.runtime.TicketedStockChunks.Storage.REGION_PASS_LIMIT)
+            throw new IOException("invalid ordinary stock queue journal family");
+        var first=images.getFirst().position();var seen=new java.util.HashSet<ChunkPos>();
+        var records=new ArrayList<RescueJournalFrames.Record>(images.size());long bytes=0;
+        for(var image:images){
+            var at=image.position();var packed=image.deflate;
+            if(at.regionX()!=first.regionX()||at.regionZ()!=first.regionZ()||!seen.add(at)||packed.length==0
+                    ||(packed.length+5L+AnvilRegionFile.SECTOR_BYTES-1)/AnvilRegionFile.SECTOR_BYTES>=256
+                    ||(bytes+=packed.length)>(16L<<20))throw new IOException("invalid ordinary queue journal row");
+            var key=spatial(folder,at);var payload=compressed(packed);
+            RescueJournalPlan.validateCheckpointRecord(1,key,payload);
+            records.add(new RescueJournalFrames.Record(1,RescueJournalPlan.terrainTime(at,image.root.children()),key,payload));
+        }
+        var entries=records.stream().map(r->new RescueJournalRotation.Entry(r,acceptedGeneration,true)).toList();
+        if(!rotation.append(savedTick,entries))throw new IOException("ordinary queue durable journal receipt missing");
+        return new TerrainBatchReceipt(acceptedGeneration,records);
+    }
+
     synchronized void generated(String folder, ChunkPos pos, ChunkNbtDocument document, byte[] bytes,
                                 List<NbtCodec.CompoundTag> entities) throws IOException {
         long savedTick=RescueJournalPlan.terrainTime(pos,document.tag().children());

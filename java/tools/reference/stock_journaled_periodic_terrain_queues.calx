@@ -1,0 +1,123 @@
+// Native actual LevelTicks.pack with ordinary journaled inline terrain
+// RegionStorage late-handle barrier and native physical readback.
+module test.stock_journaled_periodic_terrain_queues
+import world.ticks.{LevelTicks,ChunkTicks,ScheduledTick}
+import world.pos.{ChunkPos}
+import storage.chunk.{SavedTick}
+import storage.regions.{RegionStorage,encode_tag}
+import storage.region.{Compression}
+import storage.rescue.{Journal,JournalSetup,journal_files,read_journal,spatial_key}
+import server.log.{Entry}
+import nbt.tag.{Tag,Accounter,read_unnamed}
+import std.env.{args}
+import std.fs.{make_dir_all,read,write,temp_dir,remove_dir_all}
+import std.path.{join}
+import java.uuid.{Uuid}
+import std.hash.{sha256}
+fn hex(b:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var s=String();for v in b{s.push(digits[usize(v/16)]);s.push(digits[usize(v%16)])};return s
+}
+fn bytes(t:Tag)->List<u8>{var out=List<u8>();t.write_unnamed(mut out);return out}
+fn root(b:List<u8>)->Tag{
+    var at:usize=0;var q=Accounter.with_quota(1048576);return read_unnamed(b,mut at,mut q)!
+}
+fn tick(kind:u32,x:i32,trigger:i64,priority:i32,sub:i64)->ScheduledTick{
+    return ScheduledTick{kind:kind,x:x,y:64,z:1,trigger:trigger,priority:priority,sub:sub}
+}
+fn packed(rows:List<SavedTick>,fluid:bool)->Tag{
+    var list=List<Tag>()
+    for t in rows{
+        var fields=JavaHashMap<String,Tag>()
+        let name=if fluid{if t.kind==1u32{String("minecraft:water")}else{String("minecraft:lava")}}else{String("minecraft:stone")}
+        fields.insert("i",Tag.Str(name));fields.insert("x",Tag.Int(t.x));fields.insert("y",Tag.Int(t.y))
+        fields.insert("z",Tag.Int(t.z));fields.insert("t",Tag.Int(t.delay));fields.insert("p",Tag.Int(t.priority))
+        list.push(Tag.Compound(fields))
+    }
+    return Tag.List(list)
+}
+pub fn main(){
+    assert(args().len()==1,"expected Java periodic terrain witness")
+    let given=args()[0].copy()
+    let dir=join(temp_dir()!,"stock_journaled_periodic_terrain_{Uuid.random().to_string()}")
+    let world=join(dir.copy(),"world")
+    let key=String("dimensions/minecraft/overworld/region")
+    let folder=join(world.copy(),key.copy())
+    let logs=join(dir.copy(),"logs")
+    make_dir_all(folder.copy())!
+    make_dir_all(logs.copy())!
+    write(join(world.copy(),"level.dat"),[1u8,2u8,3u8])!
+    var storage=RegionStorage.new(folder.copy(),true)
+    var blocks=LevelTicks.new();var fluids=LevelTicks.new()
+    var lines=List<Entry>()
+    for x in 0..4{
+        let pos=ChunkPos{x:x,z:0};let k=pos.pack();let world_x=x*16
+        blocks.add_container(k,ChunkTicks.new());fluids.add_container(k,ChunkTicks.new())
+        assert(blocks.schedule(tick(1,world_x+1,10000,-1,i64(x*4))),"schedule block")
+        assert(blocks.schedule(tick(1,world_x+2,10010,2,i64(x*4+1))),"schedule block")
+        assert(fluids.schedule(tick(1,world_x+3,10002,0,i64(x*4+2))),"schedule fluid")
+        assert(fluids.schedule(tick(2,world_x+4,10020,-2,i64(x*4+3))),"schedule fluid")
+        let source=root(read(join(given.copy(),"before/{x}.nbt"))!)
+        storage.write([(pos,some(encode_tag(source,Compression.Deflate)))],1,mut lines)!
+    }
+    storage.close()!
+    storage=RegionStorage.new(folder.copy(),false)
+    var syncs=Receiver<i64>()
+    storage.watch_syncs(syncs.sender())
+    var journal=Journal.open(JournalSetup{folder:logs.copy(),level:String("world"),max_bytes:16<<20,
+        id:String("queues"),started_ms:1,prefix:String("journal")},world.copy(),mut lines)
+    let coords=String.from_utf8(read(join(given.copy(),"order.txt"))!)!.trim().split(" ")
+    var records=List<(String,u64,List<u8>)>()
+    var bodies=List<(ChunkPos,List<u8>?)>()
+    // Reopen the actual saved FULL source and replace the same native
+    // tick queues and LastUpdate, retaining every other physical field.
+    for coord in coords{
+        let x=i32.parse(coord) ?? panic("invalid queue order")
+        let pos=ChunkPos{x:x,z:0};let k=pos.pack()
+        let Tag.Compound(loaded)=storage.read(pos,mut lines)! ?? panic("missing physical FULL") else panic("FULL root")
+        var data=loaded
+        data.insert("block_ticks",packed(blocks.pack(k,120)!,false))
+        data.insert("fluid_ticks",packed(fluids.pack(k,120)!,true))
+        data.insert("LastUpdate",Tag.Long(120))
+        if not data.contains("InhabitedTime"){data.insert("InhabitedTime",Tag.Long(0))}
+        let body=encode_tag(Tag.Compound(data),Compression.Deflate)
+        records.push((spatial_key(key.copy(),pos),120u64,body.copy()))
+        bodies.push((pos,some(body)))
+    }
+    journal.add(120,records.copy(),mut lines)
+    let files=journal_files(logs.copy(),String("journal"))
+    assert(files.len()==1,"native durable journal missing")
+    let recorded=read(files[0].1.copy())!
+    let parsed=read_journal(recorded.copy())
+    assert(parsed.problem==none and parsed.torn==0 and parsed.batches.len()==1,"native complete queue intent")
+    let batch=parsed.batches[0].copy()
+    assert(batch.tick==120 and batch.records.len()==4,"native exact ready queue group")
+    for i in 0usize..4{
+        let row=batch.records[i].copy()
+        assert(row.key==records[i].0 and row.tick==records[i].1 and row.payload==records[i].2,"native ordered queue row")
+    }
+    for x in 0..4{
+        let at=ChunkPos{x:x,z:0}
+        assert(bytes(storage.read(at,mut lines)! ?? panic("old source missing"))==read(join(given.copy(),"before/{x}.nbt"))!,"journal before body")
+    }
+    storage.write(bodies,2,mut lines)!
+    let late=storage.late()
+    assert(late.len()==1 and syncs.next()==none and storage.why_lost()==none,"actual held native late descriptor")
+    storage.sync_late(late[0])!
+    assert(syncs.next()==some(late[0]) and syncs.next()==none and storage.late().is_empty(),"one explicit native sync")
+    assert(read(files[0].1.copy())! == recorded,"source retained through final fence")
+    println("journaled four ordered queue FULLs and one exact explicit native sync")
+    storage.close()!
+    journal.close()
+    var cold=RegionStorage.new(folder.copy(),false)
+    for x in 0..4{
+        let pos=ChunkPos{x:x,z:0}
+        let found=bytes(cold.read(pos,mut lines)! ?? panic("missing cold FULL"))
+        let expected=read(join(given.copy(),"after/{x}.nbt"))!
+        assert(found==expected,"native FULL body differs {x}")
+        println("{x}\t{found.len()}\t{hex(sha256(found))}")
+    }
+    cold.close()!
+    assert(lines.is_empty(),"native physical diagnostics")
+    remove_dir_all(dir)!
+}
