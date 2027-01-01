@@ -318,16 +318,42 @@ public final class StructurePlacements {
             while(next<results.length&&results[next]!=null)next++;
             advance(next);
         }
-        void advance(int index){
+        private void requirePending(int index){
             if(index<0||index>=results.length||results[index]!=null||block!=null)
                 throw new IllegalStateException("outside pending ring search");
-            var p=resolve(placement,requests.get(index));
+        }
+        private void install(int index,ChunkPos p){
             var o=origin(index);
             if(Math.abs((long)p.x()-o.x())>8||Math.abs((long)p.z()-o.z())>8)
                 throw new IllegalStateException("native ring search outside its source reach");
             results[index]=p;
             if(--remaining==0&&ringLocations.putIfAbsent(entry.name,List.of(results))!=null)
                 throw new IllegalStateException("staged ring list already owned");
+        }
+        void advance(int index){
+            requirePending(index);
+            install(index,resolve(placement,requests.get(index)));
+        }
+        boolean shareable(){return scheduledRings==this&&biomes.stockBlockEligible()&&horizontal==null;}
+        FreshStockRingDependencies.Request request(int index){return new FreshStockRingDependencies.Request(index,origin(index));}
+        ClimateBiomeSource.StockLeaf leaf(){
+            if(!shareable())throw new IllegalStateException("foreign ring receipt owner");
+            return biomes.stockLeaf();
+        }
+        FreshStockRingDependencies.Receipt makeReceipt(int index){
+            var before=leaf();
+            advance(index);
+            return new FreshStockRingDependencies.Receipt(request(index),before,leaf(),resolved(index));
+        }
+        void useReceipt(int index,FreshStockRingDependencies.Receipt receipt){
+            requirePending(index);
+            var expected=request(index);
+            if(!shareable()||!expected.equals(receipt.request())||!expected.inside(receipt.resolved()))
+                throw new IllegalStateException("foreign ring search receipt");
+            // Resolver history is semantic. A position alone is not an
+            // interchangeable search result, even for the same seed.
+            biomes.restoreStockLeaf(receipt.before(),receipt.after());
+            install(index,receipt.resolved());
         }
         void claimScheduled(){
             if(scheduledRings!=null||scopedRingBlock!=null||remaining!=results.length||ringLocations.containsKey(entry.name))

@@ -748,6 +748,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     }
 
     calcite.world.FreshStockBiomeDependencies.Stats sharedStockBiomeStats(){return decorations.sharedBiomeStats();}
+    calcite.world.FreshStockRingDependencies.Stats sharedStockRingStats(){return decorations.sharedRingStats();}
     void bindGenerationCpuRoom(GenerationCpuRoom room){
         check();
         if(stopping||!work.isEmpty()||!startsWork.isEmpty()||!borders.isEmpty())

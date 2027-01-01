@@ -1,0 +1,2 @@
+actual shared ring dependency receipts Stats[leases=0, entries=0, references=0, inFlight=0, producers=1, reused=1, mismatched=0, withdrawn=0, canceledBeforeIssue=0, faults=0]
+two actual overlapping structured ticketed workers: 818 real generation stages (2 existing ring stages), two Finish; generic raw FULL/packets/sidecars exact, native A raw FULL+packet exact, two physical cold Anvil; only two existing source demands/tickets

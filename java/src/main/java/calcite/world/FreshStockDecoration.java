@@ -128,6 +128,9 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private FreshStockBiomeDependencies.Lease biomeLease;
     private FreshStockBiomeDependencies.Claim biomeClaim;
     private boolean biomeDirect;
+    private FreshStockRingDependencies.Lease ringLease;
+    private FreshStockRingDependencies.Claim ringClaim;
+    private boolean ringDirect;
 
     private StructurePlacements.RingStages roomRings,scheduledRings;
     private boolean scheduledRingRoomStaged;
@@ -310,6 +313,50 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
             NativeStockBiomeSchedule.installBlock(level,quarts,block,rows);
             claim.made(receipt);
             return true;
+        }catch(RuntimeException|Error failure){claim.failed(failure);throw failure;}
+    }
+
+    /** Only the already scheduled partial stronghold searches. The full
+     * ring-list route, foreign and retained cohorts never enter this owner. */
+    public boolean admitSharedStockRings(FreshStockRingDependencies pool,java.util.concurrent.atomic.AtomicBoolean permit){
+        if(ordinarySource==null||!liveNativeStarts||scheduledRings==null||!scheduledRings.shareable()
+                ||nativeBiomeNext!=0||failed||taken||ringLease!=null)return false;
+        var requests=nativeBiomeSchedule.stream().filter(j->j.kind()==NativeStockBiomeSchedule.Kind.RING)
+                .map(j->scheduledRings.request(j.ringIndex())).toList();
+        if(requests.isEmpty())return false;
+        ringLease=pool.admit(ordinarySource,permit,requests);
+        return ringLease!=null;
+    }
+    public java.util.concurrent.CompletableFuture<?> waitSharedStockRing(){
+        if(ringLease==null||ringDirect)return null;
+        var job=nextNativeBiomeJob();
+        if(job==null||job.kind()!=NativeStockBiomeSchedule.Kind.RING)return null;
+        for(;;){
+            if(ringClaim==null){
+                ringClaim=ringLease.next(scheduledRings.request(job.ringIndex()),scheduledRings.leaf());
+                if(ringClaim==null){ringDirect=true;return null;}
+            }
+            if(ringClaim.producer())return null;
+            var wait=ringClaim.waiting();
+            if(wait!=null)return wait;
+            if(ringClaim.receipt()!=null)return null;
+            // Unissued producer withdrew; re-elect only this existing job.
+            ringClaim=null;
+        }
+    }
+    public void finishSharedStockRings(){ringLease=null;ringClaim=null;ringDirect=false;}
+    private boolean makeSharedRing(int index){
+        var claim=ringClaim;ringClaim=null;
+        if(claim==null){scheduledRings.advance(index);ringDirect=false;return true;}
+        if(!claim.producer()){
+            var receipt=claim.receipt();
+            if(receipt==null)throw new IllegalStateException("withdrawn ring claim reached worker");
+            scheduledRings.useReceipt(index,receipt);claim.used();return true;
+        }
+        if(!claim.start())return false;
+        try{
+            var receipt=scheduledRings.makeReceipt(index);
+            claim.made(receipt);return true;
         }catch(RuntimeException|Error failure){claim.failed(failure);throw failure;}
     }
 
@@ -802,7 +849,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 switch(nativeJob.kind()){
                     case RING -> {
                         if(scheduledRings==null)throw new IllegalStateException("ring escaped its owner");
-                        scheduledRings.advance(nativeJob.ringIndex());
+                        if(!makeSharedRing(nativeJob.ringIndex()))return false;
                         nativeBiomeStepDone();
                         return true;
                     }

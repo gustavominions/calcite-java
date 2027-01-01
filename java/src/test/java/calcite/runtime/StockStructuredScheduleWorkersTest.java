@@ -121,6 +121,7 @@ public final class StockStructuredScheduleWorkersTest {
             try(var workers=Executors.newFixedThreadPool(2);
                 var live=new TicketedStockChunks(graph,store,src,workers,true,TICKS,()->0,BOUNDS,p->{},p->{})){
                 live.bindGenerationCpuRoom(probe.room);
+                probe.live=live;
                 for(var at:List.of(A,B))graph.addTicket(at.pack(),new Ticket(Type.PREGEN,33));
                 while(graph.update()){}
                 long a0=thread==null?0:thread.getTotalThreadAllocatedBytes(),p0=process==null?0:process.getProcessCpuTime(),w0=System.nanoTime();
@@ -154,6 +155,14 @@ public final class StockStructuredScheduleWorkersTest {
                 check(cuts.equals(ADMITTED)&&results.keySet().equals(ADMITTED),"outside admitted centers");
                 check(probe.starts.get()==stages(A)+stages(B)&&probe.ends.get()==probe.starts.get(),"missing real staged ring/starts/terrain/decor turns "+probe.starts);
                 check(probe.finishes.get()==2&&probe.finished.get()==2,"extra or missing Finish");
+                var rings=live.sharedStockRingStats();
+                if(Boolean.getBoolean("calcite.referenceSharedStockRings")){
+                    if(overlappingRing)check(rings!=null&&rings.producers()==1&&rings.reused()==1&&rings.mismatched()==0,
+                            "missing one immutable actual ring receipt "+rings);
+                    else check(rings!=null&&rings.producers()==0&&rings.reused()==0,"full-list route acquired shared ring state "+rings);
+                    check(rings.leases()==0&&rings.entries()==0&&rings.references()==0&&rings.inFlight()==0,"retained ring dependencies "+rings);
+                    if(process==null)System.out.println("actual shared ring dependency receipts "+rings);
+                }else check(rings==null,"unexpected shared ring lane");
                 var stats=live.sharedStockBiomeStats();
                 if(Boolean.getBoolean("calcite.referenceSharedStockBiomes")){
                     check(stats!=null&&stats.producers()>0&&stats.reused()>0,"no actual shared biome receipts "+stats);
@@ -173,7 +182,10 @@ public final class StockStructuredScheduleWorkersTest {
     }
     private static final class Probe {
         final ThreadLocal<ChunkPos> first=new ThreadLocal<>();
-        final CountDownLatch firstStages=new CountDownLatch(2);
+        final boolean sharedOverlap=overlappingRing&&Boolean.getBoolean("calcite.referenceSharedStockRings");
+        final CountDownLatch firstStages=new CountDownLatch(sharedOverlap?1:2);
+        TicketedStockChunks live;
+        final AtomicBoolean firstRingProducer=new AtomicBoolean(true);
         final AtomicInteger starts=new AtomicInteger(),ends=new AtomicInteger(),finishes=new AtomicInteger(),finished=new AtomicInteger();
         final GenerationCpuRoom room=new GenerationCpuRoom(
                 new GenerationCpuRoom.Meter(()->GenerationCpuRoom.Limit.NONE,()->-1),this::clock,n->{throw new AssertionError("unexpected wait");});
@@ -185,8 +197,20 @@ public final class StockStructuredScheduleWorkersTest {
                     if(generation){
                         starts.incrementAndGet();var p=first.get();
                         if(p!=null&&ADMITTED.contains(p)){first.remove();firstStages.countDown();
-                            try{check(firstStages.await(90,TimeUnit.SECONDS),"generation overlap timeout");}
-                            catch(InterruptedException e){Thread.currentThread().interrupt();throw new AssertionError(e);}
+                            if(sharedOverlap){
+                                // The consumer waits without staging or a worker.
+                                // Keep the issued real search pending until both
+                                // actual cohorts own its dependency (not a second search).
+                                if(firstRingProducer.getAndSet(false)){
+                                    long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(90);
+                                    while(live.sharedStockRingStats().references()<2&&System.nanoTime()<end)
+                                        java.util.concurrent.locks.LockSupport.parkNanos(100_000);
+                                    check(live.sharedStockRingStats().references()==2,"two real ring leases did not overlap");
+                                }
+                            }else{
+                                try{check(firstStages.await(90,TimeUnit.SECONDS),"generation overlap timeout");}
+                                catch(InterruptedException e){Thread.currentThread().interrupt();throw new AssertionError(e);}
+                            }
                         }
                     }else finishes.incrementAndGet();
                 }else if(f.getMethodName().equals("stageFinished")){

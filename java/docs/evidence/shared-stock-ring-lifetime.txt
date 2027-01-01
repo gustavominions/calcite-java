@@ -1,0 +1,1 @@
+native ring 0/1 positions and leaf exact; issued/unissued and waiter withdrawals, fault, retired and foreign source, four refused receipts; Stats[leases=0, entries=0, references=0, inFlight=0, producers=5, reused=2, mismatched=1, withdrawn=3, canceledBeforeIssue=5, faults=1]
