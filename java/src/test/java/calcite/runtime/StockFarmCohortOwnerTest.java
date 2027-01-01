@@ -17,24 +17,35 @@ public final class StockFarmCohortOwnerTest {
     private static final ChunkPos COL=new ChunkPos(0,0);
     private static final List<String> SPECIES=List.of("cow","mooshroom","pig","chicken","sheep");
     private static final List<List<String>> COHORTS=List.of(List.of("pig","pig"),List.of("cow","sheep"),
-            SPECIES,List.of("chicken","mooshroom","pig"));
+            SPECIES,List.of("chicken","mooshroom","pig"),List.of("cow","sheep"),
+            SPECIES,List.of("chicken","mooshroom","pig"),SPECIES,List.of("pig","cow"),SPECIES);
     private static UUID uuid(int slot){return new UUID(3171,80+slot);}
     private static void eq(Object a,Object b,String note){if(!Objects.equals(a,b))throw new AssertionError(note+": "+a+" != "+b);}
     private static ListTag vec(Vec3 v){return new ListTag(6,List.of(new DoubleTag(v.x()),new DoubleTag(v.y()),new DoubleTag(v.z())));}
     private static float health(String species){return species.equals("sheep")?8:species.equals("chicken")?4:10;}
     private static Vec3 initialPos(int profile,int slot){
-        if(profile<=1)return new Vec3(slot==0?4.5:11.5,64,8.5);
-        if(profile==2)return switch(slot){
+        if(profile==8)return new Vec3(slot==0?5.5:8.3,64,8.5);
+        if(profile<=1||profile==4)return new Vec3(slot==0?4.5:11.5,64,8.5);
+        if(profile==2||profile==5||profile==7||profile==9)return switch(slot){
             case 0->new Vec3(3.5,64,3.5);case 1->new Vec3(12.5,64,3.5);
             case 2->new Vec3(3.5,64,12.5);case 3->new Vec3(12.5,64,12.5);default->new Vec3(8,64,8);
         };
         return switch(slot){case 0->new Vec3(4.5,64,4.5);case 1->new Vec3(11.5,64,4.5);default->new Vec3(8.5,64,12.5);};
     }
+    private static int initialAge(int profile,int slot){return switch(profile){
+        case 4 -> slot==0?-5:0;
+        case 5 -> slot==0||slot==4?-6000:slot==2?-7:0;
+        case 6 -> slot==0?-5:slot==1?-10:0;
+        case 7 -> slot==0||slot==3?-5:slot==1||slot==4?-6000:-7;
+        case 8 -> slot==0?-1:0;
+        case 9 -> slot==0?-6000:slot==4?-1247:slot==2?-7:0;
+        default -> 0;
+    };}
     private static CompoundTag initial(int profile,int slot){
         String species=COHORTS.get(profile).get(slot);
         var f=new LinkedHashMap<String,Tag>();f.put("id",new StringTag("minecraft:"+species));f.put("UUID",LiveItemEntities.uuidTag(uuid(slot)));
         f.put("Pos",vec(initialPos(profile,slot)));f.put("Motion",vec(new Vec3(0,-.08,0)));f.put("Rotation",new ListTag(5,List.of(new FloatTag(0),new FloatTag(0))));
-        f.put("OnGround",new ByteTag((byte)1));f.put("Health",new FloatTag(health(species)));f.put("Age",new IntTag(0));
+        f.put("OnGround",new ByteTag((byte)1));f.put("Health",new FloatTag(health(species)));f.put("Age",new IntTag(initialAge(profile,slot)));
         f.put("ForcedAge",new IntTag(0));f.put("InLove",new IntTag(0));f.put("DeathTime",new ShortTag((short)0));f.put("HurtTime",new ShortTag((short)0));
         f.put("Fire",new ShortTag((short)0));f.put("Air",new ShortTag((short)300));f.put("PortalCooldown",new IntTag(0));
         f.put("Invulnerable",new ByteTag((byte)0));f.put("fall_distance",new DoubleTag(0));f.put("AbsorptionAmount",new FloatTag(0));
@@ -88,6 +99,7 @@ public final class StockFarmCohortOwnerTest {
 
 
     private static StockPigStroll.State state(LiveItemEntities o,String species,UUID id){
+        var young=o.nativeFollowParent(id);if(young!=null)return young.stroll();
         return switch(species){
             case "chicken" -> {var v=o.nativeChickenTravel(id);yield v==null?null:v.stroll();}
             case "sheep" -> {var v=o.nativeSheepTravel(id);yield v==null?null:v.stroll();}
@@ -100,12 +112,14 @@ public final class StockFarmCohortOwnerTest {
     private static CompoundTag find(List<CompoundTag> rows,int slot){
         return rows.stream().filter(row->LiveItemEntities.uuidTag(uuid(slot)).equals(row.children().get("UUID"))).findFirst().orElseThrow();
     }
-    private static calcite.game.Aabb body(String species,Vec3 p){
-        double w=species.equals("chicken")?.4F:.9F,h=species.equals("chicken")?.7F:species.equals("pig")?.9F:species.equals("sheep")?1.3F:1.4F;
+    private static calcite.game.Aabb body(String species,Vec3 p){return body(species,p,false);}
+    private static calcite.game.Aabb body(String species,Vec3 p,boolean baby){
+        double w=species.equals("chicken")?(baby?.3F:.4F):baby?.45F:.9F;
+        double h=switch(species){case "chicken"->baby?.4F:.7F;case "pig"->baby?.45F:.9F;case "sheep"->baby?.65F:1.3F;default->baby?.7F:1.4F;};
         return new calcite.game.Aabb(p.x()-w/2,p.y(),p.z()-w/2,p.x()+w/2,p.y()+h,p.z()+w/2);
     }
     private static final class Stats{
-        int frames,orderCuts,concurrentSounds,concurrentEvents,cold,motions,meals,starts,steps,sounds,withdrawals;
+        int frames,orderCuts,concurrentSounds,concurrentEvents,cold,motions,meals,starts,steps,sounds,withdrawals,grown,young,growthGuards;
         final int[] bySpecies=new int[SPECIES.size()];
     }
     private static void run(TicketedStockLevel level,Path root,List<String[]> rows,boolean selected,Stats stats)throws Exception{
@@ -134,8 +148,36 @@ public final class StockFarmCohortOwnerTest {
                 eq(old[j].entity(),nativeId,note+" exact native scheduled order slot "+j);expectedReads.add(old[j].position());
             }
             reads.clear();sounds.clear();posts.clear();
+            int blockedGrowth=profile==8&&t==1?0:profile==9&&t==47?4:-1;
+            if(blockedGrowth>=0){
+                int oldAge=((IntTag)find(previous,blockedGrowth).children().get("Age")).value();
+                eq(oldAge,profile==8?-1:-1201,note+" actual native growth boundary input");
+            }
             o.tick(List.of(COL),Map.of(COL,1L),t,2);o.flush(t,()->{});
             previous=new ItemEntityAnvil(root).read(COL).entities();eq(previous.size(),count,note+" no co-resident admission");
+            if(blockedGrowth>=0){
+                var nativeGrown=rows.get(at+blockedGrowth);
+                eq(Integer.parseInt(nativeGrown[22]),0,note+" actual native adult transition");
+                if(profile==8){
+                    var q=old[0].position();var peer=body(species.get(1),old[1].position(),false);
+                    var before=LiveItemEntities.dryCarryShell(body(species.getFirst(),q,true)).inflate(0,1,0);
+                    var after=LiveItemEntities.dryCarryShell(body(species.getFirst(),q,false)).inflate(0,1,0);
+                    eq(before.intersects(peer),false,note+" baby shell remains disjoint");
+                    eq(after.intersects(peer),true,note+" adult growth would reach the unowned peer shell");
+                }else{
+                    eq(Integer.parseInt(nativeGrown[31]),2,note+" actual native meal cut");
+                    var event=rows.get(at+count+1);eq(event[0],"E",note+" native events");
+                    eq(event[7],"minecraft:eat",note+" actual native late meal growth boundary");
+                }
+                for(int j=0;j<blockedGrowth;j++){
+                    var nativeBefore=rows.get(at+j);
+                    eq(view(o,j).position(),new Vec3(value(nativeBefore[9]),value(nativeBefore[10]),value(nativeBefore[11])),note+" earlier completed native body");
+                    eq(o.bodyRandomState(uuid(j)).orElseThrow().seed(),num(nativeBefore[20]),note+" earlier completed native RNG");
+                }
+                for(int j=blockedGrowth;j<count;j++)eq(state(o,species.get(j),uuid(j)),null,note+" original growth fence");
+                eq(o.loadedColumns(),holders,note+" no new holders");
+                stats.growthGuards++;break;
+            }
             int blocked=profile==0&&startId==41&&t==33?0:profile==1&&startId==167&&t==49?1:-1;
             if(blocked>=0){
                 // Actual native approach reaches the existing peer shell
@@ -176,9 +218,13 @@ public final class StockFarmCohortOwnerTest {
                 var look=lower.look();eq(look!=null,Boolean.parseBoolean(n[35]),note+" native LookAround");
                 if(look!=null){eq(look.time(),Integer.parseInt(n[36]),note+" look clock");
                     eq(raw(look.relX()),num(n[37]),note+" look x");eq(raw(look.relZ()),num(n[38]),note+" look z");}
+                var parent=o.nativeFollowParent(who);
+                if(parent!=null){
+                    eq(parent.parent(),null,note+" independent mixed-age parent target");eq(parent.requests(),0L,note+" no invented parent route");
+                }
                 if(name.equals("sheep")){
-                    var eat=o.nativeSheepTravel(who);eq(eat.running(),Boolean.parseBoolean(n[30]),note+" EatBlock active");
-                    eq(eat.remaining(),Integer.parseInt(n[31]),note+" EatBlock timer");
+                    var eat=o.nativeSheepEat(who);eq(parent!=null?parent.eating():eat.running(),Boolean.parseBoolean(n[30]),note+" EatBlock active");
+                    eq(parent!=null?parent.eatRemaining():eat.remaining(),Integer.parseInt(n[31]),note+" EatBlock timer");
                     eq(live.grazing()-old[j].grazing(),Long.parseLong(n[32]),note+" event 10");stats.starts+=Integer.parseInt(n[32]);
                     eq(live.sheared(),Boolean.parseBoolean(n[33]),note+" wool");
                 }
@@ -187,18 +233,20 @@ public final class StockFarmCohortOwnerTest {
                 eq(saved.get("fall_distance"),new DoubleTag(value(n[19])),note+" native physical fall");
                 eq(saved.get("Rotation"),new ListTag(5,List.of(new FloatTag(live.yaw()),new FloatTag(live.pitch()))),note+" physical rotation");
                 eq(saved.get("Health"),new FloatTag(health(name)),note+" health");
-                eq(saved.get("Age"),new IntTag(Integer.parseInt(n[22])),note+" physical age");eq(saved.get("InLove"),new IntTag(Integer.parseInt(n[23])),note+" no love");
+                eq(saved.get("Age"),new IntTag(Integer.parseInt(n[22])),note+" physical age");eq(live.baby(),Integer.parseInt(n[22])<0,note+" native age/size");eq(saved.get("InLove"),new IntTag(Integer.parseInt(n[23])),note+" no love");
                 if(name.equals("sheep"))eq(saved.get("Sheared"),new ByteTag((byte)(live.sheared()?1:0)),note+" physical wool");
                 if(name.equals("chicken"))eq(saved.get("EggLayTime"),new IntTag(Integer.parseInt(n[34])),note+" physical egg timer");
                 // Observe the exact existing peer shell at this actual
                 // ordered cut, using earlier post-turn and later pre-turn
                 // positions. It must remain disjoint for every body.
-                var q=old[j].position();var shell=LiveItemEntities.dryCarryShell(body(name,q)
+                var q=old[j].position();boolean grew=old[j].baby()&&!live.baby();
+                var shell=LiveItemEntities.dryCarryShell(body(name,q,old[j].baby()&&!grew)
                         .sweep(p.x()-q.x(),p.y()-q.y(),p.z()-q.z())).inflate(0,1,0);
                 for(int k=0;k<count;k++)if(k!=j){
-                    String peer=species.get(k);var pp=k<j?view(o,k).position():old[k].position();
-                    eq(shell.intersects(body(peer,pp)),false,note+" disjoint actual peer "+j+"/"+k);
+                    String peer=species.get(k);var current=k<j?view(o,k):old[k];var pp=current.position();
+                    eq(shell.intersects(body(peer,pp,current.baby())),false,note+" disjoint actual peer "+j+"/"+k);
                 }
+                if(grew)stats.grown++;if(live.baby())stats.young++;
                 if(!p.equals(q))stats.motions++;
                 stats.frames++;stats.bySpecies[SPECIES.indexOf(name)]++;
             }
@@ -265,7 +313,9 @@ public final class StockFarmCohortOwnerTest {
     }
     public static void main(String...args)throws Exception{
         var cases=new LinkedHashMap<String,List<String[]>>();
-        try(var in=Objects.requireNonNull(StockFarmCohortOwnerTest.class.getResourceAsStream("stock-farm-cohort-source.tsv"))){
+        boolean mixed=args.length>0&&(args[0].equals("mixed-age")||args[0].matches("[4-9]/.*"));
+        String source=mixed?"stock-farm-mixed-cohort-source.tsv":"stock-farm-cohort-source.tsv";
+        try(var in=Objects.requireNonNull(StockFarmCohortOwnerTest.class.getResourceAsStream(source))){
             for(String line:new String(in.readAllBytes(),java.nio.charset.StandardCharsets.US_ASCII).lines().toList()){
                 var s=line.split(" ");cases.computeIfAbsent(String.join("/",Arrays.copyOfRange(s,1,5)),ignored->new ArrayList<>()).add(s);
             }
@@ -286,10 +336,27 @@ public final class StockFarmCohortOwnerTest {
                 for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++){var c=new ChunkPos(x,z);level.startWork(c,true);level.startWork(c,false);}
                 level.settleBetweenTicks();
                 for(var e:cases.entrySet()){
-                    if(args.length>0&&!e.getKey().startsWith(args[0]))continue;
+                    if(args.length>0&&!args[0].equals("mixed-age")&&!e.getKey().startsWith(args[0]))continue;
                     for(boolean selected:new boolean[]{false,true})run(level,root.resolve(e.getKey().replace('/','-')+"-"+selected),e.getValue(),selected,stats);
                 }
                 if(args.length==0)guardControls(level,root.resolve("guard-controls"));
+                if(args.length>0&&args[0].equals("mixed-age")){
+                    // A real compatible active adult is NOT an
+                    // independent mixed-age peer. Keep the previous
+                    // still-parent/other exact source boundary.
+                    var first=new LinkedHashMap<>(initial(4,0).children());first.put("Age",new IntTag(-6000));
+                    var second=new LinkedHashMap<>(first);second.put("UUID",LiveItemEntities.uuidTag(uuid(1)));second.put("Age",new IntTag(0));
+                    second.put("Pos",vec(new Vec3(11.5,64,8.5)));
+                    var disk=new ItemEntityAnvil(root.resolve("compatible-active-kin"));
+                    disk.initializeIfAbsent(COL,List.of(new CompoundTag(first),new CompoundTag(second)),0,()->{});
+                    var o=owner(level,disk,new AtomicInteger(0),new RegionCounters.Seeds(1785L,0),true,
+                            new ArrayList<>(),new ArrayList<>(),false,null);var held=o.loadedColumns();
+                    o.tick(List.of(COL),Map.of(COL,1L),1,2);o.flush(1,()->{});
+                    eq(state(o,"cow",uuid(0)),null,"active kin FollowParent remains outside mixed cohort");
+                    eq(state(o,"cow",uuid(1)),null,"active kin counterpart remains outside mixed cohort");
+                    eq(disk.read(COL).entities().size(),2,"actual admitted kin retained");eq(o.loadedColumns(),held,"kin holder fence");
+                    o.unload(COL);
+                }
             }
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
         if(args.length==0){
@@ -298,9 +365,17 @@ public final class StockFarmCohortOwnerTest {
             eq(stats.withdrawals,4,"actual ordered shell refusals");
             if(stats.meals==0||stats.motions==0||stats.concurrentSounds==0)throw new AssertionError("missing real meals/motion/ordered multiple sounds");
         }
+        if(args.length>0&&args[0].equals("mixed-age")){
+            eq(cases.size(),10,"actual native mixed and guard cases");
+            eq(stats.frames,4060,"all accepted mixed body frames");eq(stats.orderCuts,526,"complete mixed observed turn orders");
+            eq(stats.cold,28,"mixed physical cold reopens");eq(stats.growthGuards,4,"actual grown-shell and late meal guards");
+            eq(stats.grown,30,"native natural size changes");
+            if(stats.meals==0||stats.young==0||stats.concurrentSounds==0)throw new AssertionError("missing young body/EAT/order coverage");
+        }
         System.out.println("stock farm cohort "+stats.frames+" physical body frames "+Arrays.toString(stats.bySpecies)+", "+stats.orderCuts+" observed ordered cuts, "+
                 stats.cold+" cold cohort reopens, "+stats.motions+" moves, "+stats.steps+" steps, "+stats.starts+" EatBlock starts, "+stats.meals+" meals, "+stats.sounds+
-                " sounds; "+stats.concurrentSounds+" multiple-sound and "+stats.concurrentEvents+" multiple-event turns; "+stats.withdrawals+" actual peer-shell withdrawals");
+                " sounds; "+stats.concurrentSounds+" multiple-sound and "+stats.concurrentEvents+" multiple-event turns; "+stats.withdrawals+" actual peer-shell withdrawals, "+stats.grown+" natural growth cuts, "+stats.young+" still-young frames, "+stats.growthGuards+" actual growth-boundary refusals");
+        if(args.length==0)main("mixed-age");
     }
 }
 

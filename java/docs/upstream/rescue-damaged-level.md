@@ -130,3 +130,60 @@ is eligible. Initial identity, mandatory checkpoint/metadata-base
 publication, incompatible target, journal ambiguity and recovery
 validation remain strict; no time/size-only identity or provider path
 is added.
+
+
+## Exact hash history across a native time-named successor (D2654)
+
+A CAL-3121 saver whose actual physical level cannot be read may emit
+`level-sha256=` together with `level-time=<milliseconds> <size>`.
+Native `recover_with` treats either kind of nonempty name as a **new
+saver boundary**, not an unnamed merge. It drops obsolete older saver
+names, retaining the preceding actual pending level body's hash.
+The Java frame reader had discarded the time-name line entirely, so
+the planner mistook a newer time-named saver for an unnamed merge and
+could authorize an obsolete backup by the earlier header hash.
+
+The ordinary format-2 codec now retains the optional native field and
+round-trips its bytes. The saver identity planner follows that boundary,
+clearing the stale saver hashes while retaining the last exact pending
+level body and later exact level records. It **does not** admit recovery
+from time/size alone: a history lacking any exact current/previous
+level body is refused even where the native timestamp and extent
+match. Genuinely unnamed merges, exact named headers and independently
+proved entity histories retain the old semantics. No production header
+writer selects an unreadable level by time/size. No new player, provider
+or target-file authority, backup deletion or guessed seed.
+
+`tools/reference/rescue_time_named_saver_history.calx` was compiled with
+native 0a95712650ed9/ff3db0faa923. The fixture first obtains exact
+physical Java stock-clock level and command-storage save images. Native
+`Journal.open/add/close` creates the first saver with a hash; after an
+actual POSIX denied read of a later physical level, a second real saver
+writes a time-and-size header. Six complete native journal files
+(3,109 bytes) across three histories are retained in the Java fixture,
+including a preceding known level, a later known level, and a history
+with neither. Native recovery exercises 27 current/missing/damaged
+primary variants: nine obsolete hashes refused, nine actual
+known-record sources accepted, nine time-only identities accepted
+there but deliberately refused here. The exact native journal fixture
+SHA-256 is
+`45bec9991de6496267ff5aa577c0ad57f834a07d6c0b8da51fbb5d0e96a1232e`;
+native result stdout SHA-256
+`a38edf08dfd2af613be1cc6a87d52071357e7d028e154a4c702ad6a5a3b7009c`.
+
+`RescueTimeNamedSaverHistoryTest` consumes those exact native log
+bytes, verifies header framing and actual original journal bodies
+against a fresh physical Java stock save, then runs nine current,
+previous-only and structurally damaged current-level cold recoveries
+from exact pending or later record hashes, including two private
+copies. Exact original backups retain bytes, inode and timestamp;
+unrelated physical region data is unchanged, original journals and
+damaged before-images are retained. Eighteen obsolete or time-only
+current/previous/damaged cases refuse both private preview and ordinary
+startup without changing their source files or logs. An actual halted
+marked JVM after level publication but before the following command
+file resumes the same exact recovery on the next startup. The original
+prepatch preview incorrectly accepted an obsolete native earlier-level
+hash in the history without any level record, despite its newer real
+time-named header. Time/size-only identity and general provider/mixed
+timed-recovery histories remain unadmitted; #1751 is still partial.

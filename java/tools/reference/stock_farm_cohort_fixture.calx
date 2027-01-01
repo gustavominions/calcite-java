@@ -189,11 +189,11 @@ impl Wearing for Sizes {
     }
 }
 
-fn row(species:String,slot:i32,x:f64,z:f64)->JavaHashMap<String,Tag>{
+fn row(species:String,slot:i32,x:f64,z:f64,age:i32)->JavaHashMap<String,Tag>{
     let Tag.Compound(data)=parse(String(#"{id:"minecraft:cow",Pos:[8.5d,64.0d,8.5d],Motion:[0.0d,-0.08d,0.0d],Rotation:[0.0f,0.0f],Fire:0s,Air:300s,OnGround:1b,Invulnerable:0b,PortalCooldown:0,fall_distance:0.0d,Health:10.0f,DeathTime:0s,HurtTime:0s,AbsorptionAmount:0.0f,current_impulse_context_reset_grace_time:0,CanPickUpLoot:0b,PersistenceRequired:1b,LeftHanded:0b,Age:0,ForcedAge:0,InLove:0}"#))! else panic("tag")
     var r=data.copy();r.insert(String("UUID"),uuid_tag((3171i64,80i64+i64(slot))))
     r.insert(String("id"),Tag.Str("minecraft:{species}"))
-    r.insert(String("Pos"),Tag.List([Tag.Double(x),Tag.Double(64.0),Tag.Double(z)]))
+    r.insert(String("Pos"),Tag.List([Tag.Double(x),Tag.Double(64.0),Tag.Double(z)]));r.insert(String("Age"),Tag.Int(age))
     if species=="chicken"{r.insert(String("Health"),Tag.Float(4.0f32));r.insert(String("EggLayTime"),Tag.Int(9000));r.insert(String("IsChickenJockey"),Tag.Byte(0i8))}
     if species=="sheep"{r.insert(String("Health"),Tag.Float(8.0f32));r.insert(String("Sheared"),Tag.Byte(1i8));r.insert(String("Color"),Tag.Byte(5i8))}
     if species=="mooshroom"{r.insert(String("Type"),Tag.Str(String("brown")))}
@@ -203,17 +203,24 @@ pub fn main(){
     let f=facts();let m=MovementStates.new(f);let t=BodyFacts.new(f);let lf=LivingFacts.new(f);let mf=MobFacts.vanilla(4,[1],[2])
     let grass=f.default_state(f.block_named(String("minecraft:grass_block"))!)
     let argv=args();let profile=i32.parse(argv[0])!;let start_id=i32.parse(argv[1])!;let base=i64.parse(argv[2])!;let cold=i32.parse(argv[3])!;let length=i32.parse(argv[4])!
-    let species: List<str>=if profile==0{["pig","pig"]}else if profile==1{["cow","sheep"]}else if profile==2{["cow","mooshroom","pig","chicken","sheep"]}else{["chicken","mooshroom","pig"]}
+    let species: List<str>=if profile==0{["pig","pig"]}else if profile==1{["cow","sheep"]}else if profile==2 or profile==5 or profile==7 or profile==9{["cow","mooshroom","pig","chicken","sheep"]}else if profile==4{["cow","sheep"]}else if profile==8{["pig","cow"]}else{["chicken","mooshroom","pig"]}
     let count=i32.wrap(species.len());var es=Entities.new();var seeds=Seeds{base:some(base)};es.mob_drops=false;es.mob_griefing=false
     var lines=List<Entry>();var id=start_id
     for j in 0..count{
         var kind=0u32
         let name=species[usize.wrap(j)]
         for (i,entry) in builtin_entries(7).enumerate(){if entry==name{kind=u32.wrap(i);break}}
-        let (x,z)=if profile==0 or profile==1{(if j==0{4.5}else{11.5},8.5)}
-            else if profile==2{if j==0{(3.5,3.5)}else if j==1{(12.5,3.5)}else if j==2{(3.5,12.5)}else if j==3{(12.5,12.5)}else{(8.0,8.0)}}
+        let (x,z)=if profile==8{(if j==0{5.5}else{8.3},8.5)}else if profile==0 or profile==1 or profile==4{(if j==0{4.5}else{11.5},8.5)}
+            else if profile==2 or profile==5 or profile==7 or profile==9{if j==0{(3.5,3.5)}else if j==1{(12.5,3.5)}else if j==2{(3.5,12.5)}else if j==3{(12.5,12.5)}else{(8.0,8.0)}}
             else{if j==0{(4.5,4.5)}else if j==1{(11.5,4.5)}else{(8.5,12.5)}}
-        es.add_mob(Mob.loaded(lf,mf,kind,id+j,seeds.take(id+j,0u64),row(String(name),j,x,z),mut lines)!)
+        let age=if profile==8 and j==0{-1}
+            else if profile==4 and j==0{-5}
+            else if profile==9{if j==0{-6000}else if j==4{-1247}else if j==2{-7}else{0}}
+            else if profile==5{if j==0 or j==4{-6000}else if j==2{-7}else{0}}
+            else if profile==6{if j==0{-5}else if j==1{-10}else{0}}
+            else if profile==7{if j==0 or j==3{-5}else if j==1 or j==4{-6000}else{-7}}
+            else{0}
+        es.add_mob(Mob.loaded(lf,mf,kind,id+j,seeds.take(id+j,0u64),row(String(name),j,x,z,age),mut lines)!)
         es.tick_again(id+j,0u64)
     }
     for turn in 1..=length{

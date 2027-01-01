@@ -25,9 +25,11 @@ support, event/receiver and no-audience proofs still apply.
 The existing independent late age, wool, egg, ambient and
 Navigation clocks are unchanged; no combined RNG or new tick order.
 
-Only the existing ordinary age-zero grounded/y-fixed, no-gravity
-modification, no-love, no-cooldown, no-player, no damaged/other
-body cohort is proved. No loot pickup, other live item/orb/projectile
+For the all-adult receipt, only the existing ordinary age-zero
+grounded/y-fixed, no-gravity modification, no-love, no-cooldown,
+no-player, no damaged/other body cohort is proved. The distinct
+species mixed-age receipt below adds the exact existing young
+body lifetime within those same passive boundaries. No loot pickup, other live item/orb/projectile
 actors, opaque sidecar, foreign/unknown shape, griefing sheep,
 pushed body, riding, active kin, egg lay, birth, new admission,
 cross-column movement/holder or region authority is added.
@@ -103,3 +105,93 @@ mobGriefing. Prior singleton, grounded Breed, FollowParent,
 isolated lamb growth, cooldown and ResidentTurns suites pass.
 This closes this ordinary disjoint same-column owner only,
 not a broad #1785, gameplay or whole-server performance claim.
+
+
+## Distinct species mixed-age passive cohort
+
+The actual native `FollowParentGoal` has no control flags and
+keeps its own seed, selector and Navigation lifetime in a young
+ordinary body. It searches its own native compatible kin, not
+the other active farm species nearby. The previously exact young
+owner allowed an isolated body or its separately proved still
+same-species adults, but retired among independent active farm
+bodies even where the shared disjoint cohort receipt held.
+The adult shared cohort also rejected those already admitted
+precise young bodies.
+
+The same closed active cohort may now include young existing
+bodies with their actual precise `StockFollowParent` owner, only
+one body per species, so there is no compatible parent before or
+after natural maturation. An active, retained or previously
+requested parent path is not repurposed. Every member's current
+source receipt, same FULL/height, disjoint swept peer shell,
+headless/neutral floor, path, source-read and other existing
+guard is required. Matured bodies keep their exact young-owner
+history until their existing cold constructor selects ordinary
+adult movement. No new parent/kin authority, player, body type,
+item, birth, terrain or push owner is added.
+
+A natural crossing of age -1 to zero occurs after travel and
+before the native push search. On the actual candidate turn, the
+grown body's wider neutral sweep and collider/growth search must
+fit the same already-read FULL and remain disjoint from current
+peers. Its existing residentGrowth room result must be the same
+supported feet and its neutral floor endpoint must agree with
+the actual smaller-body endpoint. These are read-only candidate
+proofs; only the original young travel receipt is accepted.
+The original late AnimalGrowth/Chicken egg clock owner then
+settles the growth, retaining actual age and body RNG. A meal
+that would grow a lamb in a group (including a meal leaving age
+-1 before late maturation) still refuses; the separate single
+lamb meal owner remains unchanged.
+
+Native `0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0`,
+compiler `ff3db0faa92327a95489169732761d34c24ce9a7`, release
+x86-64-v3. The existing cohort fixture now also emits:
+
+```
+4 9 1785 0 60
+4 7 1785 16 60
+5 15 1785 0 60
+5 25 1785 16 60
+6 7 1785 0 60
+6 99 1785 16 60
+7 15 1785 0 60
+7 25 1785 16 60
+8 1 1785 0 1
+9 15 1785 0 47
+```
+
+2,037 source body rows / 528 actual native order cuts, including
+the two final actual refused growth boundaries. TSV SHA-256
+`3dd6a21233bc750d9453af8ef0c1d1c655572f6f5ac66974839cb6d6c28a58e2`.
+The final checked fixture regenerates these bytes and the prior
+adult TSV byte-for-byte. Baseline `6e3a03d` withdraws the first
+actual young cohort frame.
+
+**4,060 exact physical Java source body frames** across both
+constructors, 812 per species, 1,304 still-young frames,
+30 natural size crossings, 526 directly observed exact native
+and Java current body order cuts, 28 physical cold cohort
+reopens, 626 moves, 24 STEP events, 14 EatBlock starts, eight
+actual meals, 70 ordered sounds including four multiple-sound
+turns. Compare the actual raw per-body position, motion, fall,
+ground/head/body orientation, RNG, no-action and retained
+selector/LookAround/path state, absence of parent requests,
+physical age/wool/chicken egg timers, source sounds/events and
+the current pre-/post-turn peer shells.
+
+Two actual native guard routes exercise growth-specific
+withdrawal on both constructors: at tick 1 the still baby shell
+is disjoint while the grown shell reaches its current peer; at
+tick 47 a sheep's age -1201 meal produces age -1 then the
+late grown body, while the earlier independent co-residents'
+actual native positions and seeds already agree. Four actual
+growth-boundary refusals; no post-withdrawal body counted.
+A distinct physical active compatible cow kin control retains
+the previous unsupported active-parent boundary. The older
+3,520 adult cohort, 4,026 shared farm, 1,200 chicken, 2,378 sheep,
+1,140 Breed, 2,192 FollowParent, 640 isolated lamb and 2,400
+cooldown frames and ResidentTurns suite all pass. This is an
+ordinary passive source-lifetime owner, not complete #1785 or
+whole-server parity/performance.

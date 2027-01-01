@@ -1,0 +1,108 @@
+/// Actual native CAL-3121 later saver header under a held level.dat.
+module test.rescue_time_named_saver_history
+import server.log.{Entry}
+import storage.rescue.{Journal,JournalSetup,Recovery,journal_files,read_journal,recover}
+import test.support.kept_file.{keep,let_go,can_be_kept}
+import std.env.{args}
+import std.fs.{copy_dir_all,exists,make_dir_all,read,remove_dir_all,set_modified,temp_dir,write}
+import std.time.{Timestamp}
+import std.path.{join,file_name}
+import java.uuid.{Uuid}
+import std.bytes.{hex}
+import std.hash.{sha256}
+const KEY:str="data/fixture/command_storage.dat"
+const NAMED:i64=123456
+fn setup(root:String)->JournalSetup{
+    return JournalSetup{folder:join(root,"rescue"),level:String("world"),max_bytes:16<<20,id:String("0011"),started_ms:5,prefix:String("journal")}
+}
+fn source(input:String,kind:str,root:String){
+    let world=join(root.copy(),"world")
+    make_dir_all(join(world.copy(),"data/fixture"))!
+    let levels=[read(join(input.copy(),"level-0.dat"))!,read(join(input.copy(),"level-1.dat"))!,
+                read(join(input.copy(),"level-2.dat"))!,read(join(input.copy(),"level-3.dat"))!]
+    let commands=[read(join(input.copy(),"command-0.dat"))!,read(join(input.copy(),"command-1.dat"))!,read(join(input.copy(),"command-2.dat"))!]
+    let level=join(world.copy(),"level.dat")
+    write(level.copy(),levels[0].copy())!
+    var lines=List<Entry>()
+    var first=Journal.open(setup(root.copy()),world.copy(),mut lines)
+    var entries=List<(String,u64,List<u8>)>()
+    let prior=kind!="no-prior"
+    let later=kind=="with-level"
+    if prior{entries.push((String("level.dat"),10u64,levels[1].copy()))}
+    entries.push((String(KEY),10u64,commands[1].copy()))
+    first.add(10,entries,mut lines)
+    assert(lines.is_empty() and first.active(),"first exact native saver")
+    first.close()
+    // A second actual saver sees a later physical level but cannot open
+    // it. Its native named header contains time and size, not a hash.
+    write(level.copy(),levels[2].copy())!
+    set_modified(level.copy(),Timestamp{unix_ms:NAMED})!
+    let held=keep(level)
+    var next=Journal.open(setup(root.copy()),world.copy(),mut lines)
+    entries=[]
+    if later{entries.push((String("level.dat"),20u64,levels[3].copy()))}
+    entries.push((String(KEY),20u64,commands[2].copy()))
+    next.add(20,entries,mut lines)
+    assert(lines.is_empty() and next.active(),"actual later native saver")
+    next.close()
+    let_go(held)
+    let files=journal_files(join(root.copy(),"rescue"),String("journal"));assert(files.len()==2,"two native actual saver journals")
+    let output=join(input.copy(),"native-{kind}")
+    make_dir_all(output.copy())!
+    for i in 0..files.len(){
+        let path=files[i].1.copy()
+        let bytes=read(path.copy())!
+        let header=read_journal(bytes.copy()).header!
+        if i==0{assert(header.level_hash==hex(sha256(levels[0].copy())) and header.level_time.is_empty(),"native earlier exact hash")}
+        else{assert(header.level_hash.is_empty() and header.level_time=="{NAMED} {levels[2].len()}","native actual held level-time")}
+        let name=file_name(path)!
+        write(join(output.copy(),name.copy()),bytes)!
+    }
+    for shape in ["current","backup","damaged"]{
+        for id in 0usize..4usize{
+            if (id==1 and not prior) or (id==3 and not later) {continue}
+            let case=join(root.copy(),"{shape}-{id}")
+            let cworld=join(case.copy(),"world")
+            make_dir_all(join(cworld.copy(),"data/fixture"))!
+            copy_dir_all(join(root.copy(),"rescue"),join(case.copy(),"rescue"))!
+            write(join(cworld.copy(),KEY),commands[0].copy())!
+            let primary=join(cworld.copy(),"level.dat")
+            let backup=join(cworld.copy(),"level.dat_old")
+            if shape=="current"{
+                write(primary.copy(),levels[id].copy())!
+                set_modified(primary.copy(),Timestamp{unix_ms:if id==2{NAMED}else{1000}})!
+            }else{
+                write(backup.copy(),levels[id].copy())!
+                set_modified(backup.copy(),Timestamp{unix_ms:if id==2{NAMED}else{1000}})!
+                if shape=="damaged"{write(primary.copy(),levels[3][..12].copy())!}
+            }
+            lines=[]
+            let recovered=recover(join(case.copy(),"rescue"),cworld.copy(),String("world"),String("2026-12-24_12-00-00"),none,mut lines)
+            if id==0{
+                let Recovery.Refused(why)=recovered else panic("native accepted obsolete saver {kind} {shape}")
+                assert(why.contains("isn't one the journal saw"),"native different refusal")
+                assert(read(join(cworld.copy(),KEY))! == commands[0],"refused native command changed")
+            }else{
+                let Recovery.Done(_)=recovered else panic("native known preceding/time/later source refused {kind} {shape} {id}")
+                assert(read(join(cworld.copy(),KEY))! == commands[2],"native latest command differs")
+                if prior{
+                    assert(read(primary.copy())! == levels[if later{3usize}else{1usize}],"native latest level differs")
+                }else if shape=="backup"{assert(not exists(primary.copy()),"native no pending level was inferred")}
+            }
+            if shape!="current"{assert(read(backup)! == levels[id],"native previous source changed")}
+            println("{kind}\t{shape}\t{id}\t{if id==0{"refused"}else{"accepted"}}")
+            remove_dir_all(case)!
+        }
+    }
+}
+pub fn main(){
+    assert(args().len()==1,"actual Java saver files")
+    let input=args()[0].copy()
+    let root=join(temp_dir()!,"native_timed_saver_history_{Uuid.random().to_string()}")
+    assert(can_be_kept(root.copy()),"native denied read unavailable")
+    for kind in ["with-level","without-level","no-prior"]{
+        let path=join(root.copy(),String(kind));make_dir_all(path.copy())!
+        source(input.copy(),kind,path)
+    }
+    remove_dir_all(root)!
+}

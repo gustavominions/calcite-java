@@ -3083,11 +3083,15 @@ final class LiveResidentMobs {
     }
     StockFollowParent nativeFollowParent(UUID id){var m=mobs.get(id);return m==null?null:m.nativeParent;}
     private boolean tickNativeFollowParent(Mob m,ChunkPos from,LiveItemEntities owner,long gameTime)throws IOException{
-        if(owner==null||ambientSounds==null||m.look==null||!canonicalParentBody(m)||mobs.size()>3
+        if(owner==null||ambientSounds==null||m.look==null||!canonicalParentBody(m)||mobs.size()>5
                 ||!nearbyPlayers.isEmpty()||!players.isEmpty()||!naturalPlayers.isEmpty()||!owner.noSlimeReceivers(m.pos)
                 ||m.panicTicks!=0||m.target!=null||m.mate!=null||m.tempt.player()!=null||m.wanderTarget!=null
                 ||inRain(m)||m.movementEmissionLost)return false;
-        for(var other:mobs.values())if(other!=m&&!ordinaryStillParent(m,other))return false;
+        boolean mixed=mobs.size()>1&&ordinaryFarmCohort(m,from,owner);
+        if(!mixed){
+            if(mobs.size()>3)return false;
+            for(var other:mobs.values())if(other!=m&&!ordinaryStillParent(m,other))return false;
+        }
         var before=m.nativeParent;var swarm=before.stroll();
         if(swarm.fence()!=null&&!world.nativeGroundFollowCurrent(swarm.fence()))return false;
         var parent=before.parent();int recalc=before.recalc();long requests=before.requests();boolean due=false;
@@ -3151,6 +3155,10 @@ final class LiveResidentMobs {
             if(meal==null||meal!=StockSheepEat.Food.NONE&&(world.mobGriefing()
                     ||!owner.noSlimeReceivers(m.pos)))return false;
             boolean grows=meal!=StockSheepEat.Food.NONE&&m.baby()&&m.growth.age()>=-1200;
+            // Group meal growth remains outside the existing single-lamb
+            // receipt, including age -1201 which would grow in the late step.
+            if(mixed&&meal!=StockSheepEat.Food.NONE&&m.baby()&&m.growth.age()>=-1201)return false;
+            boolean lateGrowth=mixed&&m.growth.age()==-1;
             float oldW=(float)m.width(),oldH=(float)m.height();
             float width=oldW,height=oldH;
             if(grows){
@@ -3183,12 +3191,35 @@ final class LiveResidentMobs {
                         ||!from.equals(ChunkPos.containing(shell.maxX(),shell.maxZ())))return false;
             }
             if(!isolatedDryCarry(m,wanted)||!owner.simpleCarryResidents(body,wanted))return false;
+            Vec3 grownEnd=null;
+            if(lateGrowth){
+                // AgeableMob's natural age step happens after travel and
+                // before the native push search. Prove the larger body's
+                // neutral supported footprint and unshifted growth room
+                // against the CURRENT peer roster before any commitment.
+                // The actual smaller-body travel proof follows and is the
+                // sole accepted read/movement receipt.
+                float adultW=(float)m.type.width(),adultH=(float)m.type.height();
+                double half=adultW/2.0;
+                var grown=new Aabb(m.pos.x()-half,m.pos.y(),m.pos.z()-half,m.pos.x()+half,m.pos.y()+adultH,m.pos.z()+half);
+                var shell=LiveItemEntities.dryCarryShell(grown.sweep(wanted.x(),wanted.y(),wanted.z())).inflate(0,1,0);
+                if(!from.equals(ChunkPos.containing(shell.minX(),shell.minZ()))
+                        ||!from.equals(ChunkPos.containing(shell.maxX(),shell.maxZ()))
+                        ||!owner.simpleCarryResidents(grown,wanted))return false;
+                for(var peer:mobs.values())if(peer!=m&&shell.intersects(peer.box()))return false;
+                var adultFloor=world.simpleDryFloorCarry(m.pos,adultW,adultH,wanted,true);
+                if(adultFloor==null||adultFloor.honey()||adultFloor.friction()!=.6F||adultFloor.speed()!=1F
+                        ||!adultFloor.move().onGround())return false;
+                grownEnd=adultFloor.move().position();
+                if(!grownEnd.equals(world.residentGrowth(grownEnd,oldW,oldH,adultW,adultH)))return false;
+            }
             var floor=world.simpleDryFloorCarry(m.pos,width,height,wanted,true);
             if(floor==null||floor.honey()||floor.friction()!=.6F||floor.speed()!=1F)return false;
             // Use the existing native growth room owner; never assume
             // flat support alone guarantees the same unshifted position.
             if(grows&&!m.pos.equals(world.residentGrowth(m.pos,oldW,oldH,width,height)))return false;
             var move=floor.move();var at=move.position();
+            if(lateGrowth&&!at.equals(grownEnd))return false;
             if(!move.onGround()||at.y()!=m.pos.y()||!from.equals(ChunkPos.containing(at.x(),at.z())))return false;
             var actual=new Vec3(at.x()-m.pos.x(),0,at.z()-m.pos.z());
             float distance=m.moveEmissionDistance+(float)(Math.sqrt(wanted.x()*wanted.x()+wanted.z()*wanted.z())*(double).6F);
@@ -3237,7 +3268,7 @@ final class LiveResidentMobs {
         }finally{world.discardNativeResidentReads();}
     }
     StockChickenTravel nativeChickenTravel(UUID id){var m=mobs.get(id);return m==null?null:m.chickenTravel;}
-    /** A small cohort of already admitted ordinary adult farm bodies
+    /** A small cohort of already admitted ordinary farm bodies
      * may retain each private source stream in the existing tick-list
      * order. This proves only one current same-column, same-height
      * stock roster; the actual swept peer exclusion still runs for
@@ -3249,20 +3280,43 @@ final class LiveResidentMobs {
                 ||!owner.simpleVerticalResidents(from)||!owner.noSlimeReceivers(m.pos)
                 ||!owner.views().isEmpty()||!owner.orbViews().isEmpty()||!owner.fireworkViews().isEmpty()
                 ||!owner.snowballViews().isEmpty()||!owner.blazeFireballViews().isEmpty()||!owner.embeddedArrowViews().isEmpty())return false;
+        boolean mixedAge=false;
+        for(var peer:mobs.values())if(peer.nativeParent!=null){mixedAge=true;break;}
+        int speciesSeen=0;
         for(var peer:mobs.values()){
             // A lost receipt, unknown/airborne or other-height body,
             // active kin/target or changing sheep terrain cannot share
             // the closed disjoint grounded cohort. No cooldown peer
             // admission or new roster/phase reconstruction.
             if(!peer.column().equals(from)||peer.pos.y()!=m.pos.y()||!peer.ground||peer.noGravity
-                    ||peer.fallDistance!=0||peer.growth==null||peer.growth.age()!=0
-                    ||!savedAmbientDefault(peer.original.children().get("Age"),new IntTag(0))
+                    ||peer.fallDistance!=0||peer.growth==null
                     ||!savedAmbientDefault(peer.original.children().get("CanPickUpLoot"),new ByteTag((byte)0))
                     ||peer.original.children().containsKey("LoveCause")
                     ||peer.growth.saved().forcedAge()!=0||peer.growth.saved().loveCause()!=null
                     ||peer.target!=null||peer.parent!=null||peer.mate!=null||peer.tempt.player()!=null
                     ||peer.panicTicks!=0||peer.wanderTarget!=null||peer.movementEmissionLost
                     ||peer.farmTempt||peer.farmLookRoster!=null||peer.look==null||inRain(peer))return false;
+            // In a mixed-age active cohort there is no compatible
+            // kin at all, even when another young body matures. Keep
+            // the separate native FollowParent goal/kin owner instead
+            // of guessing a target or sharing another body's path.
+            if(mixedAge){
+                int speciesBit=switch(peer.name){
+                    case "minecraft:cow" -> 1;case "minecraft:mooshroom" -> 2;
+                    case "minecraft:pig" -> 4;case "minecraft:chicken" -> 8;
+                    case "minecraft:sheep" -> 16;default -> 0;
+                };
+                if(speciesBit==0||(speciesSeen&speciesBit)!=0)return false;
+                speciesSeen|=speciesBit;
+            }
+            if(peer.nativeParent!=null){
+                if(!canonicalParentBody(peer)||peer.nativeParent.parent()!=null||peer.nativeParent.requests()!=0||peer.nativeParent.recalc()!=0
+                        ||!(peer.original.children().get("Age") instanceof IntTag young)||young.value()>=0
+                        ||peer.growth.age()<young.value()||peer.growth.age()>0
+                        ||peer.name.equals("minecraft:sheep")&&world.mobGriefing())return false;
+                continue;
+            }
+            if(peer.growth.age()!=0||!savedAmbientDefault(peer.original.children().get("Age"),new IntTag(0)))return false;
             if(peer.chickenTravel!=null){if(!canonicalChickenTravel(peer))return false;}
             else if(peer.sheepTravel!=null){if(!canonicalSheepTravel(peer)||world.mobGriefing())return false;}
             else if(peer.pigStroll!=null){if(!canonicalFarmStroll(peer))return false;}

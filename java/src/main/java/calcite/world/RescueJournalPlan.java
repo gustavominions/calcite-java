@@ -230,16 +230,16 @@ final class RescueJournalPlan {
                 if(mark.equals("rescue-past-"+header.id()+"-all"))allPastMark=mark;
                 else {timedPastMark=mark;timedPlayerBaseLevel=header.levelHash();}
             }
-            if (!header.levelHash().isEmpty()) {
-                if (log.saver()) {
-                    // CAL-3004: a newer saver knows its starting level and the preceding pending write.
-                    // Earlier hashes may name an obsolete backup.
-                    saverKnown.clear();
-                    var prior = latest.get("level.dat");
-                    if (prior != null) saverKnown.add(digest(prior.payload()));
-                    saverKnown.add(header.levelHash());
-                } else known.add(header.levelHash());
-            }
+            if(header.named()&&log.saver()){
+                // D2654/CAL-3121: a later time/size-named saver is not an
+                // unnamed merge. As native recover_with does, forget the
+                // earlier saver names, retaining the exact preceding pending
+                // level write. Time/size itself is NOT content authorization.
+                saverKnown.clear();
+                var prior=latest.get("level.dat");
+                if(prior!=null)saverKnown.add(digest(prior.payload()));
+                if(!header.levelHash().isEmpty())saverKnown.add(header.levelHash());
+            }else if(!header.levelHash().isEmpty())known.add(header.levelHash());
             for (var batch : read.batches()) {
                 if(timedPastMark!=null&&batch.records().stream().anyMatch(row->pairedMetadataKey(row.key()))){
                     // Actual clean-clock saver sometimes writes only level.dat.

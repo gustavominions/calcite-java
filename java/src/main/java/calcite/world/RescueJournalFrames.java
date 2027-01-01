@@ -17,7 +17,14 @@ final class RescueJournalFrames {
 
     private RescueJournalFrames() {}
 
-    record Header(String level, int dataVersion, String id, String levelHash, long startedMs) {}
+    // D2654: retain the native optional name even where this reader cannot
+    // use a time/size witness as exact content identity.
+    record Header(String level, int dataVersion, String id, String levelHash, long startedMs,String levelTime) {
+        Header(String level,int dataVersion,String id,String levelHash,long startedMs){
+            this(level,dataVersion,id,levelHash,startedMs,"");
+        }
+        boolean named(){return !levelHash.isEmpty()||!levelTime.isEmpty();}
+    }
     record Record(int kind, long tick, String key, byte[] payload) {
         Record { payload = payload.clone(); }
         @Override public byte[] payload() { return payload.clone(); }
@@ -34,7 +41,8 @@ final class RescueJournalFrames {
         var payload = utf8("format=" + FORMAT + "\nlevel=" + headerValue(header.level)
                 + "\ndata-version=" + header.dataVersion + "\nid=" + headerValue(header.id)
                 + "\nlevel-sha256=" + headerValue(header.levelHash)
-                + "\nstarted=" + header.startedMs + "\n");
+                + "\nstarted=" + header.startedMs + "\n"
+                + (header.levelTime.isEmpty()?"":"level-time="+headerValue(header.levelTime)+"\n"));
         byte[] first = frame(new Batch(0, 0, List.of(new Record(0, 0, "", payload))));
         return ByteBuffer.allocate(Math.addExact(MAGIC.length, first.length)).put(MAGIC).put(first).array();
     }
@@ -174,7 +182,7 @@ final class RescueJournalFrames {
         String text = utf8(payload, 0, payload.length);
         if (text == null) return null;
 
-        String level = "", id = "", hash = "";
+        String level = "", id = "", hash = "", time = "";
         int format = -1, version = -1;
         long started = 0;
         for (String line : text.split("\n")) {
@@ -187,13 +195,14 @@ final class RescueJournalFrames {
                 case "data-version" -> version = integer(value);
                 case "id" -> id = value;
                 case "level-sha256" -> hash = value;
+                case "level-time" -> time = value;
                 case "started" -> {
                     try { started = decimal(value) ? Long.parseLong(value) : 0; }
                     catch (NumberFormatException e) { started = 0; }
                 }
             }
         }
-        return format == FORMAT ? new Header(level, version, id, hash, started) : null;
+        return format == FORMAT ? new Header(level, version, id, hash, started,time) : null;
     }
 
     private static int integer(String value) {

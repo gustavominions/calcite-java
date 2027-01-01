@@ -13,11 +13,12 @@ final class RescueJournalWriter {
 
     static byte[] start(RescueJournalFrames.Header header) {
         if (header.level().indexOf('\n') >= 0 || header.id().indexOf('\n') >= 0
-                || header.levelHash().indexOf('\n') >= 0)
+                || header.levelHash().indexOf('\n') >= 0 || header.levelTime().indexOf('\n') >= 0)
             throw new IllegalArgumentException("journal header contains a newline");
         String text = "format=2\nlevel=" + header.level() + "\ndata-version=" + header.dataVersion()
                 + "\nid=" + header.id() + "\nlevel-sha256=" + header.levelHash()
-                + "\nstarted=" + header.startedMs() + "\n";
+                + "\nstarted=" + header.startedMs() + "\n"
+                + (header.levelTime().isEmpty()?"":"level-time="+header.levelTime()+"\n");
         byte[] first = frame(0, 0, List.of(new RescueJournalFrames.Record(0, 0, "",
                 text.getBytes(StandardCharsets.UTF_8))));
         byte[] magic = "calcite-rescue\n".getBytes(StandardCharsets.US_ASCII);
