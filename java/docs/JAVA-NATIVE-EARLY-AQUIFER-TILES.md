@@ -1,5 +1,13 @@
 # native bounds before ordinary aquifer tile fill
 
+This document records the original **object-bound** reference lane
+and its failed performance acceptance. The later JFR-driven native
+primitive bound memo is separately measured and enabled for the
+same guarded ordinary stock path; see
+[JAVA-NATIVE-PRIMITIVE-TILE-BOUNDS.md](JAVA-NATIVE-PRIMITIVE-TILE-BOUNDS.md).
+The historical timings below are not measurements of the primitive
+default.
+
 Calx `0a957126` uses `terrain.fill_noise_impl` and `prove`
 after the first 4×8×4 tile fills and retains its actual interpolation
 corner grids. This proves the solid and uniform/sky layers of the

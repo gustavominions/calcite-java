@@ -51,6 +51,7 @@ public final class ClimateRouter {
         private StockCornerGrid.Scope corners;
         private StockAxisFields.Scope axes;
         private StockBulkRoot.Scratch bulkScratch;
+        private StockFiveGrid.BoundMemo earlyBoundMemo;
         private BlendAccess blendAccess;
         private int epoch;
         private final StockFindTop.Source findTopNodes=this::call;
@@ -537,7 +538,8 @@ public final class ClimateRouter {
             begin(context);
             context.corners=new StockCornerGrid.Scope(whole,gridSlots);
             context.axes=axisFields.scope(whole);context.bulk=null;context.fiveGridCorners=true;
-            return StockFiveGrid.earlyFill(fiveGrid,bx,low,bz,height,context::asVolume,out,rows,aq);
+            if(context.earlyBoundMemo==null)context.earlyBoundMemo=new StockFiveGrid.BoundMemo();
+            return StockFiveGrid.earlyFill(fiveGrid,bx,low,bz,height,context::asVolume,out,rows,aq,context.earlyBoundMemo);
         }finally{
             context.corners=previous;context.bulk=previousBox;context.axes=previousAxes;context.fiveGridCorners=previousFiveGrid;
         }

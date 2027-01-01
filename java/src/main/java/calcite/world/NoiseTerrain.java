@@ -136,9 +136,12 @@ public final class NoiseTerrain {
     private final long seed;
     private final int fluid, solid;
     private static final int PART_HEIGHT=192;
-    // Explicit source-reference lane until isolated whole raw-fill timing favors it.
+    // The measured primitive memo early owner is now the selected
+    // ordinary default. The explicit former post-density comparison
+    // still excludes early work unless both are deliberately requested.
     private static final boolean NATIVE_TILE_ROWS=Boolean.getBoolean("calcite.referenceNativeAquiferTiles");
-    private static final boolean NATIVE_EARLY_TILES=Boolean.getBoolean("calcite.referenceNativeEarlyAquiferTiles");
+    private static final boolean NATIVE_EARLY_TILES=Boolean.parseBoolean(System.getProperty(
+            "calcite.referenceNativeEarlyAquiferTiles",NATIVE_TILE_ROWS?"false":"true"));
     private final FillScratch owned;
 
     /** Native SurfaceLevels.fn_density/fn_part: two bounded work buffers, not saved samples.

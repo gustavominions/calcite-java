@@ -107,38 +107,73 @@ final class StockFiveGrid {
     }
 
     record EarlyStats(int solid,int negative,int filled){}
-    // Native sampler_ops.corner_bounds: the aligned 4x8x4 cell's
-    // eight-corner hull is exact f32->f64 without widening. Widen at
-    // the arithmetic operations in sampler.calx, not at raw samples.
-    private record Bound(double lo,double hi){
-        static final Bound UNBOUNDED=new Bound(Double.NEGATIVE_INFINITY,Double.POSITIVE_INFINITY);
-        static Bound widen(double lo,double hi){
-            if(Double.isNaN(lo)||Double.isNaN(hi))return UNBOUNDED;
-            return new Bound(Math.abs(lo)>1e30?Double.NEGATIVE_INFINITY:lo-(Math.abs(lo)*1e-5+1e-6),
-                    Math.abs(hi)>1e30?Double.POSITIVE_INFINITY:hi+(Math.abs(hi)*1e-5+1e-6));
+    // Native FastMemo's data is a contiguous f64 bank, with a low
+    // vector and high vector per live slot. The fixed selected graph
+    // has only four live vector slots; recycle them at last use and
+    // retain scalar inside bounds and one byte of choice state per box.
+    // This bank belongs only to one existing sampling context.
+    static final class BoundMemo{
+        private static final int MAX_BOXES=15*48,MAIN=0,NOODLE=1,PEAK=2,OTHER=3;
+        private static final byte INSIDE=1,OUTSIDE=2,BOTH=3;
+        private int count;
+        private double[] data;
+        private byte[] side;
+        private double insideLo,insideHi;
+        void begin(int boxes,float inside){
+            if(boxes<=0||boxes>MAX_BOXES)throw new IllegalArgumentException("outside stock tile bound memo");
+            count=boxes;
+            int words=boxes*8;
+            if(data==null||data.length<words)data=new double[words];
+            if(side==null||side.length<boxes)side=new byte[boxes];
+            insideLo=lower(inside);insideHi=upper(inside);
         }
-        Bound abs(){
-            if(lo>=0)return this;
-            if(hi<=0)return new Bound(-hi,-lo);
-            return new Bound(0,Math.max(-lo,hi));
+        private int at(int slot,int box){return slot*2*count+box;}
+        double lo(int slot,int box){return data[at(slot,box)];}
+        double hi(int slot,int box){return data[at(slot,box)+count];}
+        void set(int slot,int box,double lo,double hi){
+            int i=at(slot,box);data[i]=lo;data[i+count]=hi;
         }
-        Bound max(Bound b){return new Bound(Math.max(lo,b.lo),Math.max(hi,b.hi));}
-        Bound min(Bound b){return new Bound(Math.min(lo,b.lo),Math.min(hi,b.hi));}
-        Bound add(Bound b){return widen(lo+b.lo,hi+b.hi);}
-        Bound mul(double gain){
-            double a=lo*gain,b=hi*gain;return widen(Math.min(a,b),Math.max(a,b));
+        void unbounded(int slot,int box){set(slot,box,Double.NEGATIVE_INFINITY,Double.POSITIVE_INFINITY);}
+        // Native sampler_ops.corner_bounds aligned cell returns exact
+        // f32 extrema; widen only at the arithmetic operations.
+        private static double lower(double v){return Math.abs(v)>1e30?Double.NEGATIVE_INFINITY:v-(Math.abs(v)*1e-5+1e-6);}
+        private static double upper(double v){return Math.abs(v)>1e30?Double.POSITIVE_INFINITY:v+(Math.abs(v)*1e-5+1e-6);}
+        private void widen(int slot,int box,double lo,double hi){
+            if(Double.isNaN(lo)||Double.isNaN(hi))unbounded(slot,box);
+            else set(slot,box,lower(lo),upper(hi));
         }
-        Bound squeeze(){return widen(squeezed(lo),squeezed(hi));}
+        private void abs(int slot,int box){
+            double lo=lo(slot,box),hi=hi(slot,box);
+            if(lo>=0)return;if(hi<=0)set(slot,box,-hi,-lo);else set(slot,box,0,Math.max(-lo,hi));
+        }
+        private void max(int slot,int other,int box){
+            set(slot,box,Math.max(lo(slot,box),lo(other,box)),Math.max(hi(slot,box),hi(other,box)));
+        }
+        private void add(int slot,int other,int box){widen(slot,box,lo(slot,box)+lo(other,box),hi(slot,box)+hi(other,box));}
+        private void mul(int slot,int box,double gain){
+            double a=lo(slot,box)*gain,b=hi(slot,box)*gain;
+            widen(slot,box,Math.min(a,b),Math.max(a,b));
+        }
+        private void squeeze(int slot,int box){widen(slot,box,squeezed(lo(slot,box)),squeezed(hi(slot,box)));}
         private static double squeezed(double v){
             double c=Math.clamp(v,-1.0,1.0);return c/2.0-c*c*c/24.0;
         }
-        Bound union(Bound b){return new Bound(Math.min(lo,b.lo),Math.max(hi,b.hi));}
+        private void choice(int box,float low,float high){
+            double a=lo(NOODLE,box),b=hi(NOODLE,box);
+            side[box]=a>=low&&b<high?INSIDE:b<low||a>=high?OUTSIDE:BOTH;
+        }
+        private void unionInside(int box){set(NOODLE,box,Math.min(insideLo,lo(NOODLE,box)),Math.max(insideHi,hi(NOODLE,box)));}
+        private void finish(int box){
+            // Native final minimum then add Beard(0) with the same
+            // f64 widen_pair operation.
+            widen(MAIN,box,Math.min(lo(MAIN,box),lo(NOODLE,box))+0.0,Math.min(hi(MAIN,box),hi(NOODLE,box))+0.0);
+        }
     }
 
     /** Native prove over the authenticated stock DAG. The first filled
      * tile retains its actually-used grids. Missing noodle grids are
      * unbounded for the proof; they remain lazy for the exact fallback. */
-    static EarlyStats earlyFill(Plan plan,int bx,int by,int bz,int height,Corner source,float[][] out,int[] rows,TerrainAquifer aq){
+    static EarlyStats earlyFill(Plan plan,int bx,int by,int bz,int height,Corner source,float[][] out,int[] rows,TerrainAquifer aq,BoundMemo memo){
         var main=new Lattice(bx,by,bz,height,plan.main(),source);
         var trigger=new Lattice(bx,by,bz,height,plan.trigger(),source);
         var gap=new Lattice(bx,by,bz,height,plan.gap(),source);
@@ -149,25 +184,48 @@ final class StockFiveGrid {
         // The first tile is filled without density bounds, as native.
         fillTile(plan,main,trigger,gap,a,b,0,0,height,out,rows);
         boolean noodleKept=gap.hasSamples()&&a.hasSamples()&&b.hasSamples();
-        // Native prove visits the remaining tile boxes in Z, X, Y order.
-        // Only branch-local complete bounds can skip actual f32 evaluation.
+        // Native FastMemo first evaluates primitive vectors over the
+        // remaining boxes. All used slots in the active prefix are
+        // overwritten; no earlier chunk result survives in a proof.
+        memo.begin(15*layers,plan.inside());
         for(int tz=0;tz<4;tz++)for(int tx=0;tx<4;tx++){
             int tile=tz*4+tx;if(tile==0)continue;
             int base=(tx*5+tz)*main.planes;
             for(int layer=0;layer<layers;layer++){
-                int p=base+layer,at=tile*height+(layer<<3),y=by+(layer<<3);
-                Bound d=main.hull(p).squeeze(),tr=trigger.hull(p),noodle;
-                Bound inside=Bound.widen(plan.inside(),plan.inside());
-                // Native choice_side uses exclusive upper bound.
-                if(tr.lo>=plan.min()&&tr.hi<plan.max())noodle=inside;
+                int p=base+layer,box=(tile-1)*layers+layer;
+                main.hull(p,memo,BoundMemo.MAIN,box);memo.squeeze(BoundMemo.MAIN,box);
+                trigger.hull(p,memo,BoundMemo.NOODLE,box);memo.choice(box,plan.min(),plan.max());
+            }
+        }
+        // The fixed graph's choice needs the noodle subtree only in
+        // its reachable outside/mixed boxes. Its vector slots die at
+        // the final minimum and can be recycled for the next cut.
+        for(int tz=0;tz<4;tz++)for(int tx=0;tx<4;tx++){
+            int tile=tz*4+tx;if(tile==0)continue;
+            int base=(tx*5+tz)*main.planes;
+            for(int layer=0;layer<layers;layer++){
+                int p=base+layer,box=(tile-1)*layers+layer;
+                if(memo.side[box]==BoundMemo.INSIDE)memo.set(BoundMemo.NOODLE,box,memo.insideLo,memo.insideHi);
                 else{
-                    Bound outside=noodleKept?gap.hull(p).add(a.hull(p).abs().max(b.hull(p).abs()).mul(plan.gain())):Bound.UNBOUNDED;
-                    noodle=tr.hi<plan.min()||tr.lo>=plan.max()?outside:inside.union(outside);
+                    if(noodleKept){
+                        a.hull(p,memo,BoundMemo.PEAK,box);memo.abs(BoundMemo.PEAK,box);
+                        b.hull(p,memo,BoundMemo.OTHER,box);memo.abs(BoundMemo.OTHER,box);
+                        memo.max(BoundMemo.PEAK,BoundMemo.OTHER,box);memo.mul(BoundMemo.PEAK,box,plan.gain());
+                        gap.hull(p,memo,BoundMemo.NOODLE,box);memo.add(BoundMemo.NOODLE,BoundMemo.PEAK,box);
+                    }else memo.unbounded(BoundMemo.NOODLE,box);
+                    if(memo.side[box]==BoundMemo.BOTH)memo.unionInside(box);
                 }
-                d=d.min(noodle).add(new Bound(0,0)); // native final beard zero
-                if(d.lo>0.0001){
+                memo.finish(box);
+            }
+        }
+        // Native prove consumes finished bounds in Z, X, Y order.
+        for(int tz=0;tz<4;tz++)for(int tx=0;tx<4;tx++){
+            int tile=tz*4+tx;if(tile==0)continue;
+            for(int layer=0;layer<layers;layer++){
+                int box=(tile-1)*layers+layer,at=tile*height+(layer<<3),y=by+(layer<<3);
+                if(memo.lo(BoundMemo.MAIN,box)>0.0001){
                     java.util.Arrays.fill(rows,at,at+8,TerrainAquifer.SOLID_ROW);solid++;
-                }else if(d.hi< -0.0001&&aq.proveEarlyNegative(rows,at,bx+tx*4,y,bz+tz*4,y+8))negative++;
+                }else if(memo.hi(BoundMemo.MAIN,box)< -0.0001&&aq.proveEarlyNegative(rows,at,bx+tx*4,y,bz+tz*4,y+8))negative++;
             }
         }
         // Only unknown positive/negative runs have real densities; no
@@ -300,14 +358,14 @@ final class StockFiveGrid {
             planes=(height>>3)+1;values=new float[25*planes];present=new boolean[25*planes];face=null;
         }
         boolean hasSamples(){for(boolean live:present)if(live)return true;return false;}
-        Bound hull(int p){
+        void hull(int p,BoundMemo memo,int slot,int box){
             double lo=Double.POSITIVE_INFINITY,hi=Double.NEGATIVE_INFINITY;
             for(int dx=0;dx<2;dx++)for(int dz=0;dz<2;dz++)for(int dy=0;dy<2;dy++){
                 float v=corner(p+(dx*5+dz)*planes+dy);
-                if(!Float.isFinite(v))return Bound.UNBOUNDED;
+                if(!Float.isFinite(v)){memo.unbounded(slot,box);return;}
                 lo=Math.min(lo,v);hi=Math.max(hi,v);
             }
-            return new Bound(lo,hi);
+            memo.set(slot,box,lo,hi);
         }
         void retain(TerrainNoise.Volume v){face.write(v,values,present);}
 

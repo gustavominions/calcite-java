@@ -85,6 +85,9 @@ public final class NativeAquiferTileRowsTest {
         var models=new NoiseTerrain[PRESETS.length];
         for(int i=0;i<models.length;i++)models[i]=new NoiseTerrain(PRESETS[i],SEEDS[i]);
         final int rounds=4;String warm=digest(run(models,rounds));
+        int warmups=Integer.getInteger("calcite.tileBenchWarmups",1);
+        if(warmups<1||warmups>20)throw new IllegalArgumentException("invalid tile benchmark warmup count");
+        for(int i=1;i<warmups;i++)check(digest(run(models,rounds)).equals(warm),"warm bench differed");
         var bean=(com.sun.management.ThreadMXBean)ManagementFactory.getThreadMXBean();
         for(int i=0;i<3;i++){
             long alloc=bean.getCurrentThreadAllocatedBytes(),cpu=bean.getCurrentThreadCpuTime(),start=System.nanoTime();
