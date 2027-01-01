@@ -74,7 +74,7 @@ final class StockRescueReplay implements AutoCloseable {
     }
     private record Prepared(RescueJournalPlan.Plan plan, List<FileTarget> files, Map<RegionTarget,RegionPlan> regions,
                             List<LargeTerrain> oversized,List<OmittedReadOnly> omittedReadOnly,List<OmittedReadOnly> omittedEntities,
-                            List<DamagedReadOnly> damagedReadOnly,String omittedLevelDigest,TimedPlayerBackupRecovery.Cut backupPlayers) {}
+                            List<DamagedReadOnly> damagedReadOnly,String omittedLevelDigest,TimedPlayerBackupRecovery.Cut exactFiles) {}
     @FunctionalInterface interface AfterWrite { void applied(String key) throws IOException; }
     @FunctionalInterface interface BeforeWrite { void keep(Path target) throws IOException; }
 
@@ -200,11 +200,11 @@ final class StockRescueReplay implements AutoCloseable {
             throw new IOException("native written-past mark requires a marked recovery that archives its journal");
         if(retiring&&before==null&&!ready.oversized.isEmpty())
             throw new IOException("oversized terrain requires a marked recovery that archives its journal");
-        if(ready.backupPlayers()!=null){
-            if(selection==null||!selection.backupPlayers()||retiring&&before==null)
-                throw new IOException("native timed UUID backups require persisted marked owner selection");
+        if(ready.exactFiles()!=null){
+            if(selection==null||!selection.backupPlayers()&&!ready.plan.timedExactFileCohort()||retiring&&before==null)
+                throw new IOException("native timed exact files require persisted marked owner selection");
             uncertain=true;
-            int restored=TimedPlayerBackupRecovery.apply(world,ready.backupPlayers(),before,retiring);
+            int restored=TimedPlayerBackupRecovery.apply(world,ready.exactFiles(),before,retiring);
             uncertain=false;return new Report(new Applied(restored,0),List.of(),ready.plan.older());
         }
         var files = ready.files;
@@ -534,7 +534,7 @@ final class StockRescueReplay implements AutoCloseable {
     /** The caller holds the source's shared lock. Neither this check nor prepare writes anything. */
     static Preview preview(Path world, String level, Map<String,byte[]> journals) throws IOException {
         var ready = prepare(world, level, journals, false);
-        int files = ready.backupPlayers()==null?0:ready.backupPlayers().changed(), records = 0, newRegions = 0;
+        int files = ready.exactFiles()==null?0:ready.exactFiles().changed(), records = 0, newRegions = 0;
         for (var file : ready.files) if (file.changed) files++;
         for (var region : ready.regions.values()) {
             if (region.missing) newRegions++;

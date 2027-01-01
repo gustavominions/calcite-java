@@ -1,0 +1,104 @@
+/// Actual worker shutdown with a cached physical SQLite reader and a queued read.
+module trusted_sql_stop_fixture
+
+import plugin.async_io.{AsyncIo, IoQueue, MemoryTape}
+import std.env.{args}
+import std.fs.{make_dir_all, read}
+import std.nbt.{decode_any}
+import std.path.{join}
+import std.sqlite.{Database, Value}
+import std.thread.{Task, sleep}
+import std.time.{Instant}
+
+fn check(yes: bool, why: String) {
+    if not yes { panic("{why}") }
+}
+
+fn ask(io: mut AsyncIo, tape: mut MemoryTape, sql: String) -> String {
+    var queue: IoQueue? = none
+    let (status, _) = io.sql(mut queue, String("reader"), sql, [], 1)
+    check(status == 0, String("SQL not admitted"))
+    check(io.wait_worker_for_test(), String("worker fence"))
+    let began = unsafe { Instant.now() }
+    loop {
+        var completions = io.cut(mut tape)
+        if not completions.is_empty() {
+            check(completions.len() == 1, String("one completion"))
+            let c = completions.remove(0)
+            io.deliver(c)
+            var bytes = List<u8>()
+            check(io.result(c.plugin, c.op, mut bytes) > 0, String("result"))
+            var at: usize = 0
+            let said = decode_any(bytes, mut at)!.to_snbt()
+            check(said.contains("ok:1b"), said.copy())
+            return said
+        }
+        check((unsafe { Instant.now() }).nanos_since(began) < 5000000000, String("worker result wait"))
+        unsafe { sleep(1000000) }
+    }
+}
+
+fn exclusive(file: String) -> bool {
+    let db = Database.open(file)!
+    db.set_busy_timeout(0)!
+    let acquired = match db.execute_script("BEGIN EXCLUSIVE; ROLLBACK;") {
+        ok => true,
+        err(_) => false,
+    }
+    db.close()!
+    return acquired
+}
+
+struct Release {
+    file: String
+    gate: Sender<bool>
+    before: Sender<bool>
+}
+impl Task for Release {
+    fn run(own self) {
+        var me = self
+        unsafe { sleep(250000000) }
+        // The old worker still holds its actual read transaction while stop waits.
+        me.before.send(not exclusive(me.file.copy()))
+        me.gate.send(true)
+    }
+}
+
+fn main() {
+    let argv = args()
+    let root = argv[0].copy()
+    make_dir_all(join(root, "reader"))!
+    let file = join(root, "reader/plugin.sqlite")
+    let setup = Database.open(file.copy())!
+    setup.execute_script("CREATE TABLE sample(id INTEGER PRIMARY KEY); INSERT INTO sample VALUES(7),(8);")!
+    setup.close()!
+    let original = read(file.copy())!
+    var io = AsyncIo.new(root.copy(), false)
+    var tape = MemoryTape.recording()
+    _ = ask(mut io, mut tape, String("BEGIN"))
+    let said = ask(mut io, mut tape, String("SELECT count(*),sum(id) FROM sample"))
+    check(said.contains("int:2L") and said.contains("int:15L"), said.copy())
+    println("read 2 15")
+    check(not exclusive(file.copy()), String("cached connection lost read lock"))
+    // This pause is native's own worker test hook, after the real reader opened.
+    let gate = io.pause_worker_for_test()
+    var queue: IoQueue? = none
+    let (status, _) = io.sql(mut queue, String("reader"), String("SELECT count(*) FROM sample"), [], 2)
+    check(status == 0, String("queued read not admitted"))
+    var before = Receiver<bool>()
+    let start = unsafe { Instant.now() }
+    let later = unsafe { Thread.spawn(Release { file: file.copy(), gate: gate, before: before.sender() }) }
+    io.stop()
+    later.join()
+    check((unsafe { Instant.now() }).nanos_since(start) >= 200000000, String("early worker stop"))
+    check(before.next() == some(true), String("read lock was not alive before stop completed"))
+    check(io.in_flight() == 0 and io.cut(mut tape).is_empty(), String("stale completion after stop"))
+    println("stopped queued 0 lock held")
+    check(exclusive(file.copy()), String("exclusive lock blocked after stop"))
+    let cold = Database.open(file.copy())!
+    let expected: List<List<Value>> = [[Value.Int(2), Value.Int(15)]]
+    check(cold.query("SELECT count(*),sum(id) FROM sample")! == expected, String("cold read changed"))
+    cold.close()!
+    check(read(file.copy())! == original, String("source bytes changed"))
+    println("cold 2 15 unchanged")
+}

@@ -30,6 +30,13 @@ final class RescueJournalPlan {
     static final String TIMED_OVERSIZED_COMMAND="data/minecraft/command_storage.dat";
     static final String WEATHER_BANK="data/minecraft/weather.dat", RULES_BANK="data/minecraft/game_rules.dat";
     private static final Set<String> CLOCK_PAIR=Set.of(CLOCK_LEVEL,CLOCK_BANK),WEATHER_PAIR=Set.of(CLOCK_LEVEL,WEATHER_BANK),RULES_PAIR=Set.of(CLOCK_LEVEL,RULES_BANK);
+    private static final Set<String> CLOCK_RULES=Set.of(CLOCK_LEVEL,CLOCK_BANK,RULES_BANK);
+    /** Only actual existing ordinary clock/rule and independent typed
+     * owners, never new file targets or mixed terrain/provider authority. */
+    private static boolean exactCohortKey(String key){
+        return CLOCK_RULES.contains(key)||PLAYER.matcher(key).matches()||key.equals(TIMED_OVERSIZED_COMMAND)
+                ||timedScheduleKey(key)||timedRandomSequencesKey(key)||timedStopwatchesKey(key);
+    }
     private static boolean pairedMetadata(Set<String> keys){return keys.equals(CLOCK_PAIR)||keys.equals(WEATHER_PAIR)||keys.equals(RULES_PAIR)
             ||keys.size()==2&&keys.contains(CLOCK_LEVEL)&&keys.stream().anyMatch(key->timedBorderDimension(key)!=null);}
     private static boolean pairedMetadataKey(String key){return CLOCK_PAIR.contains(key)||key.equals(WEATHER_BANK)||key.equals(RULES_BANK)||timedBorderDimension(key)!=null;}
@@ -79,9 +86,9 @@ final class RescueJournalPlan {
 
     record Plan(long tick, long batches, long tornBytes, List<FileWrite> files, List<RegionWrites> regions,
                 String fingerprint,List<String> oversizedTerrain,String allPastMark,String timedPastMark,
-                RescuePastMarks.Timed timedWitness,List<String> markedKeys,List<String> older,Map<String,String> timedFiles,String timedClockBackupDigest,Set<String> timedOversizedNewer,Set<String> timedOmittedKeys,Set<String> oversizedEntityKeys,Map<String,String> oversizedEntityOriginals,Set<String> omittedEntityKeys,Map<String,String> timedPlayerPriors,String timedPlayerBaseLevel,String timedPlayerLevelPrior,boolean timedBackupPlayers) {
+                RescuePastMarks.Timed timedWitness,List<String> markedKeys,List<String> older,Map<String,String> timedFiles,String timedClockBackupDigest,Set<String> timedOversizedNewer,Set<String> timedOmittedKeys,Set<String> oversizedEntityKeys,Map<String,String> oversizedEntityOriginals,Set<String> omittedEntityKeys,Map<String,String> timedFilePriors,String timedPlayerBaseLevel,String timedPlayerLevelPrior,boolean timedBackupPlayers) {
         Plan { files = List.copyOf(files); regions = List.copyOf(regions); oversizedTerrain=List.copyOf(oversizedTerrain);
-            markedKeys=List.copyOf(markedKeys); older=List.copyOf(older); timedFiles=Map.copyOf(timedFiles); timedOversizedNewer=Set.copyOf(timedOversizedNewer); timedOmittedKeys=Set.copyOf(timedOmittedKeys); oversizedEntityKeys=Set.copyOf(oversizedEntityKeys); oversizedEntityOriginals=Map.copyOf(oversizedEntityOriginals); omittedEntityKeys=Set.copyOf(omittedEntityKeys); timedPlayerPriors=Map.copyOf(timedPlayerPriors); }
+            markedKeys=List.copyOf(markedKeys); older=List.copyOf(older); timedFiles=Map.copyOf(timedFiles); timedOversizedNewer=Set.copyOf(timedOversizedNewer); timedOmittedKeys=Set.copyOf(timedOmittedKeys); oversizedEntityKeys=Set.copyOf(oversizedEntityKeys); oversizedEntityOriginals=Map.copyOf(oversizedEntityOriginals); omittedEntityKeys=Set.copyOf(omittedEntityKeys); timedFilePriors=Map.copyOf(timedFilePriors); }
         boolean markedPast(){return allPastMark!=null||timedPastMark!=null;}
         boolean mixedTimed(){return timedWitness!=null&&!files.isEmpty()&&!regions.isEmpty();}
         boolean timedOversized(){return timedWitness!=null&&!oversizedTerrain.isEmpty();}
@@ -100,17 +107,24 @@ final class RescueJournalPlan {
         }
         Plan withOversizedEntityOriginals(Map<String,String> originals){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
-                    allPastMark,timedPastMark,timedWitness,markedKeys,older,timedFiles,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys,oversizedEntityKeys,originals,omittedEntityKeys,timedPlayerPriors,timedPlayerBaseLevel,timedPlayerLevelPrior,timedBackupPlayers);
+                    allPastMark,timedPastMark,timedWitness,markedKeys,older,timedFiles,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys,oversizedEntityKeys,originals,omittedEntityKeys,timedFilePriors,timedPlayerBaseLevel,timedPlayerLevelPrior,timedBackupPlayers);
+        }
+        boolean timedExactFileCohort(){
+            return timedWitness!=null&&timedClockBackupDigest!=null&&timedPlayerBaseLevel!=null&&regions.isEmpty()
+                    &&oversizedTerrain.isEmpty()&&files.size()<=71
+                    &&files.stream().filter(row->PLAYER.matcher(row.key()).matches()).count()<=64
+                    &&files.stream().map(FileWrite::key).collect(java.util.stream.Collectors.toSet()).containsAll(CLOCK_RULES)
+                    &&files.stream().allMatch(row->exactCohortKey(row.key())&&(row.key().equals(CLOCK_LEVEL)||timedFilePriors.containsKey(row.key())));
         }
         boolean timedBackupLevel(){return timedPlayerLevelPrior!=null;}
         boolean timedBackupPlayerEligible(){return timedWitness!=null&&!files.isEmpty()&&regions.isEmpty()&&oversizedTerrain.isEmpty()
                 &&timedPlayerBaseLevel!=null&&files.size()<=(timedBackupLevel()?65:64)
                 &&files.stream().anyMatch(row->PLAYER.matcher(row.key()).matches())
                 &&files.stream().allMatch(row->timedBackupLevel()&&row.key().equals(CLOCK_LEVEL)
-                        ||PLAYER.matcher(row.key()).matches()&&timedPlayerPriors.containsKey(row.key()));}
+                        ||PLAYER.matcher(row.key()).matches()&&timedFilePriors.containsKey(row.key()));}
         Plan withTimedBackupPlayers(){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
-                    allPastMark,timedPastMark,timedWitness,markedKeys,older,timedFiles,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys,oversizedEntityKeys,oversizedEntityOriginals,omittedEntityKeys,timedPlayerPriors,timedPlayerBaseLevel,timedPlayerLevelPrior,true);
+                    allPastMark,timedPastMark,timedWitness,markedKeys,older,timedFiles,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys,oversizedEntityKeys,oversizedEntityOriginals,omittedEntityKeys,timedFilePriors,timedPlayerBaseLevel,timedPlayerLevelPrior,true);
         }
         // Homogeneous historical sidecars retain their exact format. The
         // mixed cut binds every admitted original file AND every targeted
@@ -126,19 +140,19 @@ final class RescueJournalPlan {
         }
         Plan withTimed(RescuePastMarks.Timed witness){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
-                    allPastMark,timedPastMark,witness,markedKeys,older,timedFiles,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys,oversizedEntityKeys,oversizedEntityOriginals,omittedEntityKeys,timedPlayerPriors,timedPlayerBaseLevel,timedPlayerLevelPrior,timedBackupPlayers);
+                    allPastMark,timedPastMark,witness,markedKeys,older,timedFiles,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys,oversizedEntityKeys,oversizedEntityOriginals,omittedEntityKeys,timedFilePriors,timedPlayerBaseLevel,timedPlayerLevelPrior,timedBackupPlayers);
         }
         Plan withOlder(List<String> selection){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
-                    allPastMark,timedPastMark,timedWitness,markedKeys,selection,timedFiles,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys,oversizedEntityKeys,oversizedEntityOriginals,omittedEntityKeys,timedPlayerPriors,timedPlayerBaseLevel,timedPlayerLevelPrior,timedBackupPlayers);
+                    allPastMark,timedPastMark,timedWitness,markedKeys,selection,timedFiles,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys,oversizedEntityKeys,oversizedEntityOriginals,omittedEntityKeys,timedFilePriors,timedPlayerBaseLevel,timedPlayerLevelPrior,timedBackupPlayers);
         }
         Plan withTimedOversizedNewer(Set<String> newer){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
-                    allPastMark,timedPastMark,timedWitness,markedKeys,older,timedFiles,timedClockBackupDigest,newer,timedOmittedKeys,oversizedEntityKeys,oversizedEntityOriginals,omittedEntityKeys,timedPlayerPriors,timedPlayerBaseLevel,timedPlayerLevelPrior,timedBackupPlayers);
+                    allPastMark,timedPastMark,timedWitness,markedKeys,older,timedFiles,timedClockBackupDigest,newer,timedOmittedKeys,oversizedEntityKeys,oversizedEntityOriginals,omittedEntityKeys,timedFilePriors,timedPlayerBaseLevel,timedPlayerLevelPrior,timedBackupPlayers);
         }
         Plan withTimedFiles(Map<String,String> witnesses){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
-                    allPastMark,timedPastMark,timedWitness,markedKeys,older,witnesses,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys,oversizedEntityKeys,oversizedEntityOriginals,omittedEntityKeys,timedPlayerPriors,timedPlayerBaseLevel,timedPlayerLevelPrior,timedBackupPlayers);
+                    allPastMark,timedPastMark,timedWitness,markedKeys,older,witnesses,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys,oversizedEntityKeys,oversizedEntityOriginals,omittedEntityKeys,timedFilePriors,timedPlayerBaseLevel,timedPlayerLevelPrior,timedBackupPlayers);
         }
     }
 
@@ -202,10 +216,10 @@ final class RescueJournalPlan {
         var timedOversizedOnlySeen=new HashSet<String>();
         var entityOversizedSeen=new HashSet<String>();
         var entityOmittedSeen=new HashSet<String>();
-        var timedPlayerPriors=new HashMap<String,String>();
-        var timedPlayerAmbiguous=new HashSet<String>();
+        var timedFilePriors=new HashMap<String,String>();
+        var timedFileAmbiguous=new HashSet<String>();
         String timedPlayerBaseLevel=null;
-        boolean timedSoloLevel=false,ambiguousSoloLevel=false;
+        boolean timedSoloLevel=false,ambiguousSoloLevel=false,timedClockRules=false,timedOtherPair=false;
         Log previous = null;
         String allPastMark=null,timedPastMark=null,timedClockBackupDigest=null;
         long tick = 0, batches = 0, torn = 0;
@@ -242,14 +256,17 @@ final class RescueJournalPlan {
             }else if(!header.levelHash().isEmpty())known.add(header.levelHash());
             for (var batch : read.batches()) {
                 if(timedPastMark!=null&&batch.records().stream().anyMatch(row->pairedMetadataKey(row.key()))){
-                    // Actual clean-clock saver sometimes writes only level.dat.
-                    // The final whole source must then be the distinct
-                    // exact mixed missing-level/UUID backup family.
-                    if(batch.records().size()==1&&batch.records().getFirst().key().equals(CLOCK_LEVEL))timedSoloLevel=true;
-                    else if(batch.records().size()!=2||!batch.records().getFirst().key().equals(CLOCK_LEVEL)
-                            ||!pairedMetadata(batch.records().stream().map(RescueJournalFrames.Record::key)
-                            .collect(java.util.stream.Collectors.toSet())))
-                        throw unsupportedMark(log.name,mark);
+                    // Preserve the exact existing pair/solo families. The
+                    // complete clock+rule owner is a distinct real three-key
+                    // metadata batch, with level first and both bank rows.
+                    var keys=batch.records().stream().map(RescueJournalFrames.Record::key)
+                            .collect(java.util.stream.Collectors.toSet());
+                    if(batch.records().size()==1&&keys.equals(Set.of(CLOCK_LEVEL)))timedSoloLevel=true;
+                    else if(batch.records().size()==3&&batch.records().getFirst().key().equals(CLOCK_LEVEL)
+                            &&keys.equals(CLOCK_RULES)&&batch.records().stream().allMatch(row->row.tick()==batch.tick()))timedClockRules=true;
+                    else if(batch.records().size()==2&&batch.records().getFirst().key().equals(CLOCK_LEVEL)
+                            &&pairedMetadata(keys))timedOtherPair=true;
+                    else throw unsupportedMark(log.name,mark);
                 }
                 batches++;
                 if (Long.compareUnsigned(batch.tick(),tick) > 0) tick = batch.tick();
@@ -309,10 +326,10 @@ final class RescueJournalPlan {
                         if (target.position == null && !log.saver())
                             throw new IOException("an entity thread's log holds a file");
                         Seen old = latest.get(key);
-                        if(timedPastMark!=null&&target.kind==Kind.PLAYER&&old!=null){
-                            if(Long.compareUnsigned(old.tick,record.tick())>=0)timedPlayerAmbiguous.add(key);
-                            if(timedPlayerAmbiguous.contains(key))timedPlayerPriors.remove(key);
-                            else timedPlayerPriors.put(key,digest(old.payload()));
+                        if(timedPastMark!=null&&(target.kind==Kind.PLAYER||target.kind==Kind.SAVED)&&old!=null){
+                            if(Long.compareUnsigned(old.tick,record.tick())>=0)timedFileAmbiguous.add(key);
+                            if(timedFileAmbiguous.contains(key))timedFilePriors.remove(key);
+                            else timedFilePriors.put(key,digest(old.payload()));
                         }
                         if(timedPastMark!=null&&key.equals(CLOCK_LEVEL)){
                             if(old!=null&&Long.compareUnsigned(old.tick,record.tick())>=0)ambiguousSoloLevel=true;
@@ -387,10 +404,20 @@ final class RescueJournalPlan {
                 throw unsupportedMark(previous.name,timedPastMark);
         }
         String timedPlayerLevelPrior=null;
-        if(timedSoloLevel){
+        if(timedClockRules){
+            // Reuse only existing typed current primary owners with real
+            // prior/latest records. Never reinterpret a loose pair,
+            // metadata-only level, terrain or additional saver as this cut.
+            if(timedSoloLevel||timedOtherPair||ambiguousSoloLevel||timedClockBackupDigest==null
+                    ||timedPlayerBaseLevel==null||!timedPlayerBaseLevel.matches("[0-9a-f]{64}")||latest.size()>71
+                    ||latest.keySet().stream().filter(key->PLAYER.matcher(key).matches()).count()>64||!latest.keySet().containsAll(CLOCK_RULES)||!oversized.isEmpty()
+                    ||latest.keySet().stream().anyMatch(key->!exactCohortKey(key)
+                        ||!key.equals(CLOCK_LEVEL)&&!timedFilePriors.containsKey(key)))
+                throw unsupportedMark(previous.name,timedPastMark);
+        }else if(timedSoloLevel){
             if(ambiguousSoloLevel||timedClockBackupDigest==null||latest.size()<2||latest.size()>65
                     ||!latest.containsKey(CLOCK_LEVEL)||latest.keySet().stream().anyMatch(key->!key.equals(CLOCK_LEVEL)
-                            &&(!PLAYER.matcher(key).matches()||!timedPlayerPriors.containsKey(key)))
+                            &&(!PLAYER.matcher(key).matches()||!timedFilePriors.containsKey(key)))
                     ||!oversized.isEmpty())
                 throw unsupportedMark(previous.name,timedPastMark);
             timedPlayerLevelPrior=timedClockBackupDigest;
@@ -421,7 +448,7 @@ final class RescueJournalPlan {
         return new Plan(tick,batches,torn,files,regions,fingerprint ? fingerprint(latest) : null,
                 oversized.keySet().stream().sorted().toList(),allPastMark,timedPastMark,null,
                 allPastMark==null&&timedPastMark==null?List.of():List.copyOf(latest.keySet()),
-                allPastMark==null?List.of():List.copyOf(latest.keySet()),Map.of(),timedClockBackupDigest,Set.of(),Set.copyOf(timedOversizedOnlySeen),Set.copyOf(entityOversizedSeen),Map.of(),Set.copyOf(entityOmittedSeen),timedPlayerPriors,
+                allPastMark==null?List.of():List.copyOf(latest.keySet()),Map.of(),timedClockBackupDigest,Set.of(),Set.copyOf(timedOversizedOnlySeen),Set.copyOf(entityOversizedSeen),Map.of(),Set.copyOf(entityOmittedSeen),timedFilePriors,
                 timedPlayerBaseLevel!=null&&timedPlayerBaseLevel.matches("[0-9a-f]{64}")?timedPlayerBaseLevel:null,timedPlayerLevelPrior,false);
     }
 

@@ -305,9 +305,13 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         }
     }
     private sealed interface BorderBody permits Decorated,SavedBorder {}
+    // The room receipt belongs only to the actual fresh stock border worker.
+    // It never authorizes reuse: the same border epoch and physical inputs
+    // must still pass the existing FULL owner's checks.
     private record Decorated(Map<ChunkPos,FreshStockDecoration.Column> columns,
                              List<ChunkNbtDocument> inputs,List<StockWorldGeneration.LateDecoration> late,
-                             List<LegacyTerrainBlender.PackedReceipt> blending,boolean parkable) implements BorderBody {}
+                             List<LegacyTerrainBlender.PackedReceipt> blending,boolean parkable,
+                             GenerationCpuRoom freshFinishRoom) implements BorderBody {}
     private record Border(ChunkDistanceManager.Demand demand,AtomicBoolean permit,CompletableFuture<BorderBody> job) {}
     /** Single-use capability minted by the actual retiring holder, not by
      * a direct storage caller or a detached synthetic column. */
@@ -869,8 +873,9 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 if(!created.permitted.get())return CompletableFuture.completedFuture(Optional.empty());
                 var reused=prior instanceof Decorated fresh && sameInputs(fresh.inputs,neighbors)?fresh:null;
                 var cohort=reused==null?generate.begin(position,neighbors):null;
-                var room=reused==null&&neighbors.isEmpty()&&generate instanceof StockWorldGeneration
-                        ?decorations.roomForFreshFinish(cohort):null;
+                var room=reused!=null?reused.freshFinishRoom:
+                        neighbors.isEmpty()&&generate instanceof StockWorldGeneration
+                                ?decorations.roomForFreshFinish(cohort):null;
                 var staged=reused!=null?CompletableFuture.completedFuture(reused.columns):decorations.advance(cohort,created.permitted,room);
                 return LiveDecorationJobs.then(staged,columns->{
                     if(!created.permitted.get()||columns==null)return Optional.empty();
@@ -1085,8 +1090,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                         new ResumedTerrain(center.get(),neighbors,columns,terrain.strictLegacyBorder(),terrain.zeroStructureBorder(),positiveReceipt));
             }
             var cohort=generate.begin(at,neighbors);
-            return decorations.advance(cohort,permit)
-                    .thenApply(columns->columns==null?null:new Decorated(columns,List.copyOf(neighbors),cohort.lateDecorations(),cohort.blended(),fresh.parkable()));
+            var room=stockReadyTape==null&&neighbors.isEmpty()&&generate instanceof StockWorldGeneration
+                    ?decorations.roomForFreshFinish(cohort):null;
+            return decorations.advance(cohort,permit,room)
+                    .thenApply(columns->columns==null?null:new Decorated(columns,List.copyOf(neighbors),cohort.lateDecorations(),cohort.blended(),fresh.parkable(),room));
         }));
         borders.put(at,new Border(demand,permit,job));
         return true;
@@ -1111,7 +1118,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             }
         }catch(IOException failure){throw new UncheckedIOException(failure);}
         finally {
-            border.permit.set(false);
+            decorations.withdrawUnstarted(border.permit);
             if(borders.remove(at,border)&&!observedDone(border.job))withdrawing.put(at,border.job);
         }
     }
@@ -1383,6 +1390,25 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         if(held.isEmpty()||readyOrder(at)!=stamp)return Optional.empty();
         var body=held.orElseThrow().world();
         return Optional.of(new SpawnOriginBody(stamp,body,stock.flatSpawnOrigin(body)));
+    }
+
+    // The native resolved precipitation cut has a kept FULL surface and
+    // its own block-local biome. It never lends a mutable chunk to weather.
+    record PrecipitationBody(ChunkPos column,long publication,int minY,int maxY,int top,int biome,boolean flat){}
+    Optional<PrecipitationBody> precipitationBody(int x,int z)throws IOException{
+        check();
+        if(!(generate instanceof StockWorldGeneration stock)||!permitsOrdinaryResidentReads())return Optional.empty();
+        var at=new ChunkPos(x>>4,z>>4);var current=sendable(at);
+        if(current==null)return Optional.empty();
+        long stamp=current.readyOrder;var held=editable(at);
+        if(held.isEmpty()||readyOrder(at)!=stamp)return Optional.empty();
+        var body=held.orElseThrow().world();long version=body.blockVersion();
+        var flat=stock.flatPrecipitation(body);
+        int top=flat==null?body.height(calcite.world.WorldChunk.Heightmap.MOTION_BLOCKING,x&15,z&15):flat.top();
+        int y=Math.clamp(top,body.minY(),body.maxYExclusive()-1);
+        int biome=flat==null?body.biome(x&15,y,z&15):flat.biome();
+        if(readyOrder(at)!=stamp||body.blockVersion()!=version)return Optional.empty();
+        return Optional.of(new PrecipitationBody(at,stamp,body.minY(),body.maxYExclusive(),top,biome,flat!=null));
     }
 
     boolean dryFlatAround(ChunkPos center){

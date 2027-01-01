@@ -1,0 +1,142 @@
+/// Actual native Level.precipitate and Level.precipitate_resolved on real
+/// FlatWorld, saved body, edited live body, pinned stock registry/climate.
+/// No worker terrain loans or higher-snow movement in the tested cut.
+module precipitation_resolved_witness
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import registry.registries.{Registries}
+import registry.components.{ItemCodecs}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import server.chunk_jobs.{ChunkContext,Loaded,SavedChunk}
+import server.level.{Level,SPAWN_RADIUS}
+import storage.chunk.{ChunkFormat}
+import world.chunk.{BlockStates,MOTION_BLOCKING}
+import world.flat.{FlatWorld,FlatChunk}
+import world.level_writer.{UPDATE_KNOWN_SHAPE,UPDATE_SKIP_ON_PLACE}
+import world.pos.{ChunkPos}
+import world.precipitation.{Precipitation}
+import world.random_ticks.{TickPlace}
+import worldgen.facts.{Facts}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env}
+import worldgen.temperature.{Temperatures}
+
+fn named(f:Facts,name:str)->u32 {return f.default_state(f.named_block(String(name))!)}
+fn flat(f:Facts,table:BlockStates,biome:u32)->FlatChunk {
+    var built=FlatWorld.layered([named(f,"bedrock"),named(f,"dirt"),named(f,"dirt"),named(f,"stone")],biome,table,-64,24)
+    return built.take_chunk()!
+}
+fn test_state(f:Facts,index:i32)->u32 {
+    return match index {
+        0 => named(f,"water"),
+        1 => named(f,"stone"),
+        2 => named(f,"cauldron"),
+        3 => named(f,"water_cauldron"),
+        4 => named(f,"powder_snow_cauldron"),
+        5 => named(f,"lava_cauldron"),
+        _ => named(f,"ice"),
+    }
+}
+fn environment(f:Facts)->Env {return Env {facts:f.copy(),ctx:GenContext {min_y:-64,depth:384,sea:63},sky_light:true,gen_depth:384}}
+fn make_level(f:Facts,reg:Registries,table:BlockStates,biome:u32)->Level {
+    var level=Level.new(10,10)
+    level.ground(flat(f,table,biome))
+    let ctx=ChunkContext {format:ChunkFormat.new(reg.copy())!,table:table.copy(),min_section:-4,sections:24,sky_light:true}
+    level.open(none,ctx,none)
+    let spawn=ChunkPos {x:0,z:0}
+    level.load_spawn(spawn)
+    let reach=SPAWN_RADIUS+1
+    for x in -reach..reach+1 {
+        for z in -reach..reach+1 {
+            let at=ChunkPos {x:x,z:z}
+            if x==0 and z==-1 {
+                var chunk=flat(f,table,biome).chunk
+                for i in 0..7 {_=chunk.set_block(table,2+2*i,-61,2,test_state(f,i))}
+                assert(level.read_chunk(at,[],Loaded.Saved(SavedChunk {chunk:chunk.into_shared(),sources:none,sky:[],block:[],lighted:true,whole:true}),[]))
+            }else{
+                assert(level.read_chunk(at,[],Loaded.Generate,[]))
+            }
+        }
+    }
+    assert(level.full_around(spawn,SPAWN_RADIUS))
+    level.add_player(spawn,1)
+    level.pump()
+    level.set_env(environment(f))
+    level.shared_items=some(Shared(ItemCodecs.new(Shared(reg.copy()))))
+    let quiet=UPDATE_KNOWN_SHAPE|UPDATE_SKIP_ON_PLACE
+    for i in 0..7 {
+        let st=test_state(f,i)
+        if i!=1 {assert(level.set_block(2+2*i,-61,2,st,quiet))}
+    }
+    return level
+}
+fn seed_level(level:mut Level,seed:i64){
+    var rng=level.lend_random()
+    rng.set_seed(seed)
+    level.give_back_random(rng)
+}
+fn raw(level:mut Level)->i64 {
+    let rng=level.lend_random()
+    let seed=rng.raw_seed_if_untaped()!
+    level.give_back_random(rng)
+    return seed
+}
+pub fn main(){
+    var logs=List<Entry>()
+    let jar=vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!
+    let reg=load_registries(vanilla_only(jar.copy()),none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,leaves,u32.wrap(biomes.entries.len()))
+    let f=Facts.new(blocks.copy(),fluids.copy(),table.copy())!
+    let p=Precipitation.new(f)!
+    let env=Shared(environment(f))
+    for profile in ["plains","snowy_plains","desert"] {
+        let id=biomes.id(Identifier {namespace:"minecraft",path:String(profile)})!
+        let clim=Shared(Temperatures.read(Data.of_zip(jar.copy()),biomes.copy(),[id])!)
+        var old=make_level(f,reg.copy(),table, u32.wrap(id))
+        var next=make_level(f,reg.copy(),table,u32.wrap(id))
+        old.climate=some(clim.copy())
+        next.climate=some(clim.copy())
+        var index=0
+        for wet in [false,true] {
+            old.place=TickPlace {raining:wet,max_snow:1}
+            next.place=TickPlace {raining:wet,max_snow:1}
+            // Unmodified actual flat, then saved and live column. Cases use
+            // unique positions except the two wet cycles testing cauldron RNG.
+            for (cx,cz) in [(-1,0),(0,-1),(0,0)] {
+                for i in 0..7 {
+                    let x=cx*16+2+2*i
+                    let z=cz*16+2
+                    let top=old.surface(MOTION_BLOCKING,x,z)
+                    assert(top==next.surface(MOTION_BLOCKING,x,z))
+                    let before=old.spawn_state(x,top-1,z)
+                    assert(before==next.spawn_state(x,top-1,z))
+                    let before_above=old.spawn_state(x,top,z)
+                    let at=ChunkPos {x:cx,z:cz}
+                    let seed:i64=if wet and cx==0 and i==2 {4640}else if wet and cx==0 and i==3 {4641}else if wet and cx==0 and i==4 {4096}else{i64(index)*93811-90433}
+                    index+=1
+                    seed_level(mut old,seed)
+                    seed_level(mut next,seed)
+                    old.clear_reads()
+                    next.clear_reads()
+                    old.precipitate(p,x,z)
+                    let _flag=next.precipitate_resolved(p,some(env.copy()),some(clim.copy()),at,at.pack(),x,z)
+                    assert(old.asked_chunks_snapshot()==next.asked_chunks_snapshot(),"native resolved read slots")
+                    assert(old.reads_waiting()==next.reads_waiting(),"native pending reads")
+                    let terminal=raw(mut old)
+                    assert(terminal==raw(mut next),"native terminal RNG")
+                    let after=old.spawn_state(x,top-1,z)
+                    let above=old.spawn_state(x,top,z)
+                    assert(after==next.spawn_state(x,top-1,z) and above==next.spawn_state(x,top,z),"resolved body effect")
+                    println("{profile}\t{wet}\t{cx}\t{cz}\t{x}\t{z}\t{top}\t{before}\t{before_above}\t{after}\t{above}\t{seed}\t{terminal}")
+                }
+            }
+        }
+    }
+}

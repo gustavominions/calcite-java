@@ -114,7 +114,7 @@ final class NativeRecoveryAttempt {
         var timed=plan.timedWitness();
         if(timed!=null&&!timed.equals(RescuePastMarks.requireTimed(world,timed.name())))
             throw new IOException("native timed written-past mark changed during initial selection");
-        byte[] timedBytes=timed==null?null:timedWitness(SavedWorldWritePlan.digest(marker),timed,plan.timedFiles(),plan.timedOversized(),plan.timedOmittedKeys(),plan.timedRetainedCommand(),plan.timedRetainedPlayers(),plan.timedOversizedNewer(),plan.timedBackupPlayers());
+        byte[] timedBytes=timed==null?null:timedWitness(SavedWorldWritePlan.digest(marker),timed,plan.timedFiles(),plan.timedOversized(),plan.timedOmittedKeys(),plan.timedRetainedCommand(),plan.timedRetainedPlayers(),plan.timedOversizedNewer(),plan.timedBackupPlayers(),plan.timedExactFileCohort());
         if(timedBytes!=null&&timedBytes.length>MARKER_LIMIT)throw new IOException("timed written-past witness exceeds bound");
         byte[] entityBytes=plan.unmarkedOversizedEntity()?entityWitness(SavedWorldWritePlan.digest(marker),plan.oversizedEntityOriginals(),plan.omittedEntityKeys()):null;
         if(entityBytes!=null&&entityBytes.length>MARKER_LIMIT)throw new IOException("oversized entity witness exceeds bound");
@@ -172,10 +172,14 @@ final class NativeRecoveryAttempt {
     }
 
     private static byte[] timedWitness(String markerDigest,RescuePastMarks.Timed mark,Map<String,String> witnesses,
-                                       boolean oversized,Set<String> readOnlyKeys,boolean retainedCommand,boolean retainedPlayers,Set<String> newer,boolean backupPlayers){
+                                       boolean oversized,Set<String> readOnlyKeys,boolean retainedCommand,boolean retainedPlayers,Set<String> newer,boolean backupPlayers,boolean exactCohort){
         var text=new StringBuilder("calcite-rescue-timed-past\nformat=1\nmark=").append(mark.name())
                 .append("\nsecond=").append(mark.second()).append("\nmodified-ms=").append(mark.modifiedMillis())
                 .append("\nattempt-sha256=").append(markerDigest).append('\n');
+        if(exactCohort){
+            appendTimedFamily(text,new java.util.TreeMap<>(witnesses),"complete-files","complete-file");
+            return text.toString().getBytes(StandardCharsets.UTF_8);
+        }
         // Preserve each earlier admitted sidecar byte-for-byte when its
         // newer families are absent. Each stock file family has a sorted
         // checksum, and mixed terrain has its exact initial slot digest.
@@ -235,7 +239,7 @@ final class NativeRecoveryAttempt {
             if(end<0)throw new IOException("invalid native timed written-past "+family+" witness");
             String[] fields=data.substring(consumed+rowPrefix.length(),end).split(" ",-1);
             String digestPattern=family.equals("mixed-terrain-slots")?"(?:damaged:)?[0-9a-f]{64}":
-                    family.equals("backup-level-players")?"(?:primary:-?[0-9]{1,19}:[0-9]{1,9}:)?[0-9a-f]{64}":"[0-9a-f]{64}";
+                    (family.equals("backup-level-players")||family.equals("complete-files"))?"(?:primary:-?[0-9]{1,19}:[0-9]{1,9}:)?[0-9a-f]{64}":"[0-9a-f]{64}";
             if(fields.length!=2||!fields[0].matches(digestPattern)||!keys.contains(fields[1])||
                     rows.putIfAbsent(fields[1],fields[0])!=null)
                 throw new IOException("invalid native timed written-past "+family+" witness");
@@ -251,12 +255,18 @@ final class NativeRecoveryAttempt {
     private static TimedWitnessData verifyTimedWitness(byte[] raw,String markerDigest,RescuePastMarks.Timed mark,
                                                          RescueJournalPlan.Plan plan)throws IOException{
         var witnessKeys=plan.timedWitnessKeys();
-        String prefix=new String(timedWitness(markerDigest,mark,Map.of(),false,Set.of(),false,false,Set.of(),false),StandardCharsets.UTF_8);
+        String prefix=new String(timedWitness(markerDigest,mark,Map.of(),false,Set.of(),false,false,Set.of(),false,false),StandardCharsets.UTF_8);
         String text=StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(raw)).toString();
         if(!text.startsWith(prefix)||!text.endsWith("\n"))
             throw new IOException("native timed written-past mark differs from attempt's persisted selection");
         var witnesses=new LinkedHashMap<String,String>();
         String remaining=text.substring(prefix.length());
+        if(plan.timedExactFileCohort()){
+            var complete=verifyTimedFamily(remaining,witnessKeys,"complete-files","complete-file");
+            if(!complete.remaining().isEmpty()||!Arrays.equals(raw,timedWitness(markerDigest,mark,complete.rows(),false,Set.of(),false,false,Set.of(),false,true)))
+                throw new IOException("native timed complete-file witness set differs");
+            return new TimedWitnessData(complete.rows(),Set.of(),false);
+        }
         boolean mixedBackup=remaining.startsWith("backup-level-players-sha256=");
         boolean backupPlayers=mixedBackup||remaining.startsWith("backup-players-sha256=");
         if(backupPlayers&&(!plan.timedBackupPlayerEligible()||mixedBackup!=plan.timedBackupLevel()))
@@ -297,7 +307,7 @@ final class NativeRecoveryAttempt {
             remaining="";
         }
         if(!remaining.isEmpty()||!witnesses.keySet().equals(witnessKeys)||
-                !Arrays.equals(raw,timedWitness(markerDigest,mark,witnesses,plan.timedOversized(),plan.timedOmittedKeys(),plan.timedRetainedCommand(),plan.timedRetainedPlayers(),newer,backupPlayers)))
+                !Arrays.equals(raw,timedWitness(markerDigest,mark,witnesses,plan.timedOversized(),plan.timedOmittedKeys(),plan.timedRetainedCommand(),plan.timedRetainedPlayers(),newer,backupPlayers,false)))
             throw new IOException("native timed written-past witness set differs");
         return new TimedWitnessData(Map.copyOf(witnesses),Set.copyOf(newer),backupPlayers);
     }
@@ -398,7 +408,8 @@ final class NativeRecoveryAttempt {
         // Keep every existing before-image, including the copies made by native before the cut.
         Path replaced=attempt.resolve("replaced");
         if(entityOriginals!=null)verifyOversizedEntityBeforeImages(world,replaced,plan,entityOriginals,false);
-        if(selection!=null){
+        if(selection!=null&&plan.timedExactFileCohort())TimedPlayerBackupRecovery.verifyArchive(world,replaced,plan,selection,false);
+        else if(selection!=null){
             if(plan.timedRetainedObservation())verifyRetainedObservationBeforeImages(world,replaced,plan,selection,false);
             if(selection.backupPlayers())TimedPlayerBackupRecovery.verifyArchive(world,replaced,plan,selection,false);
             else if(!plan.timedRetainedPlayers())verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.PLAYER));
@@ -424,7 +435,7 @@ final class NativeRecoveryAttempt {
         var initialSelection=selection;
         StockRescueReplay.BeforeWrite timedBefore=target->{
             keep(world,replaced,target);
-            if(initialSelection!=null&&initialSelection.backupPlayers())
+            if(initialSelection!=null&&(initialSelection.backupPlayers()||plan.timedExactFileCohort()))
                 TimedPlayerBackupRecovery.verifyArchive(world,replaced,plan,initialSelection,false);
         };
         var originalEntityImages=entityOriginals;
@@ -442,7 +453,7 @@ final class NativeRecoveryAttempt {
             verifyTimedTerrainBeforeImages(world,replaced,plan,timedFamily(selection.fileDigests(),TimedFamily.TERRAIN),selection,true);
         if(selection!=null&&plan.timedRetainedObservation())verifyRetainedObservationBeforeImages(world,replaced,plan,selection,true);
         if(entityOriginals!=null)verifyOversizedEntityBeforeImages(world,replaced,plan,entityOriginals,true);
-        if(selection!=null&&selection.backupPlayers())TimedPlayerBackupRecovery.verifyArchive(world,replaced,plan,selection,true);
+        if(selection!=null&&(selection.backupPlayers()||plan.timedExactFileCohort()))TimedPlayerBackupRecovery.verifyArchive(world,replaced,plan,selection,true);
         // Move the exact logs into the attempt before archiving it. A cut during these
         // renames is recoverable from the union of the two folders.
         for(var entry:rootLogs.entrySet()){

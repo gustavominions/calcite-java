@@ -11,6 +11,7 @@ import java.util.Optional;
 final class UniformFlatGround {
     private final WorldChunk ground;
     private final StockWorldGeneration.FlatSpawnOrigin spawnOrigin;
+    private final StockWorldGeneration.FlatPrecipitation precipitation;
     private final List<RuntimePalette.DiskData> quarts;
     private final List<List<Integer>> post;
     private volatile FreshStockLighting.FlatLight light;
@@ -53,6 +54,7 @@ final class UniformFlatGround {
                 WorldChunk.Heightmap.MOTION_BLOCKING,WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES));
         spawnOrigin=new StockWorldGeneration.FlatSpawnOrigin(ground.minY(),ground.maxYExclusive(),
                 ground.height(WorldChunk.Heightmap.WORLD_SURFACE,0,0),java.util.Arrays.copyOf(layers,Math.min(layers.length,level.height())));
+        precipitation=new StockWorldGeneration.FlatPrecipitation(ground.height(WorldChunk.Heightmap.MOTION_BLOCKING,0,0),biome);
         quarts=java.util.Collections.nCopies(level.height()>>4,
                 new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,biomes.size(),biome).pack());
         post=java.util.Collections.nCopies(level.height()>>4,List.of());
@@ -61,6 +63,10 @@ final class UniformFlatGround {
     boolean matchesDryBlocks(WorldChunk column){return column.matchesFlatBlocks(ground);}
     StockWorldGeneration.FlatSpawnOrigin spawnOrigin(WorldChunk column){
         return matchesDryBlocks(column)?spawnOrigin:null;
+    }
+
+    StockWorldGeneration.FlatPrecipitation precipitation(WorldChunk column){
+        return matchesDryBlocks(column)?precipitation:null;
     }
 
     boolean matches(FreshStockDecoration.Column column){

@@ -76,6 +76,8 @@ public final class PluginHost implements AutoCloseable {
     private final Map<String,Thread> databaseBackups=new HashMap<>();
     private IOException backupShutdownFailure;
     private PluginDatabaseQueries databaseQueries;
+    private boolean databaseQueriesStopped;
+    private IOException queryShutdownFailure;
     private final Map<String, List<Subscription>> listeners = new HashMap<>();
     // Native queue_change: no listener runs while a callback/provider owns its
     // incarnation. Paired reload and cascading faults keep FIFO phase order.
@@ -969,6 +971,8 @@ public final class PluginHost implements AutoCloseable {
     public synchronized void close() throws IOException {
         if(databaseBackups.containsValue(Thread.currentThread()))
             throw new IOException("cannot close the host from its held database backup");
+        if(databaseQueries!=null&&databaseQueries.onWorker())
+            throw new IOException("cannot close the host from its held SQL worker");
         boolean interrupted=false,awaited=false;
         try{
             // Concurrent close callers wait for the same terminal owner;
@@ -980,6 +984,7 @@ public final class PluginHost implements AutoCloseable {
             }
             if(closed){
                 if(!retiredData.isEmpty())throw new IOException("plugin saved data remains pending after shutdown");
+                if(queryShutdownFailure!=null)throw new IOException("plugin SQL session close failed during shutdown",queryShutdownFailure);
                 if(awaited&&backupShutdownFailure!=null)
                     throw new IOException("plugin backup cleanup failed during shutdown",backupShutdownFailure);
                 return;
@@ -990,13 +995,17 @@ public final class PluginHost implements AutoCloseable {
             var ordered = new ArrayList<>(plugins.values());
             Collections.reverse(ordered);retireLocalMenus(ordered);
             closing=true;closingThread=Thread.currentThread();
-            if(databaseQueries!=null){databaseQueries.close();databaseQueries=null;}
-            // Native db_copy.Copier.stop: stop requests forbid further
-            // publication, but wait releases the host monitor so the actual
-            // backend can finish, close its connection and clean the stage.
-            while(!databaseBackups.isEmpty())try{wait();}
+            if(databaseQueries!=null)databaseQueries.stop(failure->{
+                synchronized(this){queryShutdownFailure=failure;databaseQueriesStopped=true;notifyAll();}
+            });
+            // Native AsyncIo.stop joins its database worker and Copier.stop
+            // finishes its held copies. Release the monitor: the worker's
+            // cancellation checks and physical owner cleanup still need it.
+            while(!databaseBackups.isEmpty()||databaseQueries!=null&&!databaseQueriesStopped)try{wait();}
             catch(InterruptedException waiting){interrupted=true;}
+            databaseQueries=null;
             IOException first=backupShutdownFailure;
+            if(queryShutdownFailure!=null)first=add(first,queryShutdownFailure);
             // Retained earlier retirements get one terminal ordinary attempt;
             // an active owner that fails below reports that failure instead of
             // entering an unbounded shutdown retry loop.

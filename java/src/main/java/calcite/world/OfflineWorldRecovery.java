@@ -175,7 +175,7 @@ public final class OfflineWorldRecovery {
             var timed=preview==null?null:preview.timedWitness();
             var selection=timed==null?null:new StockRescueReplay.TimedSelection(timed,java.util.Set.copyOf(preview.older()),preview.timedFiles(),preview.timedOversizedNewer(),preview.timedBackupPlayers());
             var retainedObservationTimes=new LinkedHashMap<String,java.nio.file.attribute.FileTime>();
-            if(selection!=null&&selection.backupPlayers())retainedObservationTimes.putAll(TimedPlayerBackupRecovery.copyTimes(source,plan,selection));
+            if(selection!=null&&(selection.backupPlayers()||plan.timedExactFileCohort()))retainedObservationTimes.putAll(TimedPlayerBackupRecovery.copyTimes(source,plan,selection));
             if(plan.timedRetainedObservation()){
                 // Only the explicitly admitted current retained command
                 // file or canonical UUID primaries carry exact native

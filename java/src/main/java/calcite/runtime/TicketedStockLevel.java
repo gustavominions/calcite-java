@@ -659,6 +659,24 @@ public final class TicketedStockLevel implements AutoCloseable {
         }catch(IOException failure){throw new IllegalStateException("could not read height",failure);}
     }
 
+    private long precipitationResolved,precipitationFlatResolved,precipitationClearWarm;
+    long precipitationResolved(){check();return precipitationResolved;}
+    long precipitationFlatResolved(){check();return precipitationFlatResolved;}
+    long precipitationClearWarm(){check();return precipitationClearWarm;}
+    private boolean ordinaryPrecipitationReads(){
+        return !closing&&residentReadWhole&&privateManagedWalker==-1&&privateManagedForced.isEmpty()&&chunks.permitsOrdinaryResidentReads();
+    }
+    Optional<TicketedStockChunks.PrecipitationBody> precipitationBody(int x,int z)throws IOException{
+        check();return ordinaryPrecipitationReads()?chunks.precipitationBody(x,z):Optional.empty();
+    }
+    boolean currentPrecipitationBody(TicketedStockChunks.PrecipitationBody body){
+        check();return ordinaryPrecipitationReads()&&chunks.readyOrder(body.column())==body.publication();
+    }
+    void resolvedPrecipitation(TicketedStockChunks.PrecipitationBody body){
+        check();precipitationResolved++;if(body.flat())precipitationFlatResolved++;
+    }
+    void clearWarmPrecipitation(){check();precipitationClearWarm++;}
+
     boolean spawnOriginOpen(BlockPos at,java.util.function.IntPredicate conducts) {
         check();
         try{

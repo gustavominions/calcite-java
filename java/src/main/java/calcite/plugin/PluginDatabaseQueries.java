@@ -6,23 +6,37 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /** Bounded local database read lane. It never waits on the server tick or plugin callback lock. */
-final class PluginDatabaseQueries implements AutoCloseable {
+final class PluginDatabaseQueries {
     private static final int MAX_SESSIONS=32;
     // Only the lane touches native connections; retirees never close a connection on the tick.
     private final Map<Path,Open> sessions=new LinkedHashMap<>(16,.75f,true);
     private final Semaphore outstanding=new Semaphore(33);
+    private final Object admission=new Object();
     private volatile boolean stopping;
+    private volatile Thread workerThread;
+    // The lane is the only closer. Remember a physical close refusal, even
+    // for a session retired just before terminal shutdown.
+    private IOException closeFailure;
     private final ThreadPoolExecutor worker=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,
-            new ArrayBlockingQueue<>(32),r->Thread.ofPlatform().daemon().name("plugin-sql-reader").unstarted(r),
+            new ArrayBlockingQueue<>(32),r->{
+                var thread=Thread.ofPlatform().daemon().name("plugin-sql-reader").unstarted(r);
+                workerThread=thread;return thread;
+            },
             new ThreadPoolExecutor.AbortPolicy()){
         @Override protected void afterExecute(Runnable task,Throwable failure){PluginDatabaseQueries.this.purge(false);}
-        @Override protected void terminated(){PluginDatabaseQueries.this.purge(true);}
     };
     private record Open(Object incarnation,Object ownerKey,Object sourceKey,PluginSqliteQueryEngine engine,
                         BooleanSupplier ended,PluginSqliteQueryEngine.Session connection){}
-    private static void close(Open item){try{item.connection.close();}catch(IOException|RuntimeException ignored){}}
+    private void close(Open item){
+        try{item.connection.close();}
+        catch(IOException|RuntimeException|LinkageError|AssertionError failure){
+            if(closeFailure==null)closeFailure=new IOException("plugin SQL session close failed",failure);
+        }
+    }
+    boolean onWorker(){return workerThread==Thread.currentThread();}
     private void purge(boolean all){
         var it=sessions.values().iterator();
         while(it.hasNext()){
@@ -32,7 +46,10 @@ final class PluginDatabaseQueries implements AutoCloseable {
     }
     void retire(){
         // A full queue already promises afterExecute. An idle worker needs an explicit wake.
-        try{worker.execute(()->{});}catch(RejectedExecutionException fullOrStopped){}
+        synchronized(admission){
+            if(stopping)return;
+            try{worker.execute(()->{});}catch(RejectedExecutionException fullOrStopped){}
+        }
     }
     private final class Query implements Runnable {
         private final Path owner;
@@ -103,14 +120,38 @@ final class PluginDatabaseQueries implements AutoCloseable {
         }
         var answer=new CompletableFuture<PluginSqliteQueryEngine.Result>();
         if(!outstanding.tryAcquire())throw new IOException("local SQL queue unavailable or full");
-        try{worker.execute(new Query(owner,incarnation,sql,params,maxBytes,engine,ended,answer));}
-        catch(RejectedExecutionException full){outstanding.release();throw new IOException("local SQL queue unavailable or full",full);}
+        synchronized(admission){
+            if(stopping){outstanding.release();throw new IOException("local SQL lane stopped");}
+            try{worker.execute(new Query(owner,incarnation,sql,params,maxBytes,engine,ended,answer));}
+            catch(RejectedExecutionException full){outstanding.release();throw new IOException("local SQL queue unavailable or full",full);}
+        }
         return answer;
     }
-    @Override public void close(){
-        stopping=true;
-        var pending=worker.shutdownNow();
+    /** Stop admission before cancellation; signal only after the executor's
+     * final worker turn has closed its physical sessions. The waiting helper
+     * never owns the host monitor or a SQLite connection. */
+    void stop(Consumer<IOException> terminal){
+        var pending=new ArrayList<Runnable>();
+        synchronized(admission){
+            stopping=true;
+            worker.getQueue().drainTo(pending);
+            // The executor termination hook can run on its shutdown caller,
+            // not the thread that opened a SQLite connection. Close sessions
+            // in a final actual worker turn, never from that hook.
+            var thread=workerThread;
+            if(thread!=null)thread.interrupt();
+            worker.execute(()->purge(true));
+            worker.shutdown();
+        }
         for(var task:pending)if(task instanceof Query query)
             query.finish(null,new InterruptedIOException("plugin SQL lane stopped"));
+        Thread.ofVirtual().name("plugin-sql-stop").start(()->{
+            boolean interrupted=false;
+            try{
+                while(!worker.isTerminated())try{worker.awaitTermination(Long.MAX_VALUE,TimeUnit.NANOSECONDS);}
+                catch(InterruptedException waiting){interrupted=true;}
+                terminal.accept(closeFailure);
+            }finally{if(interrupted)Thread.currentThread().interrupt();}
+        });
     }
 }

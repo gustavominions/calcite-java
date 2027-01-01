@@ -1,0 +1,114 @@
+/// CAL-3121 / CAL-2953: actual native ordinary grouped level, rules,
+/// clocks and independent typed saved data / existing UUID primary frames.
+module test.rescue_complete_file_cohort
+import server.log.{Entry}
+import storage.rescue.{Journal,JournalSetup,Recovery,journal_files,recover}
+import std.env.{args}
+import std.fs.{copy_dir_all,make_dir_all,metadata,read,remove_dir_all,set_modified,set_mode,temp_dir,write}
+import std.time.{Timestamp}
+import std.path.{join}
+import java.uuid.{Uuid}
+import std.bytes.{hex}
+import std.hash.{sha256}
+const MARK:i64=100000
+const EARLY:i64=99000
+const LATER:i64=100123
+pub fn main(){
+    assert(args().len()==1,"actual Java complete ordinary saver bodies")
+    let input=args()[0].copy()
+    let root=join(temp_dir()!,"native_complete_file_cohort_{Uuid.random().to_string()}")
+    let source=join(root.copy(),"source")
+    let source_world=join(source.copy(),"world")
+    let source_rescue=join(source.copy(),"rescue")
+    make_dir_all(join(source_world.copy(),"players/data"))!
+    make_dir_all(join(source_world.copy(),"data/minecraft"))!
+    let keys=[String("level.dat"),String("data/minecraft/game_rules.dat"),String("data/minecraft/world_clocks.dat"),
+            String("data/minecraft/command_storage.dat"),String("data/minecraft/scheduled_events.dat"),
+            String("data/minecraft/random_sequences.dat"),String("data/minecraft/stopwatches.dat"),
+            String("players/data/00000000-0000-0b89-0000-00000000000b.dat"),String("players/data/00000000-0000-0b89-0000-00000000000c.dat")]
+    var prior=List<List<u8>>()
+    var latest=List<List<u8>>()
+    for i in 0..9{
+        prior.push(read(join(input.copy(),"prior-{i}.dat"))!)
+        latest.push(read(join(input.copy(),"latest-{i}.dat"))!)
+    }
+    write(join(source_world.copy(),"level.dat"),read(join(input.copy(),"base-level.dat"))!)!
+    var lines=List<Entry>()
+    var journal=Journal.open(JournalSetup{folder:source_rescue.copy(),level:String("world"),max_bytes:16<<20,id:String("0011"),started_ms:5,prefix:String("journal")},source_world,mut lines)
+    for round in 0u64..2u64{
+        let tick=10+round*10
+        let bodies=if round==0{prior.copy()}else{latest.copy()}
+        journal.add(tick,[(keys[0].copy(),tick,bodies[0].copy()),(keys[1].copy(),tick,bodies[1].copy()),(keys[2].copy(),tick,bodies[2].copy())],mut lines)
+        for i in 3usize..9usize{
+            let at=tick+u64(i)-2
+            journal.add(at,[(keys[i].copy(),at,bodies[i].copy())],mut lines)
+        }
+    }
+    assert(lines.is_empty() and journal.active(),"actual native fourteen complete ordinary saver batches")
+    journal.close()
+    let files=journal_files(source_rescue.copy(),String("journal"));assert(files.len()==1,"one native saver")
+    let raw=read(files[0].1.copy())!
+    write(join(input.copy(),"native-journal.bin"),raw.copy())!
+    println("native-journal\t{raw.len()}\t{hex(sha256(raw))}")
+    for (shape,retained,fault) in [
+            ("mixed",0b100100101u32,0usize), ("pending",1u32,0usize), ("retained",511u32,0usize),
+            ("pending-write-refusal",0b100100101u32,3usize), ("retained-write-refusal",0b100100101u32,5usize)]{
+        let dirs=join(root.copy(),String(shape))
+        let world=join(dirs.copy(),"world")
+        let rescue=join(dirs.copy(),"rescue")
+        make_dir_all(join(world.copy(),"players/data"))!
+        make_dir_all(join(world.copy(),"data/minecraft"))!
+        copy_dir_all(source_rescue.copy(),rescue.copy())!
+        let mark=join(world.copy(),"rescue-past-0011-101")
+        write(mark.copy(),[])!
+        set_modified(mark,Timestamp{unix_ms:MARK})!
+        for i in [0usize,7usize,8usize]{
+            let previous=join(world.copy(),"{keys[i]}_old")
+            write(previous.copy(),prior[i].copy())!
+            set_modified(previous,Timestamp{unix_ms:EARLY})!
+        }
+        for i in 0usize..9usize{
+            let keep=(retained & (1u32<<u32.wrap(i)))!=0
+            let path=join(world.copy(),keys[i].copy())
+            write(path.copy(),if keep{latest[i].copy()}else{prior[i].copy()})!
+            set_modified(path,Timestamp{unix_ms:if keep{LATER}else if i%2==0{EARLY}else{MARK}})!
+        }
+        if fault>0{
+            let denied=join(world.copy(),keys[fault].copy())
+            let bytes=read(denied.copy())!
+            set_mode(denied.copy(),0o444)!
+            lines=[]
+            let first=recover(rescue.copy(),world.copy(),String("world"),String("2026-12-24_12-00-00"),none,mut lines)
+            let Recovery.Retry(_)=first else panic("native actual complete writable-open refusal missing: {shape} {first}")
+            assert(read(denied.copy())! == bytes,"native protected primary changed")
+            for i in [0usize,7usize,8usize]{
+                let previous=join(world.copy(),"{keys[i]}_old")
+                assert(read(previous.copy())! == prior[i] and metadata(previous)!.modified.unix_ms==EARLY,"native write refusal changed backup")
+            }
+            set_mode(denied,0o644)!
+            println("{shape}\twritable-open-refusal")
+        }
+        lines=[]
+        let r=recover(rescue,world.copy(),String("world"),String("2026-12-24_12-00-00"),none,mut lines)
+        var pending=0usize
+        for i in 0usize..9usize{
+            let keep=(retained & (1u32<<u32.wrap(i)))!=0
+            let path=join(world.copy(),keys[i].copy())
+            assert(read(path.copy())! == latest[i],"native complete current output differs {shape} {i}")
+            assert(metadata(path)!.modified.unix_ms>LATER,"native later/earlier primary did not get fresh physical reissue {shape} {i}")
+            if not keep{pending+=1}
+            println("{shape}\t{i}\t{if keep{"retained-reissued"}else{"rewrite"}}\t{hex(sha256(latest[i].copy()))}")
+        }
+        for i in [0usize,7usize,8usize]{
+            let previous=join(world.copy(),"{keys[i]}_old")
+            assert(read(previous.copy())! == prior[i] and metadata(previous)!.modified.unix_ms==EARLY,"native complete recovery changed backup")
+        }
+        if pending==0{
+            let Recovery.Matched=r else panic("native all retained complete cohort not matched: {r}")
+        }else{
+            let Recovery.Done(done)=r else panic("native complete cohort not recovered: {r}")
+            assert(done.levels+done.players+done.saved==pending,"native complete applied count differs {shape}")
+        }
+    }
+    remove_dir_all(root)!
+}

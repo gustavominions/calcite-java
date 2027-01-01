@@ -10,9 +10,10 @@ import java.time.Instant;
 import java.util.*;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
-/** CAL-3121: missing primary and exact known UUID backup, optionally
- * one actual immutable level metadata owner, in one ordinary timed
- * saver. No backup publication or player session. */
+/** CAL-3121 / CAL-2953: exact ordinary timed file recovery owner.
+ * Covers the earlier known missing level/UUID backup branch and
+ * the separate complete existing level/rule/clock + typed file
+ * cohort. No backup publication, provider or player session. */
 final class TimedPlayerBackupRecovery {
     private TimedPlayerBackupRecovery(){}
     private record Image(byte[] bytes,FileTime time,Object key){}
@@ -41,12 +42,13 @@ final class TimedPlayerBackupRecovery {
                        boolean retained,boolean existing,PrimaryProof primaryProof) {
         boolean wasPresent(){return primaryProof!=null;}
     }
-    record Cut(RescueJournalPlan.Plan plan,List<Row> rows) {
-        Cut {rows=List.copyOf(rows);}
+    record Cut(RescueJournalPlan.Plan plan,List<Row> rows,Image previousLevel,Map<Path,Object> parents) {
+        Cut {rows=List.copyOf(rows);parents=Map.copyOf(parents);}
         int changed(){return (int)rows.stream().filter(row->!row.retained&&!row.existing).count();}
     }
 
     static boolean selected(Path world,RescueJournalPlan.Plan source,StockRescueReplay.TimedSelection selection)throws IOException{
+        if(source.timedExactFileCohort())return true;
         if(selection!=null)return selection.backupPlayers();
         if(!source.timedBackupPlayerEligible())return false;
         boolean missing=false;
@@ -59,17 +61,37 @@ final class TimedPlayerBackupRecovery {
     }
 
     static Cut prepare(Path world,RescueJournalPlan.Plan source,StockRescueReplay.TimedSelection selection)throws IOException{
-        if(!source.timedBackupPlayerEligible())throw new IOException("native timed UUID backup source is not a complete ordinary known player saver");
+        boolean cohort=source.timedExactFileCohort();
+        if(!cohort&&!source.timedBackupPlayerEligible())throw new IOException("native timed exact source is not a complete ordinary known saver");
+        if(cohort&&selection!=null&&selection.backupPlayers())throw new IOException("native timed current cohort cannot choose a backup owner");
         verifyLevel(world,source);
         var rows=new ArrayList<Row>();var older=new ArrayList<String>();var digests=new LinkedHashMap<String,String>();
+        var parents=new LinkedHashMap<Path,Object>();
+        Image previousLevel=null;
+        if(cohort){
+            previousLevel=stable(world.resolve(RescueJournalPlan.CLOCK_BACKUP));
+            RescueJournalPlan.validateTimedFile(RescueJournalPlan.CLOCK_LEVEL,previousLevel.bytes);
+            String expected=RescueJournalPlan.retainedObservationDigest(previousLevel.time,previousLevel.bytes);
+            if(!source.timedClockBackupDigest().equals(SavedWorldWritePlan.digest(previousLevel.bytes))
+                    ||selection!=null&&!expected.equals(selection.fileDigests().get(RescueJournalPlan.CLOCK_BACKUP)))
+                throw new IOException("native timed current cohort prior level backup changed");
+            digests.put(RescueJournalPlan.CLOCK_BACKUP,expected);
+        }
         boolean missing=false;
         for(var row:source.files()){
             Path primary=world.resolve(row.key()),backup=primary.resolveSibling(primary.getFileName()+"_old");
             requireParents(world,primary.getParent());
+            if(cohort)for(Path path=primary.getParent();path!=null&&path.startsWith(world);path=path.getParent()){
+                var attr=attributes(path);
+                if(attr==null||!attr.isDirectory()||attr.fileKey()==null)throw new IOException("native timed current cohort requires exact parent identity: "+path);
+                var before=parents.putIfAbsent(path,attr.fileKey());
+                if(before!=null&&!before.equals(attr.fileKey()))throw new IOException("native timed current cohort parent changed: "+path);
+            }
             String witness=selection==null?null:selection.fileDigests().get(row.key());
             if(selection!=null&&witness==null)throw new IOException("native timed UUID backup source witness absent: "+row.key());
             boolean present=selection==null?attributes(primary)!=null:witness.startsWith("primary:");
-            if(present&&!source.timedBackupLevel())throw new IOException("native timed UUID-only backup source requires all original primaries absent");
+            if(cohort&&!present)throw new IOException("native timed current cohort requires exact existing primary: "+row.key());
+            if(present&&!cohort&&!source.timedBackupLevel())throw new IOException("native timed UUID-only backup source requires all original primaries absent");
             missing|=!present;
             Path observedPath=present?primary:backup;
             Image observed=stable(observedPath);
@@ -77,9 +99,11 @@ final class TimedPlayerBackupRecovery {
             PrimaryProof proof=present?(selection==null?new PrimaryProof(observed.time,SavedWorldWritePlan.digest(observed.bytes)):PrimaryProof.parse(witness)):null;
             boolean retained=(present?proof.time:observed.time).toMillis()>source.timedWitness().modifiedMillis();
             boolean level=row.key().equals(RescueJournalPlan.CLOCK_LEVEL);
-            String prior=level?source.timedPlayerLevelPrior():source.timedPlayerPriors().get(row.key());
+            String prior=level?(cohort?source.timedClockBackupDigest():source.timedPlayerLevelPrior()):source.timedFilePriors().get(row.key());
             String latest=SavedWorldWritePlan.digest(row.payload());
             String expected=retained?latest:prior;
+            if(level&&cohort&&(!retained||!RescueJournalPlan.timedClockLevelIdentity(previousLevel.bytes).equals(RescueJournalPlan.timedClockLevelIdentity(row.payload()))))
+                throw new IOException("native timed current cohort requires exact later level and immutable prior backup");
             if(level&&!RescueJournalPlan.timedClockLevelIdentity(observed.bytes).equals(RescueJournalPlan.timedClockLevelIdentity(row.payload())))
                 throw new IOException("native timed backup level changes immutable current world metadata");
             if(expected==null||!expected.equals(present?proof.digest:SavedWorldWritePlan.digest(observed.bytes)))
@@ -108,10 +132,10 @@ final class TimedPlayerBackupRecovery {
             digests.put(row.key(),digest);if(retained)older.add(row.key());
             rows.add(new Row(row.key(),primary,observedPath,observed,row.payload(),retained,existing,proof));
         }
-        if(!missing)throw new IOException("native timed mixed replacement requires an actual originally absent primary");
+        if(!cohort&&!missing)throw new IOException("native timed mixed replacement requires an actual originally absent primary");
         if(selection!=null&&!Set.copyOf(older).equals(selection.older()))
             throw new IOException("native timed UUID backup retained set differs");
-        var cut=new Cut(source.withTimedBackupPlayers().withOlder(older).withTimedFiles(digests),rows);
+        var cut=new Cut((cohort?source:source.withTimedBackupPlayers()).withOlder(older).withTimedFiles(digests),rows,previousLevel,parents);
         verify(world,cut,Set.of(),Map.of(),false);return cut;
     }
 
@@ -119,10 +143,11 @@ final class TimedPlayerBackupRecovery {
         StorageProviderPin.requireAnvil(world);
         if(!source.timedWitness().equals(RescuePastMarks.requireTimed(world,source.timedWitness().name())))
             throw new IOException("native timed UUID backup mark changed");
-        // In the mixed native half-replacement cut the current primary
-        // may legitimately be absent; its exact known backup is instead
-        // a row of this same immutable scope, rechecked with every UUID.
-        if(source.timedBackupLevel())return;
+        // The mixed half-replacement has its level/backup row in
+        // the exact scope. The complete-current branch has both an
+        // exact retained level row and the independent observed prior
+        // backup. Both are rechecked with every other selected file.
+        if(source.timedBackupLevel()||source.timedExactFileCohort())return;
         var image=stable(world.resolve("level.dat"));
         if(!source.timedPlayerBaseLevel().equals(SavedWorldWritePlan.digest(image.bytes)))
             throw new IOException("native timed UUID backup requires existing exact current journal level");
@@ -132,12 +157,19 @@ final class TimedPlayerBackupRecovery {
 
     private static void verify(Path world,Cut cut,Set<String> published,Map<String,Image> renewed,boolean completed)throws IOException{
         verifyLevel(world,cut.plan);
+        for(var parent:cut.parents.entrySet()){
+            var attr=attributes(parent.getKey());
+            if(attr==null||!attr.isDirectory()||!parent.getValue().equals(attr.fileKey()))
+                throw new IOException("native timed current cohort parent identity changed: "+parent.getKey());
+        }
+        if(cut.previousLevel!=null&&!same(cut.previousLevel,stable(world.resolve(RescueJournalPlan.CLOCK_BACKUP))))
+            throw new IOException("native timed current cohort prior level backup bytes/time/identity changed");
         for(var row:cut.rows){
             requireParents(world,row.primary.getParent());
             Image now=stable(row.source);
             boolean intended=!row.retained&&(row.existing||completed||published.contains(row.key));
             if(row.wasPresent()){
-                if(intended?!Arrays.equals(now.bytes,row.intended):!same(renewed.getOrDefault(row.key,row.observed),now))
+                if((intended&&!Arrays.equals(now.bytes,row.intended))||!same(renewed.getOrDefault(row.key,row.observed),now))
                     throw new IOException("native timed present primary bytes/time/identity changed: "+row.key);
             }else{
                 if(!same(row.observed,now))
@@ -202,6 +234,7 @@ final class TimedPlayerBackupRecovery {
                 if(row.wasPresent())verifyWritable(row.primary,row.observed.bytes);
                 Path stage=stage(row.primary,row.intended,null,row.wasPresent());
                 try{
+                    Image replacement=row.wasPresent()?stable(stage):null;
                     verify(world,cut,published,renewed,false);
                     // The existing exclusive owner may replace only the
                     // exact proven earlier primary. Absent primaries retain
@@ -211,6 +244,10 @@ final class TimedPlayerBackupRecovery {
                         MetadataPublication.moveWithRetry(stage,row.primary);
                     }else MetadataPublication.moveWithRetry(stage,row.primary,(from,to)->Files.move(from,to));
                     MetadataPublication.syncMoved(row.primary);
+                    if(replacement!=null){
+                        if(!same(replacement,stable(row.primary)))throw new IOException("native timed exact primary publication changed: "+row.key);
+                        renewed.put(row.key,replacement);
+                    }
                     published.add(row.key);count++;
                 }finally{Files.deleteIfExists(stage);}
             }
@@ -226,10 +263,15 @@ final class TimedPlayerBackupRecovery {
                 verifyWritable(row.primary,row.intended);
                 Path stage=stage(row.primary,row.intended,null,true);
                 try{
+                    Image replacement=row.wasPresent()?stable(stage):null;
                     verify(world,cut,published,renewed,true);
                     verifyWritable(row.primary,row.intended);
                     MetadataPublication.moveWithRetry(stage,row.primary);
                     MetadataPublication.syncMoved(row.primary);
+                    if(replacement!=null){
+                        if(!same(replacement,stable(row.primary)))throw new IOException("native timed exact primary reissue changed: "+row.key);
+                        renewed.put(row.key,replacement);
+                    }
                 }finally{Files.deleteIfExists(stage);}
             }
             var directories=new TreeSet<Path>(Comparator.comparingInt(Path::getNameCount).reversed().thenComparing(Comparator.naturalOrder()));
@@ -245,6 +287,7 @@ final class TimedPlayerBackupRecovery {
                                          StockRescueReplay.TimedSelection selection)throws IOException{
         var cut=prepare(world,source,selection);var times=new LinkedHashMap<String,FileTime>();
         for(var row:cut.rows)times.put(row.wasPresent()?row.key:row.key+"_old",row.observed.time);
+        if(cut.previousLevel!=null)times.put(RescueJournalPlan.CLOCK_BACKUP,cut.previousLevel.time);
         return times;
     }
 

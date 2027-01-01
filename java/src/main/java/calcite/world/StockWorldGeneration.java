@@ -175,6 +175,12 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     public FlatSpawnOrigin flatSpawnOrigin(WorldChunk chunk){
         return ground==null?null:ground.spawnOrigin(chunk);
     }
+    /** Native flat_uniform_heights[MOTION_BLOCKING] and flat_single_biome,
+     * valid only for this actual installed, unchanged dry body. */
+    public record FlatPrecipitation(int top,int biome){}
+    public FlatPrecipitation flatPrecipitation(WorldChunk chunk){
+        return ground==null?null:ground.precipitation(chunk);
+    }
     public boolean matchesDryFlatGround(WorldChunk chunk){return ground!=null&&ground.matchesDryBlocks(chunk);}
     public boolean ownsUniformFlatLight(){return ground!=null;}
     public WorldLighting.HorizontalRows uniformFlatLightRows(){return ground==null?null:ground.lightRows();}
