@@ -31,10 +31,15 @@ final class UniformFlatGround {
     }
 
     UniformFlatGround(FlatWorldSettings flat,NoiseTerrain.Level level) {
+        this(flat,level,false);
+    }
+
+    /** Explicit heightmap-only A/B of the same actual flat cohort owner. */
+    UniformFlatGround(FlatWorldSettings flat,NoiseTerrain.Level level,boolean nativeHeights) {
         var props=ChunkProperties.vanilla26_4_1();
         var biomes=VanillaWorldRegistries.v26_4_1().biomes();
         int biome=biomes.decode(new StringTag(flat.biome()));
-        ground=new WorldChunk(level.minY(),level.height()>>4,props,biome);
+        ground=new WorldChunk(level.minY(),level.height()>>4,props,biome,nativeHeights);
         // Native FlatWorld.layered_lit sets a whole layer on the air-seeded chunk.
         // In particular a fully solid section still has the unused air wire slot.
         int[] layers=flat.adjustedLayers();

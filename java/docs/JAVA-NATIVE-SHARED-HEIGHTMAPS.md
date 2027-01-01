@@ -105,7 +105,102 @@ on the compiled Java main/test classpath. Without arguments the
 test checks the pinned native SHA-256 as well as the paired scalar
 and candidate outputs and cold documents.
 
-No timing was performed. The candidate is opt-in for a later
-isolated comparison; a meaningful ordinary copy/edit/query and
-full chunk operation gain, not merely fewer heightmap arrays,
-is required before considering any default change.
+## Isolated measurement of actual flat cohorts
+
+The published candidate `5174b67` was measured after `b070758`,
+with no intervening heightmap source changes. Six fresh JVMs in
+ABBAAB order, same OpenJDK 21.0.13.1, CPU 8 affinity, fixed 512 MiB
+heap, ten warmup and twenty measured turns per fork. Other workers
+were stopped for the timed interval.
+
+The benchmark adds a package-local explicit heightmap-only selector
+to the existing `UniformFlatGround` owner; its ordinary constructor
+and all existing public/default selectors remain scalar. The same
+actual flat prototype construction and `begin/advance/take` cohort
+path runs three stock 24-section profiles: normal bedrock/dirt/grass,
+a higher dry stone/grass surface, and all-air. Two nine-column
+cohorts per profile give 54 siblings per turn. Each sibling's all-six
+256-column heights and raw maps are checked before changes. One
+third of the siblings remain unchanged, one third receive held
+final priming and ordinary edits, one third receive all-six priming
+and mixed larger edits spanning section seams. Edits use the actual
+stock world chunk mutation owner, including no-ops, same-mask
+replacement, insertion, height removal, leaves and fluids.
+
+The `copy` phase times the actual cohort materialization and all
+initial logical height reads. The `full` phase includes that phase,
+exact initial packed word checks, actual held prime/edit operations,
+all 54 ordinary complete named FULL NBT writes and physical Anvil
+cold reopens through the existing stock decoder. Prototype creation
+and reference establishment are outside timings. Complete cold raw
+NBT and all six persisted heightmaps are compared outside the
+timed section, including the four actual decoder live maps. The
+independent pinned native heightmap witness above passed before the
+benchmark. No source/decoder/holder authority changes are involved.
+
+```sh
+taskset -c 8 java -ea -Xms512m -Xmx512m -cp <main-and-test-classpath> \
+  calcite.world.NativeSharedHeightmapsBench scalar 10 20
+taskset -c 8 java -ea -Xms512m -Xmx512m -cp <main-and-test-classpath> \
+  calcite.world.NativeSharedHeightmapsBench shared 10 20
+```
+
+Across 120 measured turns (6,480 physical FULL documents), all exact
+initial packed words produce SHA-256
+`1d7e20ad575b6c385e1f074605bb8f77226be18d392827135b952ddf2dcc55f7`
+and all cold FULL named bytes produce SHA-256
+`36ebf19f6842b994948a83ea8b3a2600258a2c1ee19452d2bca9f4f3d595caf3`.
+Every logical initial height query also matches the reference; the
+exact cold output and four live loaded maps agree. All 240 phase
+rows are in `evidence/native-shared-heightmaps-java-ab.tsv`.
+The process CPU clock has 10 ms granularity, so copy-phase process
+CPU p50 zero does not represent zero work.
+
+### Per-fork p50/p95
+
+All times below are ms; allocation is caller-thread bytes. Each
+adjacent A/B comparison is (1 vs 2), (4 vs 3), (5 vs 6) in the actual
+interleaved order. p95 is nearest-rank on the measured rows.
+
+| Phase/fork | Variant | Wall p50/p95 | Main CPU p50/p95 | Process CPU p50/p95 | Allocation p50/p95 |
+|---|---|---:|---:|---:|---:|
+| copy 1 | scalar | 1.808/7.897 | 1.507/2.004 | 0.000/10.000 | 3,197,336/3,197,336 |
+| copy 2 | shared | 1.975/7.930 | 1.546/2.224 | 0.000/10.000 | 2,527,304/2,527,304 |
+| copy 3 | shared | 1.488/6.347 | 1.466/1.899 | 0.000/10.000 | 2,527,304/2,527,304 |
+| copy 4 | scalar | 2.275/6.559 | 1.920/2.313 | 0.000/10.000 | 3,197,336/3,197,336 |
+| copy 5 | scalar | 2.170/7.086 | 1.857/2.326 | 0.000/20.000 | 3,197,336/3,197,336 |
+| copy 6 | shared | 1.887/7.409 | 1.856/2.309 | 0.000/10.000 | 2,527,304/2,527,304 |
+| full 1 | scalar | 64.360/76.486 | 29.028/33.665 | 60.000/80.000 | 33,292,896/33,458,064 |
+| full 2 | shared | 66.153/80.137 | 29.826/35.957 | 65.000/80.000 | 32,872,128/32,872,216 |
+| full 3 | shared | 64.943/81.274 | 29.886/34.747 | 65.000/80.000 | 32,864,264/32,864,376 |
+| full 4 | scalar | 59.910/84.705 | 28.770/34.154 | 60.000/80.000 | 33,407,692/33,454,960 |
+| full 5 | scalar | 62.359/82.095 | 30.418/35.086 | 65.000/90.000 | 33,422,376/33,456,128 |
+| full 6 | shared | 69.216/85.784 | 32.772/42.404 | 70.000/90.000 | 32,819,504/32,929,616 |
+
+
+### Pooled p50/p95
+
+| Phase | Variant | Wall p50/p95 | Main CPU p50/p95 | Process CPU p50/p95 | Allocation p50/p95 |
+|---|---|---:|---:|---:|---:|
+| copy | scalar | 2.145/7.509 | 1.779/2.313 | 0.000/10.000 | 3,197,336/3,197,336 |
+| copy | shared | 1.838/7.930 | 1.603/2.251 | 0.000/10.000 | 2,527,304/2,527,304 |
+| full | scalar | 61.673/82.095 | 29.451/34.779 | 60.000/80.000 | 33,422,376/33,458,064 |
+| full | shared | 66.436/82.517 | 30.717/37.093 | 70.000/80.000 | 32,861,780/32,872,216 |
+
+Copy/read pooled p50 wall improved 2.145 -> 1.838 ms, main CPU
+1.779 -> 1.603 ms and caller allocation 3,197,336 -> 2,527,304 bytes
+(-20.96%). The copy p95 wall regresses slightly (7.509 -> 7.930 ms).
+Full pooled p50 wall regresses 61.673 -> 66.436 ms (+7.72%), main CPU
+29.451 -> 30.717 ms, process CPU 60 -> 70 ms, while allocation
+falls 33,422,376 -> 32,861,780 bytes. Full p95 elapsed is
+82.095 -> 82.517 ms, and main CPU p95 is 34.779 -> 37.093 ms.
+
+All three adjacent full fork median pairs regress elapsed:
+64.360 -> 66.153, 59.910 -> 64.943, 62.359 -> 69.216 ms.
+Main-thread and process CPU also regress in every pair; only
+20/60 same-turn paired full wall samples favor shared storage.
+Therefore the explicit layout remains a reference; **do not**
+select it by default. Reduced copy allocation and faster
+isolated reads are insufficient when the actual copy/prime/edit/
+cold physical operation gets slower. This is a scoped Java-vs-Java
+measurement, not a whole-server performance claim.

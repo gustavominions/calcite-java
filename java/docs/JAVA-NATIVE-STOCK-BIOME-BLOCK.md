@@ -230,3 +230,47 @@ cold Anvil body remain equal. No repeat biome/terrain dispatch.
 This is a normal stock generation source/lifetime change, not a
 measured optimization or whole-server/multi-worker native
 scheduler parity claim.
+
+## Fresh JVM byte-order guard
+
+A first isolated comparison at Java `b070758587baecbc51d18fe5be925bf5c129144d`
+aborted after the first A and B fork (three warm and three measured
+trials each), before reporting a speed result. Each fork's own FULL
+and packet and its cold Anvil reopens matched. Across the two JVMs,
+the packet remained byte-identical (52,770 bytes, SHA-256
+`48233205dd9ce4bb17dfd3c50cc25b9995e17618b121ed051c7dbaaf709c9013`)
+but the 62,144-byte lit FULL differed:
+
+- A: `960d0a821363f4a29d2df78b0dea9636104d632eae46cf00d1686c270dd3dec8`
+- B: `8f7c813486204ce407d7065ac4b5a6caf7dba818a5cd86c25df894932ef222e0`
+
+Recursive NBT comparison found precisely one ordered compound
+difference at `/structures`, [starts, References] versus
+[References, starts]; zero typed value, collection or list
+differences. Both factories use the same `FreshStockDecoration.EMPTY_STRUCTURES`,
+whose `Map.of` iteration order varied between JVMs. This is a
+pre-existing shared serialization determinism gap, not a difference
+in biome scheduling or Finish modes. The failed runs are not valid
+raw-byte A/B performance evidence.
+
+The native `make_empty_structures_tag` and `ChunkRest.empty` use a
+JavaHashMap with the same authored keys. Its observed pinned native
+FULL serializes References then starts. The linked compound now
+retains that order explicitly, independently of Java's immutable
+map salt. Neither biome, terrain, lighting, packet nor live
+authority changes. `StockEmptyStructuresOrderTest A|B output-dir`
+checks the actual two factories in independently started JVMs,
+the previous native unlit FULL bytes, exact lit FULL and packet,
+and cold physical Anvil reopens. Compare the emitted `full.nbt`
+and `packet.bin` byte-for-byte across fresh JVMs before retrying the
+unchanged strict benchmark gate.
+
+Verified four ordinary fresh processes (A/B/A/B), plus one A and one
+B using the opposite `Map.of` starts-first control order
+(`-Xshare:off`, optional third test argument `starts`, exit 77 for
+a process with the other control order). All six matched the pinned
+47,684-byte native unlit FULL, the exact 62,144-byte lit FULL
+`8f7c813486204ce407d7065ac4b5a6caf7dba818a5cd86c25df894932ef222e0`,
+the same full packet above, and six cold physical Anvil reopens.
+The raw outputs were compared byte-for-byte across all six fresh
+JVMs. These are correctness runs, not timing samples.

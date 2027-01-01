@@ -21,8 +21,17 @@ import java.util.Set;
  * can be advanced one terrain or decoration job at a time. No columns are published to a world.
  */
 public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
-    private static final CompoundTag EMPTY_STRUCTURES=new CompoundTag(Map.of(
-            "starts",new CompoundTag(Map.of()),"References",new CompoundTag(Map.of())));
+    private static final CompoundTag EMPTY_STRUCTURES=emptyStructures();
+    private static CompoundTag emptyStructures(){
+        // Native make_empty_structures_tag inserts into JavaHashMap,
+        // whose serialized order is References then starts. Map.of
+        // randomizes iteration order across JVMs even for these two keys.
+        var ordered=new LinkedHashMap<String,calcite.wire.NbtCodec.Tag>();
+        var empty=new CompoundTag(Map.of());
+        ordered.put("References",empty);
+        ordered.put("starts",empty);
+        return new CompoundTag(ordered);
+    }
 
     public record Column(TerrainHandoff.Unlit terrain,SavedChunkTicks.Queues ticks,
                          calcite.wire.NbtCodec.CompoundTag structures,
