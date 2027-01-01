@@ -77,8 +77,13 @@ final class RescueLevelIdentity {
             if(!damaged(bytes))return new Source(bytes,false);
         }
         byte[] previous=read(world.resolve("level.dat_old"));
-        requireCurrent(previous,"level.dat_old");
+        requirePhysicalCurrent(previous,"level.dat_old");
         return new Source(previous,true);
+    }
+
+    private static void requirePhysicalCurrent(byte[] bytes,String name)throws IOException{
+        try { LevelDatFile.readPhysicalCurrent(bytes); }
+        catch(IllegalArgumentException invalid){throw new IOException(name+" is not current level metadata",invalid);}
     }
 
     private static void requireCurrent(byte[] bytes,String name)throws IOException {
@@ -97,7 +102,7 @@ final class RescueLevelIdentity {
     /** Existing metadata migration precondition, except at a genuine missing/damaged-primary cut. */
     private static void preflight(Path world,boolean windows)throws IOException {
         if(absent(world.resolve("level.dat"))){
-            requireCurrent(read(world.resolve("level.dat_old")),"level.dat_old");
+            requirePhysicalCurrent(read(world.resolve("level.dat_old")),"level.dat_old");
             return;
         }
         // Preserve the existing one-read normal metadata preflight. Only a
@@ -207,7 +212,7 @@ final class RescueLevelIdentity {
             if(!absent(archive))archive=world.resolve(prefix+"_"+java.util.UUID.randomUUID().toString());
         }
         WorldTimeFiles.publishPreviousLevel(primary,previous,archive);
-        requireCurrent(read(primary.path()),"level.dat");
+        requirePhysicalCurrent(read(primary.path()),"level.dat");
     }
 
     static RescueJournalPlan.Plan plan(Path world,String level,Map<String,byte[]> journals,

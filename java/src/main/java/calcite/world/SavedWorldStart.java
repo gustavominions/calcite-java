@@ -1084,9 +1084,31 @@ public final class SavedWorldStart implements AutoCloseable {
             private long acceptedMapGeneration;
             private int last=-1;
             private WorldTimeFiles.Image indexSource;
+            private boolean resultSourceLent;
+            private void requireReturnedMapSource(){
+                if(resultSourceLent)throw new IllegalStateException("stock map result source is still lent");
+            }
+            @Override public <T> T withResultSource(int id,java.util.function.Function<calcite.runtime.StockMapScaling.MapData,T> derive){
+                synchronized(SavedWorldStart.this){
+                    active();requireReturnedMapSource();Objects.requireNonNull(derive);
+                    var source=read(id);
+                    if(source==null)return null;
+                    var held=maps.remove(id);
+                    if(held==null||held.orElse(null)!=source)throw new IllegalStateException("stock map result cache source changed");
+                    resultSourceLent=true;
+                    try{return derive.apply(source);}
+                    finally{
+                        // Hand back exactly the original row. Its physical
+                        // source and existing dirty reference were never
+                        // changed by borrowing, so neither can be retired.
+                        resultSourceLent=false;
+                        if(maps.putIfAbsent(id,held)!=null)throw new IllegalStateException("stock map source was replaced while lent");
+                    }
+                }
+            }
             @Override public calcite.runtime.StockMapScaling.MapData read(int id) {
                 synchronized(SavedWorldStart.this) {
-                    active();
+                    active();requireReturnedMapSource();
                     if(id<0)return null;
                     var cached=maps.get(id);
                     if(cached!=null)return cached.orElse(null);
@@ -1110,7 +1132,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 }
             }
             private boolean mapWritable(int id,calcite.runtime.StockMapScaling.MapData before){
-                    active();
+                    active();requireReturnedMapSource();
                     if(id<0||maps.getOrDefault(id,Optional.empty()).orElse(null)!=before)return false;
                     try{
                         requireKnownSave();
@@ -1177,6 +1199,7 @@ public final class SavedWorldStart implements AutoCloseable {
             }
             @Override public void checkpointFrames()throws IOException{
                 synchronized(SavedWorldStart.this){
+                    requireReturnedMapSource();
                     if(stockSavedDataCheckpoint!=null&&!stockSavedDataCheckpoint.mapCuts.isEmpty())
                         throw new IOException("stock map checkpoint still awaits owner acceptance");
                     if(dirtyFrames.isEmpty())return;
@@ -1203,10 +1226,12 @@ public final class SavedWorldStart implements AutoCloseable {
                 }
             }
             private StockMapCheckpointCut.Group captureOrdinaryGroup()throws IOException{
+                requireReturnedMapSource();
                 var cuts=ordinaryJournaledMapPrefix();
                 return cuts.size()<2?null:new StockMapCheckpointCut.Group(this,rescue,acceptedMapGeneration,capturedRescueTick(),cuts);
             }
             private void publishOrdinaryGroup(StockMapCheckpointCut.Group group)throws IOException{
+                requireReturnedMapSource();
                 if(!ordinaryGroupScope())throw new IOException("ordinary journaled map scope changed");
                 requireMapGroup(group);
                 var publication=new SavePublication();
@@ -1284,7 +1309,7 @@ public final class SavedWorldStart implements AutoCloseable {
 
             @Override public int create(calcite.runtime.StockMapScaling.MapData data) {
                 synchronized(SavedWorldStart.this) {
-                    active();
+                    active();requireReturnedMapSource();
                     var publication=new SavePublication();
                     try {
                         requireKnownSave();
@@ -1331,6 +1356,7 @@ public final class SavedWorldStart implements AutoCloseable {
         /** Seal only the actual previously authorized cached map rows. If
          * exact physical identity is unavailable keep the original sync route. */
         private LinkedHashMap<Integer,StockMapCheckpointCut> captureCheckpoint(){
+            requireReturnedMapSource();
             var cuts=new LinkedHashMap<Integer,StockMapCheckpointCut>();
             if(dirtyFrames.isEmpty())return cuts;
             try{
@@ -1350,10 +1376,12 @@ public final class SavedWorldStart implements AutoCloseable {
             }catch(IOException unavailable){return null;}
         }
         private void handed(LinkedHashMap<Integer,StockMapCheckpointCut> cuts){
+            requireReturnedMapSource();
             if(!cuts.isEmpty())acceptedMapGeneration++;
             for(var cut:cuts.values())dirtyFrames.remove(cut.id);
         }
         private void accept(LinkedHashMap<Integer,StockMapCheckpointCut> cuts){
+            requireReturnedMapSource();
             var retained=new LinkedHashMap<Integer,calcite.runtime.StockMapScaling.MapData>();
             for(var cut:cuts.values()){
                 if(cut.saved!=null)frameSources.put(cut.id,cut.saved);
@@ -3269,6 +3297,12 @@ requireKnownSave();
                 &&pendingStockPois.values().stream().allMatch(Map::isEmpty);
     }
 
+    /** The mixed checkpoint can select POI repairs, but map ownership is
+     * not part of this cut. Keep the existing independent map phase idle. */
+    public synchronized boolean ordinaryMixedMapsIdle(){
+        return stockMapStore==null||stockMapStore.dirtyFrames.isEmpty();
+    }
+
     private boolean canStageStockTerrain(){
         return stockTerrainCheckpoint==null&&stockSavedDataCheckpoint==null&&stockEntityCheckpoint==null&&
                 stockPoiCheckpoint==null&&canQueueStockEntityCheckpoint()&&stockRegionInbox.diagnostic().total()==0&&
@@ -3523,7 +3557,7 @@ requireKnownSave();
     /** Flush POI repairs and upgrades discovered while loading stock columns. */
     public synchronized void checkpointStockPois()throws IOException {
         active();requireKnownSave();
-        if(stockPoiCheckpoint!=null)throw new IOException("stock POI checkpoint still awaits owner acceptance");
+        if(stockPoiCheckpoint!=null||mixedPoiPublishing)throw new IOException("stock POI checkpoint still awaits owner acceptance");
         if(lock.isShared())throw new IOException("stock POI storage is not owned");
         long timestamp=Clock.systemUTC().instant().getEpochSecond();
         if(timestamp<0||timestamp>0xffff_ffffL)throw new IOException("invalid POI write timestamp");
@@ -6262,6 +6296,84 @@ requireKnownSave();
         return result;
     }
 
+    private boolean mixedPoiPublishing;
+    private final class MixedPoiCut implements AutoCloseable{
+        final List<String> dimensions=new ArrayList<>(3);
+        final List<StockJournaledPoiCut.Prepared> cuts=new ArrayList<>(3);
+        final int timestamp;
+        MixedPoiCut(int timestamp){this.timestamp=timestamp;}
+        List<StockJournaledPoiCut.Ready> ready(){return cuts.stream().map(StockJournaledPoiCut.Prepared::ready).toList();}
+        boolean current(){
+            for(var entry:pendingStockPois.entrySet()){
+                if(entry.getValue().isEmpty())continue;
+                int index=dimensions.indexOf(entry.getKey());
+                if(index<0||entry.getValue().size()!=cuts.get(index).count())return false;
+                for(var plan:cuts.get(index).plans())if(entry.getValue().get(plan.pos())!=plan)return false;
+            }
+            for(var dim:dimensions)if(pendingStockPois.get(dim)==null||pendingStockPois.get(dim).isEmpty())return false;
+            return portalPoiReaders==0;
+        }
+        void publish(List<StockWorldRescue.OrdinarySpatialReceipt> receipts)throws IOException{
+            if(receipts.size()!=cuts.size()||mixedPoiPublishing)throw new IOException("mixed POI receipt ownership changed");
+            mixedPoiPublishing=true;
+            try{
+                for(int index=0;index<cuts.size();index++){
+                    var dimension=dimensions.get(index);
+                    var plans=pendingStockPois.get(dimension);
+                    poiWait=new PoiWait(dimension,plans.size());
+                    cuts.get(index).publish(receipts.get(index),timestamp,SavedWorldStart.this::witnessOrdinaryRegionFence,
+                            accepted->{
+                                // A newer logical plan remains dirty, never
+                                // acknowledged by an older physical receipt.
+                                for(var plan:accepted)if(plans.get(plan.pos())==plan)plans.remove(plan.pos());
+                            });
+                }
+                close(); // verify/retire all held descriptors before metadata acceptance
+            }finally{mixedPoiPublishing=false;poiWait=null;}
+        }
+        public void close()throws IOException{
+            IOException failure=null;
+            for(var cut:cuts)try{cut.close();}catch(IOException next){if(failure==null)failure=next;else failure.addSuppressed(next);}
+            if(failure!=null)throw failure;
+        }
+    }
+
+    private MixedPoiCut captureMixedPoi()throws IOException{
+        long timestamp=Clock.systemUTC().instant().getEpochSecond();
+        if(timestamp<0||timestamp>0xffff_ffffL)throw new IOException("invalid mixed POI timestamp");
+        var result=new MixedPoiCut((int)timestamp);
+        // No new POI writing authority. This route is only the existing
+        // ordinary journaled repairs under the same exclusive owner.
+        int count=0;long bytes=0;
+        for(var entry:pendingStockPois.entrySet()){
+            if(entry.getValue().isEmpty())continue;
+            if(!Set.of(OVERWORLD,END,NETHER).contains(entry.getKey())||
+                    !stockStorageOpened.contains(entry.getKey())||portalPoiReaders!=0||mixedPoiPublishing)return null;
+            for(var plan:entry.getValue().values()){
+                if(!plan.ordinaryCheckpoint()||plan.before()==null||plan.after()==null||
+                        ++count>128||(bytes+=plan.before().length+(long)plan.after().length)>(8L<<20))return null; // raw + owned copies <= 16 MiB
+            }
+        }
+        boolean retained=false;
+        try{
+            for(var dim:List.of(OVERWORLD,END,NETHER)){
+                var plans=pendingStockPois.get(dim);
+                if(plans==null||plans.isEmpty())continue;
+                String folder=dimensionPath(dim)+"/poi";
+                final StockJournaledPoiCut.Prepared prepared;
+                try{prepared=StockJournaledPoiCut.preparePrefix(root,root.resolve(folder),folder,
+                        plans.values().iterator(),rescue,true);}
+                catch(IOException refused){return null;}
+                if(prepared==null)return null;
+                result.dimensions.add(dim);result.cuts.add(prepared);
+                // A single rejected suffix falls back before any append.
+                // The scalar path still preserves its preceding prefix.
+                if(prepared.count()!=plans.size())return null;
+            }
+            retained=true;return result;
+        }finally{if(!retained)result.close();}
+    }
+
     /** A synchronous tick-owner handoff: only the named ordinary peer-free
      * stock level plus the complete current set of selected ancillary rows.
      * Other deferred families and unnamed metadata bases keep the old path. */
@@ -6270,39 +6382,55 @@ requireKnownSave();
             Map<String,PreparedWorldBorder.Settings> borders,StockFunctionSchedule schedule,
             StockRandomSequenceSave sequences,StockStopwatchSave watches,long now)throws IOException{
         if(clock!=stockClockSave||!ordinaryAncillaryReadyScope(schedule,sequences,watches)||!clock.levelRetryEnabled
-                ||!ordinaryTerrainSidecarsIdle()||stockRegionInbox.diagnostic().total()!=0||
+                ||!ordinaryMixedMapsIdle()||mixedPoiPublishing||stockRegionInbox.diagnostic().total()!=0||
                 !rescue.ordinaryOwedFamilies().isEmpty())return false;
-        var fixed=captureFixedMixed();if(fixed==null)return false;
-        var ancillary=captureOrdinaryAncillaryReady(schedule,sequences,watches,fixed.rows.isEmpty()?2:0);
-        if(ancillary==null)return false;
-        clock.requireStage(clocks,weather,borders,false);
-        var metadata=clock.captureMetadata(gameTime,clocks,lastPlayed,difficulty,weather,borders,false);
-        var publication=new SavePublication();
-        try(fixed;var ready=new OrdinaryAncillaryReadyCut();var plan=metadata.bytes.prepare()){
-            if(!plan.levelRetryEligible()&&!plan.pendingClockRulesEligible())return false;
-            for(var file:ancillary.files)
-                if(!ready.add(WorldTimeFiles.OrdinaryReadySavedData.prepare(file.candidate())))return false;
-            fixed.prepare();
-            var images=plan.journalImages();var fixedStages=fixed.stages();
-            if(!rescue.ordinaryMixedFits(images,ready.rows,fixedStages,metadata.savedTick))return false;
-            plan.seal(ignored->{
-                publication.part=SaveWriteUncertain.Part.WORLD_TIME;
-                rescue.ordinaryMixedImages(images,ready.rows,fixedStages,metadata.savedTick);
-            });
-            var snapshot=metadata.snapshot;
-            var receipt=clock.new Checkpoint(gameTime,plan,snapshot.clocks,snapshot.weather,snapshot.borders,snapshot.rules,
-                    snapshot.difficulty,true,null,null,null,null,null,null,true);
-            clock.inFlight=receipt;clock.captureOrdinal++;ancillary.consumed=true;
-            try(receipt){receipt.publish();}
-            // Any known deferred level now has named custody; siblings
-            // still use exactly the previous independent typed receipts.
-            ancillary.acceptRows(ready,publication,now);
-            fixed.publish(publication,now);
-            return true;
-        }catch(IOException|RuntimeException failure){
-            if(publication.part==null)throw failure;
-            if(uncertainSave!=null)throw uncertainSave;
-            var uncertain=new SaveWriteUncertain(publication.part,failure);uncertainSave=uncertain;throw uncertain;
+        var pois=captureMixedPoi();if(pois==null)return false;
+        try(pois){
+            var fixed=captureFixedMixed();if(fixed==null)return false;
+            var ancillary=captureOrdinaryAncillaryReady(schedule,sequences,watches,fixed.rows.isEmpty()&&pois.cuts.isEmpty()?2:0);
+            if(ancillary==null)return false;
+            clock.requireStage(clocks,weather,borders,false);
+            var metadata=clock.captureMetadata(gameTime,clocks,lastPlayed,difficulty,weather,borders,false);
+            var publication=new SavePublication();
+            try(fixed;var ready=new OrdinaryAncillaryReadyCut();var plan=metadata.bytes.prepare()){
+                if(!plan.levelRetryEligible()&&!plan.pendingClockRulesEligible())return false;
+                for(var file:ancillary.files)
+                    if(!ready.add(WorldTimeFiles.OrdinaryReadySavedData.prepare(file.candidate())))return false;
+                fixed.prepare();
+                var images=plan.journalImages();var fixedStages=fixed.stages();
+                var poiReady=pois.ready();
+                var receiptBox=new ArrayList<StockWorldRescue.OrdinarySpatialReceipt>();
+                plan.seal(ignored->{
+                    if(!pois.current())return; // original owner selection changed before append
+                    var receipts=rescue.ordinaryMixedImages(images,ready.rows,fixedStages,poiReady,metadata.savedTick,
+                            ()->publication.part=SaveWriteUncertain.Part.WORLD_TIME);
+                    if(receipts!=null)receiptBox.addAll(receipts);
+                });
+                if(publication.part==null)return false; // no complete frame admitted; original scalar route
+                var snapshot=metadata.snapshot;
+                var receipt=clock.new Checkpoint(gameTime,plan,snapshot.clocks,snapshot.weather,snapshot.borders,snapshot.rules,
+                        snapshot.difficulty,true,null,null,null,null,null,null,true);
+                clock.inFlight=receipt;clock.captureOrdinal++;ancillary.consumed=true;
+                try(receipt){
+                    // The level receipt remains in flight (journal cannot
+                    // retire) until every already-handed POI region is forced.
+                    try{publication.part=SaveWriteUncertain.Part.POI;pois.publish(receiptBox);}
+                    catch(IOException|RuntimeException failure){
+                        var uncertain=new SaveWriteUncertain(SaveWriteUncertain.Part.POI,failure);
+                        uncertainSave=uncertain;throw uncertain;
+                    }
+                    publication.part=SaveWriteUncertain.Part.WORLD_TIME;receipt.publish();
+                }
+                // Any known deferred level now has named custody; siblings
+                // still use exactly the previous independent typed receipts.
+                ancillary.acceptRows(ready,publication,now);
+                fixed.publish(publication,now);
+                return true;
+            }catch(IOException|RuntimeException failure){
+                if(publication.part==null)throw failure;
+                if(uncertainSave!=null)throw uncertainSave;
+                var uncertain=new SaveWriteUncertain(publication.part,failure);uncertainSave=uncertain;throw uncertain;
+            }
         }
     }
 

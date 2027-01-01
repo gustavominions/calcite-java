@@ -20,16 +20,34 @@ final class StockJournaledPoiCut {
     private StockJournaledPoiCut(){}
     static final class Ready implements StockWorldRescue.OrdinarySpatialReady {
         private final StockWorldRescue.OrdinarySpatialCapture source;
-        private Ready(StockWorldRescue.OrdinarySpatialCapture source){this.source=source;}
+        private final Held held;
+        private Ready(StockWorldRescue.OrdinarySpatialCapture source,Held held){this.source=source;this.held=held;}
         public StockWorldRescue.OrdinarySpatialCapture source(){return source;}
+        void verify()throws IOException{
+            held.verifyParents();
+            for(var region:held.regions)if(!region.rows.isEmpty()){
+                region.verifySources();
+                for(var row:region.rows){
+                    region.file.checkReplacePreflight(row.plan.pos());
+                    region.file.checkEncodedReplacePreflight(row.plan.pos(),row.body.packed().length,AnvilCompression.DEFLATE);
+                }
+            }
+        }
+        java.util.Set<Object> identities(){return java.util.Set.copyOf(held.physical);}
     }
-    private record Source(StockPoiUpdates.Plan plan,AnvilRegionFile.EncodedChunk body){}
+    private record Source(StockPoiUpdates.Plan plan,AnvilRegionFile.EncodedChunk body,byte[] before,byte[] after){
+        Source(StockPoiUpdates.Plan plan,AnvilRegionFile.EncodedChunk body,boolean freeze){
+            this(plan,body,freeze?plan.before().clone():null,freeze?plan.after().clone():null);
+        }
+        boolean unchanged(){return before==null||(Arrays.equals(before,plan.before())&&Arrays.equals(after,plan.after()));}
+    }
     private static final class Region {
         final Path path;
         final StockPoiPeriodicCut.Identity identity;
         final AnvilRegionFile file;
         final List<Source> rows=new ArrayList<>();
-        long bytes;
+        long bytes;boolean closed;
+        void close()throws IOException{if(!closed){closed=true;file.close();}}
         Region(Path path,StockPoiPeriodicCut.Identity identity,AnvilRegionFile file){
             this.path=path;this.identity=identity;this.file=file;
         }
@@ -41,7 +59,7 @@ final class StockJournaledPoiCut {
         }
         void verifySources()throws IOException{
             identity.verify();
-            for(var row:rows)if(!source(row.plan))
+            for(var row:rows)if(!row.unchanged()||!source(row.plan))
                 throw new IOException("ordinary POI repair source changed: "+row.plan.pos());
         }
         List<AnvilRegionFile.EncodedChunk> bodies(){
@@ -73,7 +91,7 @@ final class StockJournaledPoiCut {
         }
         @Override public void close()throws IOException{
             IOException failure=null;
-            for(var region:regions)try{region.file.close();}
+            for(var region:regions)try{region.close();}
             catch(IOException e){if(failure==null)failure=e;else failure.addSuppressed(e);}
             if(failure!=null)throw failure;
             if(published){
@@ -83,13 +101,59 @@ final class StockJournaledPoiCut {
         }
     }
 
-    static int checkpointPrefix(Path world,Path directory,String folder,Iterator<StockPoiUpdates.Plan> pending,
-            int timestamp,StockWorldRescue journal,Runnable beginWrite,SavedWorldStart.OrdinaryRegionFenceWitness witness)throws IOException{
+    @FunctionalInterface interface Accepted {void accept(List<StockPoiUpdates.Plan> plans)throws IOException;}
+    static final class Prepared implements AutoCloseable{
+        private final Held held;
+        private final Ready ready;
+        private final int count;
+        private boolean used,closed;
+        Prepared(Held held,Ready ready,int count){this.held=held;this.ready=ready;this.count=count;}
+        int count(){return count;}
+        List<StockPoiUpdates.Plan> plans(){return held.regions.stream().flatMap(region->region.rows.stream()).map(Source::plan).toList();}
+        Ready ready(){return ready;}
+        int publish(StockWorldRescue.OrdinarySpatialReceipt receipt,int timestamp,
+                SavedWorldStart.OrdinaryRegionFenceWitness witness,Accepted accepted)throws IOException{
+            if(used)throw new IOException("ordinary POI physical cut already used");
+            used=true;receipt.require(ready);
+            held.published=true;
+            for(var region:held.regions){
+                if(region.rows.isEmpty())continue;
+                held.verifyParents();region.verifySources();
+                witness.observe(SavedWorldStart.OrdinaryRegionFencePhase.JOURNALED,region.file);
+                if(accepted!=null){held.verifyParents();region.verifySources();}
+                region.file.writePreflightBatch(region.bodies(),AnvilCompression.DEFLATE,timestamp);
+                witness.observe(SavedWorldStart.OrdinaryRegionFencePhase.WRITTEN,region.file);
+                region.file.force();
+                held.verifyParents();region.identity.verify();
+                witness.observe(SavedWorldStart.OrdinaryRegionFencePhase.SYNCED,region.file);
+                if(accepted!=null){
+                    // No per-region mixed acknowledgement until the actual
+                    // descriptor has closed and the original path is still owned.
+                    for(var row:region.rows){
+                        var packed=row.body.packed();
+                        var expected=java.nio.ByteBuffer.allocate(5+packed.length).putInt(packed.length+1)
+                                .put((byte)2).put(packed).array();
+                        if(!Arrays.equals(expected,region.file.readJournalRecord(row.plan.pos()).orElse(null)))
+                            throw new IOException("mixed POI physical receipt bytes changed");
+                    }
+                    region.close();held.verifyParents();region.identity.verify();
+                    if(region.rows.stream().anyMatch(row->!row.unchanged()))throw new IOException("mixed POI live plan bytes changed");
+                    accepted.accept(region.rows.stream().map(Source::plan).toList());
+                }
+            }
+            return count;
+        }
+        @Override public void close()throws IOException{if(!closed){closed=true;held.close();}}
+    }
+
+    static Prepared preparePrefix(Path world,Path directory,String folder,Iterator<StockPoiUpdates.Plan> pending,
+            StockWorldRescue journal,boolean freeze)throws IOException{
         final List<StockPoiPeriodicCut.Identity> parents;
         try{parents=StockPoiPeriodicCut.parents(world,directory);}
-        catch(IOException unavailable){return 0;}
-        if(parents==null)return 0;
-        try(var held=new Held(parents)){
+        catch(IOException unavailable){return null;}
+        if(parents==null)return null;
+        var held=new Held(parents);boolean retained=false;
+        try{
             var encoded=new ArrayList<AnvilRegionFile.EncodedChunk>();
             long bytes=0;
             while(pending.hasNext()&&encoded.size()<MAX_ROWS){
@@ -103,36 +167,26 @@ final class StockJournaledPoiCut {
                 if(region==null||region.rows.size()>=MAX_REGION_ROWS||region.bytes+size>MAX_REGION_BYTES)break;
                 var pack=AnvilCompression.DEFLATE.compress(plan.after());
                 if((pack.length+5L+AnvilRegionFile.SECTOR_BYTES-1)/AnvilRegionFile.SECTOR_BYTES>=256)break;
-                // Preserve the same canonical exact before-image and
-                // stale-prefix boundary of the existing ordinary POI owner.
                 try{
                     if(!region.source(plan))break;
                     region.file.checkReplacePreflight(plan.pos());
                     region.file.checkEncodedReplacePreflight(plan.pos(),pack.length,AnvilCompression.DEFLATE);
                 }catch(IOException unreadable){break;}
                 var body=new AnvilRegionFile.EncodedChunk(plan.pos(),pack);
-                encoded.add(body);region.rows.add(new Source(plan,body));region.bytes+=size;bytes+=size;
+                encoded.add(body);region.rows.add(new Source(plan,body,freeze));region.bytes+=size;bytes+=size;
             }
-            if(encoded.isEmpty())return 0;
-            var cut=journal.captureOrdinaryPoi(folder,encoded);
-            held.verifyParents();
-            for(var region:held.regions)if(!region.rows.isEmpty())region.verifySources();
-            // An append or later write failure may have published an exact
-            // source. The existing POI uncertainty fence must retain it.
-            beginWrite.run();held.published=true;
-            var ready=new Ready(cut);
-            journal.appendOrdinarySpatial(ready).require(ready);
-            for(var region:held.regions){
-                if(region.rows.isEmpty())continue;
-                held.verifyParents();region.verifySources();
-                witness.observe(SavedWorldStart.OrdinaryRegionFencePhase.JOURNALED,region.file);
-                region.file.writePreflightBatch(region.bodies(),AnvilCompression.DEFLATE,timestamp);
-                witness.observe(SavedWorldStart.OrdinaryRegionFencePhase.WRITTEN,region.file);
-                region.file.force();
-                held.verifyParents();region.identity.verify();
-                witness.observe(SavedWorldStart.OrdinaryRegionFencePhase.SYNCED,region.file);
-            }
-            return encoded.size();
+            if(encoded.isEmpty())return null;
+            var ready=new Ready(journal.captureOrdinaryPoi(folder,encoded),held);
+            ready.verify();var out=new Prepared(held,ready,encoded.size());retained=true;return out;
+        }finally{if(!retained)held.close();}
+    }
+
+    static int checkpointPrefix(Path world,Path directory,String folder,Iterator<StockPoiUpdates.Plan> pending,
+            int timestamp,StockWorldRescue journal,Runnable beginWrite,SavedWorldStart.OrdinaryRegionFenceWitness witness)throws IOException{
+        try(var prepared=preparePrefix(world,directory,folder,pending,journal,false)){
+            if(prepared==null)return 0;
+            beginWrite.run();prepared.held.published=true;
+            return prepared.publish(journal.appendOrdinarySpatial(prepared.ready()),timestamp,witness,null);
         }
     }
 }

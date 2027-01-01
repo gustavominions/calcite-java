@@ -15,12 +15,20 @@ import java.util.Map;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.IntFunction;
+import java.util.function.Function;
 
 /** World-owned saved map data for crafting and the successful result-take path. */
 public final class StockMapScaling implements IntFunction<Integer> {
     /** The owner supplies its world-wide map index and durable map data. */
     public interface Store {
         MapData read(int id);
+        /** Native make_menu_maps lends the source only to derive the result,
+         * then gives it back before any new map can be allocated. The actual
+         * world store overrides this with its exclusive cache-source lease;
+         * standalone read-only recipe stores may keep their snapshot view. */
+        default <T> T withResultSource(int id,Function<MapData,T> derive){
+            var source=read(id);return source==null?null:derive.apply(source);
+        }
         /** Allocate a fresh world-wide ID and store the supplied map before returning it. */
         int create(MapData data);
         /** Existing physical map family only: an exact cached before-image
@@ -814,6 +822,19 @@ public final class StockMapScaling implements IntFunction<Integer> {
     /** Only the actual scoped cartography result owner can retain the
      * live saved decoration order of a newly durable locked map. */
     Stack processCartographyResult(Stack stack){return process(stack,true);}
+    private record ResultMap(MapData data,List<StockSavedMapDecorations.Mark> copiedDecorations,boolean copiedFrames){}
+    private ResultMap deriveResult(int id,MapStep step,MapData source,boolean cartography){
+        var next=step==MapStep.SCALE?source.scaled():source.lockedCopy(cartography);
+        if(next==null)return null;
+        List<StockSavedMapDecorations.Mark> copiedDecorations=null;
+        boolean copiedFrames=source.contents().frames()!=null;
+        if(cartography&&step==MapStep.LOCK&&(copiedFrames||!Objects.equals(source.contents().banners(),next.contents().banners()))){
+            if(!savedOnlyLockSource(id,source))return null;
+            copiedDecorations=StockSavedMapDecorations.readCartography(source.contents());
+            if(copiedDecorations==null)return null;
+        }
+        return new ResultMap(next,copiedDecorations,copiedFrames);
+    }
     private Stack process(Stack stack,boolean cartography) {
         if (stack == null || !StockItemData.name(stack.item()).equals("minecraft:filled_map")) return stack;
         MapStep step = null;
@@ -830,19 +851,14 @@ public final class StockMapScaling implements IntFunction<Integer> {
         }
         if (step == null) return stack;
         if (id == null) return new Stack(stack.item(), stack.count(), patch);
-        MapData source = store.read(id);
-        if (source == null) return new Stack(stack.item(), stack.count(), patch);
-        var next=step==MapStep.SCALE?source.scaled():source.lockedCopy(cartography);
-        if(next==null)return new Stack(stack.item(),stack.count(),patch);
-        List<StockSavedMapDecorations.Mark> copiedDecorations=null;
-        boolean copiedFrames=source.contents().frames()!=null;
-        if(cartography&&step==MapStep.LOCK&&(copiedFrames||!Objects.equals(source.contents().banners(),next.contents().banners()))){
-            if(!savedOnlyLockSource(id,source))return new Stack(stack.item(),stack.count(),patch);
-            copiedDecorations=StockSavedMapDecorations.readCartography(source.contents());
-            if(copiedDecorations==null)return new Stack(stack.item(),stack.count(),patch);
-        }
-        int nextId = store.create(next);
-        if(copiedDecorations!=null)delivery().rememberSavedDecorationLock(nextId,next,copiedDecorations,copiedFrames);
+        final int sourceId=id;final MapStep operation=step;
+        var result=store.withResultSource(sourceId,source->deriveResult(sourceId,operation,source,cartography));
+        if(result==null)return new Stack(stack.item(),stack.count(),patch);
+        // The original cache row has been given back now, even when the
+        // derivation throws or refuses. Allocation is a separate old durable
+        // map family; its failure cannot strand the source in a loan.
+        int nextId=store.create(result.data());
+        if(result.copiedDecorations()!=null)delivery().rememberSavedDecorationLock(nextId,result.data(),result.copiedDecorations(),result.copiedFrames());
         patch.removeIf(change -> change.component() == Component.MAP_ID);
         patch.add(new Change(Component.MAP_ID, new NumberValue(nextId)));
         return new Stack(stack.item(), stack.count(), patch);

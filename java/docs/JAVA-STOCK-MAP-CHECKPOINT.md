@@ -185,3 +185,38 @@ The existing two real interrupted JVM cuts, scalar fallback, grouped
 journal retirement and asynchronous online map checkpoint are regressions.
 This is not a native hash-map iteration order, unified autosave, new native
 execution, or measured speed claim.
+
+## Scoped result-source loan
+
+`Network.make_menu_maps` lends the source map from `Maps`, derives the
+locked or scaled copy, gives the original source back and only then
+allocates the next ID (`src/server/network.calx:53255`). The existing Java
+map postprocessing result path now follows that owner boundary. The
+ordinary `StockMapStore` moves the exact cached source row out for the
+scoped synchronous derivation and always restores it in `finally`.
+This loan does not modify its saved source, dirty reference, established
+physical authority, or accepted save generation. A missing source never
+starts a loan. Until the original row is returned, the map store refuses
+nested reads, loans, mutation, allocation and checkpoint capture/acceptance.
+The original durable index-first new-map family writer and all menu
+admission, lock/scale and saved-decoration checks remain unchanged.
+Ordinary recipe previews still read the cache; they do not lend or allocate.
+
+`StockMapResultLeaseTest` exercises eight physical saved sources, four
+actual result derivations (including a new map itself lent for a later
+copy), seven reentry refusals, a throwing derive and missing-source
+refusal. It checks the real cache slot is absent only during the lease,
+restores the identical original reference, and confirms that none of the
+old sources or index is modified by the unsuccessful loan. Four physical
+index/new-map journal groups preserve their existing order and per-map
+bytes; a younger dirty raster remains live until its later checkpoint
+and is exact after cold reopen. The native `stock_map_result_loan.calx`
+reference uses the real pinned `Maps.read / lend / give_back / set /
+take_saves` over the same eight original physical files and the same
+four made results. All four newly saved native NBT envelopes match the
+actual Java files byte-for-byte (66,079 raw bytes). Native `facts` also
+shows every expected absence, return and subsequent allocation. Its
+SwissTable-specific iteration order is not a claimed Java order; native
+ordinary world-level `Maps.moved / restore` still lacks matching Java
+level phase ownership. No world-wide map loans, unowned map allocator
+or new authority are admitted by the scoped result lease.

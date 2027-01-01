@@ -1,0 +1,59 @@
+module test.stock_map_result_loan
+import world.maps.{Maps}
+import nbt.tag.{Tag,Accounter}
+import server.log.{Entry}
+import storage.world.{read_compressed,gzipped}
+import std.env.{args}
+import std.fs.{read}
+import std.path.{join}
+import std.hash.{sha256}
+import std.zlib.{decompress,Format}
+fn hex(b:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String();for v in b{out.push(digits[usize(v/16)]);out.push(digits[usize(v%16)])}
+    return out
+}
+fn facts(m:Maps,phase:String){
+    var ids=List<i32>()
+    for (id,_,_) in m.facts(){ids.push(id)}
+    println("{phase} {ids}")
+}
+pub fn main(){
+    assert(args().len()==1,"expected exact actual physical Java map result source witness")
+    let dir=args()[0].copy()
+    var maps=Maps()
+    for id in [9,7,14,5,13,12,10,8]{
+        var quota=Accounter.with_quota(1048576)
+        let root=read_compressed(join(dir.copy(),"before/{id}.dat"),mut quota)!
+        var lines=List<Entry>()
+        maps.read(id,some(root),mut lines)
+        assert(lines.is_empty(),"native source map read diagnostics")
+    }
+    facts(maps,String("initial"))
+    for (from,given,lock) in [(9,15,false),(5,16,true),(7,17,false),(15,18,true)]{
+        let source=maps.lend(from) else panic("missing native result source")
+        assert(not maps.has(from),"native lend left source in table")
+        facts(maps,"lent {from}")
+        let copy=if lock {source.locked_copy()} else {source.scaled()}
+        maps.give_back(from,source)
+        assert(maps.has(from),"native give-back lost source")
+        facts(maps,"returned {from}")
+        maps.set(given,copy)
+        facts(maps,"allocated {given}")
+    }
+    let rows=maps.take_saves()
+    assert(rows.len()==4,"untouched source map became dirty")
+    for (id,body) in rows{
+        var quota=Accounter.with_quota(1048576)
+        let wanted=read_compressed(join(dir.copy(),"after/{id.path[5..]}.dat"),mut quota)!
+        assert(wanted["data"]==body,"native new map body differs")
+        // Canonical physical saved data envelope, same as Saving.Save.Data.
+        var envelope=JavaHashMap<String,Tag>()
+        envelope.insert(String("DataVersion"),wanted["DataVersion"].copy());envelope.insert(String("data"),body.copy())
+        let exact=decompress(gzipped(Tag.Compound(envelope)),Format.Gzip,1048576)!
+        let java=decompress(read(join(dir.copy(),"after/{id.path[5..]}.dat"))!,Format.Gzip,1048576)!
+        assert(exact==java,"native encoded new map envelope differs")
+        println("saved {id.path} {exact.len()} {hex(sha256(exact))}")
+    }
+    assert(maps.take_saves().is_empty(),"duplicate dirty map")
+}

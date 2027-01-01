@@ -55,6 +55,21 @@ public final class OfflinePreviousLevelTest {
             }
             check(Files.notExists(scratch.resolve("legacy-refusal")),"no copy for incompatible data");
 
+            // Native read_level returns a readable empty Data compound;
+            // it does not treat that primary as corruption and replace it.
+            byte[] foreign=AnvilCompression.GZIP.compress(NbtCodec.writeNamed(new Named("",new CompoundTag(Map.of("unrelated",new IntTag(4))))));
+            rejectPrimary(source,primary,previous,prior,foreign,scratch.resolve("readable-root"));
+            var deep=new java.io.ByteArrayOutputStream();
+            try(var out=new java.io.DataOutputStream(deep)){
+                out.writeByte(10);out.writeShort(0);
+                for(int i=0;i<NbtCodec.DEFAULT_LIMITS.depth()+2;i++){out.writeByte(10);out.writeShort(0);}
+                for(int i=0;i<NbtCodec.DEFAULT_LIMITS.depth()+3;i++)out.writeByte(0);
+            }
+            rejectPrimary(source,primary,previous,prior,AnvilCompression.GZIP.compress(deep.toByteArray()),scratch.resolve("bounded-root"));
+            // A valid raw NBT alternate file is not evidence of damaged
+            // compressed world metadata either.
+            rejectPrimary(source,primary,previous,prior,NbtCodec.writeNamed(new Named("",new CompoundTag(Map.of()))),scratch.resolve("alternate-root"));
+
             Files.write(primary,BROKEN);
             Path priorArchive=Files.writeString(source.resolve("level.dat_corrupted_2026-12-19_15-05-04"),"keep me");
             Path collision=scratch.resolve("archive-collision");
@@ -79,6 +94,14 @@ public final class OfflinePreviousLevelTest {
                 for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.delete(file);
             }
         }
+    }
+
+    private static void rejectPrimary(Path source,Path primary,Path previous,byte[] backup,byte[] body,Path target)throws Exception{
+        Files.write(primary,body);
+        try{OfflineWorldRecovery.restoreLevel(source,target,NOW);throw new AssertionError("unverified corruption admitted: "+target);}
+        catch(IOException expected){}
+        check(Files.notExists(target),"invalid private recovery started");
+        equalsBytes(primary,body);equalsBytes(previous,backup);
     }
 
     private static void writeLegacyPrimary(Path path)throws IOException{

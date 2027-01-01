@@ -30,6 +30,8 @@ public final class RescueLevelReplacementCutTest {
                 startup(temp.resolve("marked"),true);
                 damagedStartup(temp.resolve("damaged-unmarked"),false);
                 damagedStartup(temp.resolve("damaged-marked"),true);
+                prefixPreviousHistory(temp.resolve("prefix-no-pending"),false,false,args.length>1?Path.of(args[1]):null);
+                prefixPreviousHistory(temp.resolve("prefix-pending"),true,true,null);
                 previousOnlyStartup(temp.resolve("previous-only-missing"),false,false);
                 previousOnlyStartup(temp.resolve("previous-only-damaged"),true,false);
                 previousOnlyStartup(temp.resolve("previous-only-marked"),true,true);
@@ -327,6 +329,63 @@ public final class RescueLevelReplacementCutTest {
 
     /** An interrupted loader may start with no active logs and the previous
      * file still present; the same native fallback must finish this cut. */
+    /** Native reads the complete current NBT root and need not consume
+     * the gzip trailer. Exact raw identity is still required; a pending
+     * journal replacement remains subject to its original full validator. */
+    private static void prefixPreviousHistory(Path parent,boolean withLevel,boolean damaged,Path witness)throws Exception{
+        var f=fixture(parent,withLevel);
+        byte[] prefix=f.old.clone();prefix[prefix.length-8]^=0x7f;
+        Files.write(f.world.resolve("level.dat_old"),prefix);
+        var read=RescueJournalFrames.read(f.journal);
+        Files.delete(f.rescue.resolve(NAME));
+        var header=new RescueJournalFrames.Header("world",MinecraftProtocol.DATA_VERSION,"prefix",
+                SavedWorldWritePlan.digest(prefix),0);
+        try(var journal=RescueJournalFile.create(f.rescue.resolve(NAME),header)){
+            journal.append(8,read.batches().getFirst().records());
+        }
+        byte[] log=Files.readAllBytes(f.rescue.resolve(NAME));
+        byte[] broken=damaged?Arrays.copyOf(f.next,12):null;
+        if(broken!=null)Files.write(f.world.resolve("level.dat"),broken);
+        // Initial preflight must not silently normalize the raw gzip image.
+        var preview=OfflineWorldRecovery.preview(f.world,f.rescue,"world");
+        check(preview.records()==1&&preview.files()==(withLevel?1:0),"prefix backup preview");
+        var wrong=prefix.clone();wrong[wrong.length-7]^=0x7f;
+        Files.write(f.world.resolve("level.dat_old"),wrong);
+        try{OfflineWorldRecovery.preview(f.world,f.rescue,"world");throw new AssertionError("wrong raw previous hash admitted");}
+        catch(IOException rejected){}
+        check(Arrays.equals(log,Files.readAllBytes(f.rescue.resolve(NAME))),"wrong raw source modified history");
+        Files.write(f.world.resolve("level.dat_old"),prefix);
+        long age=LevelData.parse((CompoundTag)((CompoundTag)NbtCodec.readCompressedNamed(
+                new java.io.ByteArrayInputStream(prefix),NbtCodec.DEFAULT_LIMITS).tag()).children().get("Data")).time();
+        try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.rescue,"world",16L<<20)){
+            check(owner.metadata().time()==(withLevel?123:age),"prefix history selected wrong world");
+        }
+        check(Arrays.equals(prefix,Files.readAllBytes(f.world.resolve("level.dat_old"))),"physical previous bytes normalized");
+        check(Arrays.equals(withLevel?f.next:prefix,Files.readAllBytes(f.world.resolve("level.dat"))),"exact restored prefix/current level");
+        try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.rescue,"world",16L<<20)){
+            check(owner.metadata().time()==(withLevel?123:age),"prefix cold world changed");
+        }
+        try(var file=AnvilRegionFile.openReadOnly(f.world.resolve(REGION),0,0)){
+            check(Arrays.equals(f.update,file.readJournalRecord(AT).orElseThrow()),"prefix history terrain");
+            check(Arrays.equals(f.sibling,file.readJournalRecord(OTHER).orElseThrow()),"prefix history changed retained neighbor");
+        }
+        if(witness!=null){
+            Files.createDirectories(witness);
+            Files.write(witness.resolve("prefix"),prefix);
+            Files.write(witness.resolve("restored"),Files.readAllBytes(f.world.resolve("level.dat")));
+            Files.write(witness.resolve("complete"),f.old);
+            Files.write(witness.resolve("damaged"),Arrays.copyOf(f.next,12));
+            Files.write(witness.resolve("unrelated"),AnvilCompression.GZIP.compress(NbtCodec.writeNamed(
+                    new Named("",new CompoundTag(Map.of("unrelated",new IntTag(4)))))));
+        }
+        if(!withLevel){
+            LevelDatFile.saveCurrent(f.world,LevelDatFile.readCurrent(f.world).withTime(age+1),5);
+            check(Arrays.equals(prefix,Files.readAllBytes(f.world.resolve("level.dat_old"))),"prefix bytes not exact previous history");
+            check(LevelDatFile.readCurrent(f.world).time()==age+1,"new ordinary level not written");
+        }
+        System.out.println("physical exact gzip-root backup history, pending="+withLevel+": wrong hash refused, cold exact, neighbor retained");
+    }
+
     private static void fallbackWithoutJournal(Path parent,boolean damaged)throws Exception{
         var f=fixture(parent,false);byte[] corrupt=damaged?Arrays.copyOf(f.next,12):null;
         if(corrupt!=null)Files.write(f.world.resolve("level.dat"),corrupt,StandardOpenOption.CREATE_NEW);

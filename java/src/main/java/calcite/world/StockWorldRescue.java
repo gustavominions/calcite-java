@@ -189,8 +189,9 @@ final class StockWorldRescue implements AutoCloseable {
     // Selected native save_level order. Unsupported sidecars, duplicates,
     // and missing level or ancillary rows do not enter this route.
     private List<RescueJournalFrames.Record> ordinaryMixedRecords(Map<Path,byte[]> metadata,
-            List<WorldTimeFiles.OrdinaryReadySavedData> rows,List<WorldTimeFiles.PreparedFixedOrdinary<?>> fixed,long capturedTick)throws IOException{
-        if((rows.size()<2&&fixed.isEmpty())||rows.size()>3||fixed.size()>6||capturedTick!=tick)
+            List<WorldTimeFiles.OrdinaryReadySavedData> rows,List<WorldTimeFiles.PreparedFixedOrdinary<?>> fixed,
+            List<StockJournaledPoiCut.Ready> pois,long capturedTick)throws IOException{
+        if((rows.size()<2&&fixed.isEmpty()&&pois.isEmpty())||rows.size()>3||fixed.size()>6||pois.size()>3||capturedTick!=tick)
             throw new IOException("ordinary mixed owner/tick changed");
         var clocks="data/minecraft/world_clocks.dat";var rules="data/minecraft/game_rules.dat";
         var keys=List.of(StockEmptyRaidsData.key("minecraft:overworld"),StockEmptyRaidsData.key("minecraft:the_end"),
@@ -241,24 +242,51 @@ final class StockWorldRescue implements AutoCloseable {
                 default->throw new IOException("nonfixed mixed row");
             }
         }
-        var records=new ArrayList<RescueJournalFrames.Record>(payloads.size());
-        for(var key:keys)if(payloads.containsKey(key)){
-            var raw=payloads.get(key);RescueJournalPlan.validateCheckpointRecord(1,key,raw);
-            records.add(new RescueJournalFrames.Record(1,capturedTick,key,raw));
+        var spatial=new java.util.LinkedHashMap<String,List<RescueJournalFrames.Record>>();
+        var identities=new java.util.HashSet<Object>();var spatialKeys=new java.util.HashSet<String>();
+        int spatialCount=0;
+        for(var ready:pois){
+            var cut=ready.source();
+            try{ready.verify();}catch(IOException changed){return List.of();}
+            if(cut.owner!=this||cut.issued||cut.kind!=OrdinarySpatialCapture.Kind.POI||
+                    cut.baseGeneration!=generation||cut.frameTick!=capturedTick||cut.rows.isEmpty())
+                throw new IOException("stale mixed POI physical cut");
+            for(var identity:ready.identities())if(!identities.add(identity))throw new IOException("aliased mixed POI region");
+            String dim=null;
+            for(var row:cut.rows){
+                String match=null;
+                for(var candidate:List.of("overworld","the_end","the_nether"))
+                    if(row.key().startsWith("dimensions/minecraft/"+candidate+"/poi/"))match=candidate;
+                if(match==null||dim!=null&&!dim.equals(match)||!spatialKeys.add(row.key())||row.tick()!=capturedTick||
+                        ++spatialCount>128)throw new IOException("foreign/duplicate mixed POI row");
+                dim=match;RescueJournalPlan.validateCheckpointRecord(1,row.key(),row.payload());
+            }
+            if(spatial.put(dim,cut.rows)!=null)throw new IOException("duplicate mixed POI dimension");
+        }
+        var records=new ArrayList<RescueJournalFrames.Record>(payloads.size()+spatialCount);
+        for(var key:keys){
+            if(payloads.containsKey(key)){
+                var raw=payloads.get(key);RescueJournalPlan.validateCheckpointRecord(1,key,raw);
+                records.add(new RescueJournalFrames.Record(1,capturedTick,key,raw));
+            }
+            // Native save_all traverses dimension saved data before its
+            // chunk/POI flushes and only then saves the global level files.
+            for(var dimension:List.of("overworld","the_end","the_nether"))
+                if(key.equals(StockEmptyRaidsData.key("minecraft:"+dimension)))
+                    records.addAll(spatial.getOrDefault(dimension,List.of()));
         }
         return records;
     }
-    synchronized boolean ordinaryMixedFits(Map<Path,byte[]> metadata,
-            List<WorldTimeFiles.OrdinaryReadySavedData> rows,List<WorldTimeFiles.PreparedFixedOrdinary<?>> fixed,long capturedTick)throws IOException{
-        var records=ordinaryMixedRecords(metadata,rows,fixed,capturedTick);
-        return !records.isEmpty()&&rotation.ordinaryMixedRoom(records);
-    }
-    synchronized void ordinaryMixedImages(Map<Path,byte[]> metadata,
-            List<WorldTimeFiles.OrdinaryReadySavedData> rows,List<WorldTimeFiles.PreparedFixedOrdinary<?>> fixed,long capturedTick)throws IOException{
-        var records=ordinaryMixedRecords(metadata,rows,fixed,capturedTick);
-        if(records.isEmpty())throw new IOException("unsupported ordinary mixed images");
+    synchronized List<OrdinarySpatialReceipt> ordinaryMixedImages(Map<Path,byte[]> metadata,
+            List<WorldTimeFiles.OrdinaryReadySavedData> rows,List<WorldTimeFiles.PreparedFixedOrdinary<?>> fixed,
+            List<StockJournaledPoiCut.Ready> pois,long capturedTick,Runnable beforeAppend)throws IOException{
+        var records=ordinaryMixedRecords(metadata,rows,fixed,pois,capturedTick);
+        if(records.isEmpty()||!rotation.ordinaryMixedRoom(records))return null;
+        beforeAppend.run();
+        for(var ready:pois)ready.source().issued=true;
         rotation.appendOrdinaryMixed(capturedTick,records.stream()
                 .map(r->new RescueJournalRotation.Entry(r,generation,true)).toList());
+        return pois.stream().map(ready->new OrdinarySpatialReceipt(ready,capturedTick,ready.source().rows)).toList();
     }
     synchronized RescueJournalRotation.OrdinaryDebt retainFixedDebt(RescueJournalRotation.OrdinaryFile family,
             RescueJournalRotation.OrdinaryDebt prior,byte[] exact)throws IOException{return rotation.retainFixedDebt(family,prior,exact);}
