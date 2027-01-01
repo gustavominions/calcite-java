@@ -1073,6 +1073,7 @@ public final class SavedWorldStart implements AutoCloseable {
             private final Map<Integer,Optional<calcite.runtime.StockMapScaling.MapData>> maps=new HashMap<>();
             private final Map<Integer,WorldTimeFiles.Image> frameSources=new HashMap<>();
             private final LinkedHashMap<Integer,calcite.runtime.StockMapScaling.MapData> dirtyFrames=new LinkedHashMap<>();
+            private long acceptedMapGeneration;
             private int last=-1;
             private WorldTimeFiles.Image indexSource;
             @Override public calcite.runtime.StockMapScaling.MapData read(int id) {
@@ -1173,22 +1174,8 @@ public final class SavedWorldStart implements AutoCloseable {
                     if(dirtyFrames.isEmpty())return;
                     active();requireKnownSave();
                     while(!dirtyFrames.isEmpty()){
-                        var group=ordinaryJournaledMapPrefix();
-                        if(group.size()>1){
-                            var publication=new SavePublication();
-                            try{
-                                WorldTimeFiles.writeOrdinaryMapCut(group,()->publication.part=SaveWriteUncertain.Part.MAP_DATA,images->{
-                                    rescue.ordinaryMapBatch(images);
-                                    witnessOrdinaryMapFence(OrdinaryMapFencePhase.JOURNALED,null);
-                                },target->witnessOrdinaryMapFence(OrdinaryMapFencePhase.PUBLISHED,target));
-                                for(var cut:group){frameSources.put(cut.id,cut.saved);dirtyFrames.remove(cut.id);}
-                            }catch(IOException|RuntimeException failure){
-                                if(publication.part==null)throw failure;
-                                var uncertain=new SaveWriteUncertain(publication.part,failure);
-                                uncertainSave=uncertain;throw uncertain;
-                            }
-                            continue;
-                        }
+                        var group=captureOrdinaryGroup();
+                        if(group!=null){publishOrdinaryGroup(group);continue;}
                         var it=dirtyFrames.entrySet().iterator();
                         var entry=it.next();int id=entry.getKey();var next=entry.getValue();
                         var publication=new SavePublication();
@@ -1198,7 +1185,7 @@ public final class SavedWorldStart implements AutoCloseable {
                                 if(rescue!=null)publication.part=SaveWriteUncertain.Part.MAP_DATA;
                                 rescueStages(stages);
                             });
-                            frameSources.put(id,image);it.remove();
+                            frameSources.put(id,image);it.remove();acceptedMapGeneration++;
                         }catch(IOException|RuntimeException failure){
                             if(publication.part==null)throw failure;
                             var uncertain=new SaveWriteUncertain(publication.part,failure);
@@ -1206,6 +1193,47 @@ public final class SavedWorldStart implements AutoCloseable {
                         }
                     }
                 }
+            }
+            private StockMapCheckpointCut.Group captureOrdinaryGroup()throws IOException{
+                var cuts=ordinaryJournaledMapPrefix();
+                return cuts.size()<2?null:new StockMapCheckpointCut.Group(this,rescue,acceptedMapGeneration,capturedRescueTick(),cuts);
+            }
+            private void publishOrdinaryGroup(StockMapCheckpointCut.Group group)throws IOException{
+                if(!ordinaryGroupScope())throw new IOException("ordinary journaled map scope changed");
+                requireMapGroup(group);
+                var publication=new SavePublication();
+                try{
+                    var physical=group.publish(()->publication.part=SaveWriteUncertain.Part.MAP_DATA,images->{
+                        rescue.ordinaryMapBatch(images);
+                        witnessOrdinaryMapFence(OrdinaryMapFencePhase.JOURNALED,null);
+                    },target->witnessOrdinaryMapFence(OrdinaryMapFencePhase.PUBLISHED,target));
+                    requireMapGroup(group);
+                    var files=group.accept(physical);
+                    for(int i=0;i<files.size();i++){
+                        var cut=group.rows().get(i).cut;frameSources.put(cut.id,files.get(i));
+                        // An accepted older immutable image does not retire
+                        // another map-data object installed since capture.
+                        if(dirtyFrames.get(cut.id)==cut.data)dirtyFrames.remove(cut.id);
+                    }
+                    acceptedMapGeneration++;
+                }catch(IOException|RuntimeException failure){
+                    if(publication.part==null)throw failure;
+                    var uncertain=new SaveWriteUncertain(publication.part,failure);
+                    uncertainSave=uncertain;throw uncertain;
+                }
+            }
+            private void requireMapGroup(StockMapCheckpointCut.Group group)throws IOException{
+                group.require(this,rescue,acceptedMapGeneration,capturedRescueTick());
+                for(var row:group.rows()){
+                    int id=row.cut.id;
+                    if(frameSources.get(id)!=row.cut.source()||dirtyFrames.get(id)==null)
+                        throw new IOException("ordinary map capture source changed");
+                }
+            }
+            private boolean ordinaryGroupScope(){
+                return rescue!=null&&coalesceOrdinaryRegionSync&&!editableContinuity&&!lock.isShared()
+                        &&managedRuntime==null&&managedPlayerSource==null&&managedProviderQueue==null
+                        &&dataPacks.enabled().equals(List.of("vanilla"))&&!dataPacks.hasWorldChanges();
             }
             private boolean ordinaryMapPayload(calcite.runtime.StockMapScaling.MapData value){
                 return value!=null&&(value.dryRasterSource()||value.replaceableFrameSource()||value.literalBannerToggleSource());
@@ -1215,9 +1243,7 @@ public final class SavedWorldStart implements AutoCloseable {
              * owner order. Anything outside this exact physical map source
              * keeps the original scalar writer and new-map family. */
             private List<StockMapCheckpointCut> ordinaryJournaledMapPrefix(){
-                if(dirtyFrames.size()<2||rescue==null||!coalesceOrdinaryRegionSync||editableContinuity||lock.isShared()
-                        ||managedRuntime!=null||managedPlayerSource!=null||managedProviderQueue!=null
-                        ||!dataPacks.enabled().equals(List.of("vanilla"))||dataPacks.hasWorldChanges())
+                if(dirtyFrames.size()<2||!ordinaryGroupScope())
                     return List.of();
                 var cuts=new ArrayList<StockMapCheckpointCut>();
                 try{
@@ -1316,6 +1342,7 @@ public final class SavedWorldStart implements AutoCloseable {
             }catch(IOException unavailable){return null;}
         }
         private void handed(LinkedHashMap<Integer,StockMapCheckpointCut> cuts){
+            if(!cuts.isEmpty())acceptedMapGeneration++;
             for(var cut:cuts.values())dirtyFrames.remove(cut.id);
         }
         private void accept(LinkedHashMap<Integer,StockMapCheckpointCut> cuts){
@@ -1330,6 +1357,18 @@ public final class SavedWorldStart implements AutoCloseable {
             dirtyFrames.clear();dirtyFrames.putAll(retained);
         }
     }
+    /** Only an existing bounded synchronous ordinary journaled map prefix;
+     * the async lane retains its separate worker-side encoding. */
+    synchronized StockMapCheckpointCut.Group captureOrdinaryMapCheckpoint()throws IOException{
+        active();requireKnownSave();
+        return stockMapStore==null?null:stockMapStore.captureOrdinaryGroup();
+    }
+    synchronized void publishOrdinaryMapCheckpoint(StockMapCheckpointCut.Group cut)throws IOException{
+        active();requireKnownSave();
+        if(stockMapStore==null||cut==null)throw new IOException("ordinary map capture has no owner");
+        stockMapStore.publishOrdinaryGroup(cut);
+    }
+
     /** The actual world checkpoint writes dirty already-owned frame rows. */
     public synchronized void checkpointStockMapFrames()throws IOException{
         active();
@@ -5752,79 +5791,149 @@ public final class SavedWorldStart implements AutoCloseable {
             return stage(gameTime,clocks,lastPlayed,difficulty,weather,borders,false);
         }
 
+        /** Source-bound images with no private stage, append, publication
+         * or in-flight reservation. The scalar save consumes this same cut. */
+        final class MetadataCapture {
+            private final StockClockSave owner=StockClockSave.this;
+            private final WorldTimeFiles.StockSources original=sources;
+            private final long ordinal=captureOrdinal;
+            private final StockWorldRescue journal=rescue;
+            private final WorldTimeFiles.PendingLevel previous=pendingLevel;
+            private final RescueJournalRotation.MetadataBase previousBase=pendingLevelBase;
+            private final StockGameRules ruleOwner=liveRules;
+            private final boolean retry=levelRetryEnabled;
+            private final Set<String> clockOwners=Set.copyOf(authorizedClocks),weatherOwners=Set.copyOf(authorizedWeather);
+            private final long gameTime,savedTick;
+            private final LevelSnapshot snapshot;
+            private final WorldTimeFiles.StockCapture bytes;
+            private MetadataCapture(long gameTime,long savedTick,LevelSnapshot snapshot,WorldTimeFiles.StockCapture bytes){
+                this.gameTime=gameTime;this.savedTick=savedTick;this.snapshot=snapshot;this.bytes=bytes;
+            }
+            Map<Path,byte[]> exactImages(){return bytes.exactImages();}
+            long savedTick(){return savedTick;}
+        }
+        private long captureOrdinal;
+        private void requireStage(WorldClockBanks clocks,SavedWorldWeather.Banks weather,
+                Map<String,PreparedWorldBorder.Settings> borders,boolean drained)throws IOException{
+            active();requireKnownSave();
+            if(managedRuntime!=null)throw new IOException("root level metadata cannot change during separate managed runtime journal");
+            if(used||inFlight!=null||!stagedStockRegions.isEmpty()||!awaitingStockRegionResults.isEmpty())throw new IOException("stock clock save already used or awaiting publication");
+            if(pendingLevel!=null){
+                if(drained)throw new IOException("pending ordinary level must retry on the metadata lane before final drain");
+                try{pendingLevel.verify();if(!ordinaryLevelRetryScope()||!rescue.verifyPendingLevel(pendingLevelBase,pendingLevel.intended()))throw new IOException("pending level source changed");}
+                catch(IOException failure){throw fenceLevelRetry(failure);}
+            }
+            var ownedClocks=new HashSet<>(start.clocks().overrides().keySet());ownedClocks.addAll(authorizedClocks);
+            if(!ownedClocks.equals(clocks.overrides().keySet()))
+                throw new IOException("stock clock override ownership changed");
+            if(weather!=null){
+                var ownedWeather=new HashSet<>(weatherStart.overrides().keySet());ownedWeather.addAll(authorizedWeather);
+                if(!ownedWeather.containsAll(weather.overrides().keySet())||!weather.overrides().keySet().containsAll(weatherStart.overrides().keySet()))
+                    throw new IOException("stock weather override ownership changed");
+            }
+            if(borders!=null&&!sources.borders().keySet().equals(borders.keySet()))
+                throw new IOException("stock border ownership changed");
+        }
+        private MetadataCapture captureMetadata(long gameTime,WorldClockBanks clocks,long lastPlayed,
+                PlayJoinPackets.Difficulty difficulty,SavedWorldWeather.Banks weather,
+                Map<String,PreparedWorldBorder.Settings> borders,boolean drained)throws IOException{
+            String changed=difficulty==null||difficulty.name().equalsIgnoreCase(persistedDifficulty)
+                    ?null:difficulty.name().toLowerCase(Locale.ROOT);
+            var capturedRules=liveRules==null?null:liveRules.snapshot();
+            var capturedBorders=borders==null?null:Map.copyOf(borders);
+            long savedTick=capturedRescueTick();
+            var bytes=WorldTimeFiles.captureStock(sources,gameTime,clocks,publishedClocks,weather,publishedWeather,
+                    capturedBorders,publishedBorders,capturedRules,publishedRules,lastPlayed,changed,Set.copyOf(authorizedWeather),levelRetryEnabled&&!drained&&ordinaryLevelRetryScope(),
+                    levelRetryEnabled&&!drained&&ordinaryLevelRetryScope()&&pendingLevelBase==null);
+            return new MetadataCapture(gameTime,savedTick,new LevelSnapshot(clocks,weather,capturedBorders,capturedRules,changed),bytes);
+        }
+        private void requireDeferredOwner()throws IOException{
+            if(stockClockSave!=this||lock.isShared()||editableContinuity||managedPlayerSource!=null||managedProviderQueue!=null||declaredBlockStorage!=null
+                    ||voidFrontier!=null||dataPacks.hasWorldChanges()||pendingLevel!=null||stockEntityCheckpoint!=null
+                    ||stockSavedDataCheckpoint!=null||stockPoiCheckpoint!=null||stockTerrainCheckpoint!=null)
+                throw new IOException("deferred metadata capture requires isolated ordinary metadata");
+        }
+        MetadataCapture captureCheckpoint(long gameTime,WorldClockBanks clocks,long lastPlayed,
+                PlayJoinPackets.Difficulty difficulty,SavedWorldWeather.Banks weather,
+                Map<String,PreparedWorldBorder.Settings> borders)throws IOException{
+            synchronized(SavedWorldStart.this){
+                requireStage(clocks,weather,borders,false);
+                requireDeferredOwner();
+                var cut=captureMetadata(gameTime,clocks,lastPlayed,difficulty,weather,borders,false);
+                cut.bytes.bindDeferred(root);
+                return cut;
+            }
+        }
+        Checkpoint stageCaptured(MetadataCapture cut)throws IOException{
+            synchronized(SavedWorldStart.this){
+                var snapshot=cut.snapshot;
+                requireStage(snapshot.clocks,snapshot.weather,snapshot.borders,false);
+                requireDeferredOwner();
+                if(cut.owner!=this||cut.original!=sources||cut.ordinal!=captureOrdinal||
+                        cut.journal!=rescue||cut.savedTick!=capturedRescueTick()||
+                        cut.previous!=pendingLevel||cut.previousBase!=pendingLevelBase||cut.retry!=levelRetryEnabled||
+                        cut.ruleOwner!=liveRules||
+                        !cut.clockOwners.equals(authorizedClocks)||!cut.weatherOwners.equals(authorizedWeather))
+                    throw new IOException("stale stock metadata capture");
+                return sealCaptured(cut,false);
+            }
+        }
         private Checkpoint stage(long gameTime,WorldClockBanks clocks,long lastPlayed,
                 PlayJoinPackets.Difficulty difficulty,SavedWorldWeather.Banks weather,
                 Map<String,PreparedWorldBorder.Settings> borders,boolean drained)throws IOException {
             synchronized(SavedWorldStart.this){
-                active();requireKnownSave();
-                if(managedRuntime!=null)throw new IOException("root level metadata cannot change during separate managed runtime journal");
-                if(used||inFlight!=null||!stagedStockRegions.isEmpty()||!awaitingStockRegionResults.isEmpty())throw new IOException("stock clock save already used or awaiting publication");
-                if(pendingLevel!=null){
-                    if(drained)throw new IOException("pending ordinary level must retry on the metadata lane before final drain");
-                    try{pendingLevel.verify();if(!ordinaryLevelRetryScope()||!rescue.verifyPendingLevel(pendingLevelBase,pendingLevel.intended()))throw new IOException("pending level source changed");}
-                    catch(IOException failure){throw fenceLevelRetry(failure);}
-                }
-                var ownedClocks=new HashSet<>(start.clocks().overrides().keySet());ownedClocks.addAll(authorizedClocks);
-                if(!ownedClocks.equals(clocks.overrides().keySet()))
-                    throw new IOException("stock clock override ownership changed");
-                if(weather!=null){
-                    var ownedWeather=new HashSet<>(weatherStart.overrides().keySet());ownedWeather.addAll(authorizedWeather);
-                    if(!ownedWeather.containsAll(weather.overrides().keySet())||!weather.overrides().keySet().containsAll(weatherStart.overrides().keySet()))
-                        throw new IOException("stock weather override ownership changed");
-                }
-                if(borders!=null&&!sources.borders().keySet().equals(borders.keySet()))
-                    throw new IOException("stock border ownership changed");
+                requireStage(clocks,weather,borders,drained);
                 if(drained)used=true;
-                String changed=difficulty==null||difficulty.name().equalsIgnoreCase(persistedDifficulty)
-                        ?null:difficulty.name().toLowerCase(Locale.ROOT);
-                var capturedRules=liveRules==null?null:liveRules.snapshot();
-                var capturedBorders=borders==null?null:Map.copyOf(borders);
-                long savedTick=capturedRescueTick();
-                var plan=WorldTimeFiles.prepareStock(sources,gameTime,clocks,publishedClocks,weather,publishedWeather,
-                        capturedBorders,publishedBorders,capturedRules,publishedRules,lastPlayed,changed,Set.copyOf(authorizedWeather),levelRetryEnabled&&!drained&&ordinaryLevelRetryScope(),
-                        levelRetryEnabled&&!drained&&ordinaryLevelRetryScope()&&pendingLevelBase==null);
-                final var predecessor=pendingLevel;boolean[] newestJournalAttempt={false};
-                try{
-                    if(predecessor!=null){
-                        if(!plan.levelRetryEligible()&&!plan.pendingClockRulesEligible())throw new IOException("pending ordinary level requires an exact level-only or named current clock/rule cut");
-                        if(!plan.matchesPending(predecessor))throw fenceLevelRetry(new IOException("pending level pair source changed before newest capture"));
-                    }
-                    RescueJournalRotation.MetadataBase[] base={null};
-                    boolean[] namedClockRules={false};
-                    plan.seal(ignored->{
-                        if(rescue!=null){
-                            if(predecessor==null){
-                                var images=plan.journalImages();
-                                base[0]=rescue.metadataImages(images,savedTick,plan.levelRetryEligible());
-                                if(plan.pendingClockRulesEligible()&&base[0]==null){
-                                    // The initial group was synced by the ordinary
-                                    // writer, so it too must prove the complete
-                                    // latest named journal before any retry custody.
-                                    newestJournalAttempt[0]=true;
-                                    // An unnamed source is the strict existing
-                                    // publication path, never a new pending cut.
-                                    namedClockRules[0]=rescue.verifyPendingClockRuleImages(images);
-                                }
-                            }else{
-                                newestJournalAttempt[0]=true;base[0]=pendingLevelBase;
-                                if(plan.pendingClockRulesEligible()){
-                                    if(base[0]!=null)throw new IOException("pending clock/rule cut cannot cross held base");
-                                    rescue.pendingClockRuleImages(predecessor.intended(),plan.journalImages(),savedTick);
-                                    namedClockRules[0]=true;
-                                }else rescue.pendingLevelImage(base[0],predecessor.intended(),plan.levelImage(),savedTick);
-                            }
-                        }
-                    });
-                    var next=new Checkpoint(gameTime,plan,clocks,weather,capturedBorders,capturedRules,changed,rescue!=null,base[0],stockEntityCheckpoint,stockSavedDataCheckpoint,stockPoiCheckpoint,stockTerrainCheckpoint,predecessor,
-                            levelRetryEnabled&&!drained&&rescue!=null&&(plan.levelRetryEligible()||namedClockRules[0])
-                            &&(base[0]==null||base[0].canKeepLevel()));
-                    inFlight=next;
-                    return next;
-                }catch(IOException|RuntimeException failure){
-                    try{plan.close();}catch(IOException cleanup){failure.addSuppressed(cleanup);}
-                    if(newestJournalAttempt[0])throw fenceLevelRetry(failure);
-                    throw failure;
+                return sealCaptured(captureMetadata(gameTime,clocks,lastPlayed,difficulty,weather,borders,drained),drained);
+            }
+        }
+        private Checkpoint sealCaptured(MetadataCapture cut,boolean drained)throws IOException{
+            var plan=cut.bytes.prepare();
+            var snapshot=cut.snapshot;
+            var clocks=snapshot.clocks;var weather=snapshot.weather;var capturedBorders=snapshot.borders;
+            var capturedRules=snapshot.rules;var changed=snapshot.difficulty;
+            long gameTime=cut.gameTime,savedTick=cut.savedTick;
+            final var predecessor=pendingLevel;boolean[] newestJournalAttempt={false};
+            try{
+                if(predecessor!=null){
+                    if(!plan.levelRetryEligible()&&!plan.pendingClockRulesEligible())throw new IOException("pending ordinary level requires an exact level-only or named current clock/rule cut");
+                    if(!plan.matchesPending(predecessor))throw fenceLevelRetry(new IOException("pending level pair source changed before newest capture"));
                 }
+                RescueJournalRotation.MetadataBase[] base={null};
+                boolean[] namedClockRules={false};
+                plan.seal(ignored->{
+                    if(rescue!=null){
+                        if(predecessor==null){
+                            var images=plan.journalImages();
+                            base[0]=rescue.metadataImages(images,savedTick,plan.levelRetryEligible());
+                            if(plan.pendingClockRulesEligible()&&base[0]==null){
+                                // The initial group was synced by the ordinary
+                                // writer, so it too must prove the complete
+                                // latest named journal before any retry custody.
+                                newestJournalAttempt[0]=true;
+                                // An unnamed source is the strict existing
+                                // publication path, never a new pending cut.
+                                namedClockRules[0]=rescue.verifyPendingClockRuleImages(images);
+                            }
+                        }else{
+                            newestJournalAttempt[0]=true;base[0]=pendingLevelBase;
+                            if(plan.pendingClockRulesEligible()){
+                                if(base[0]!=null)throw new IOException("pending clock/rule cut cannot cross held base");
+                                rescue.pendingClockRuleImages(predecessor.intended(),plan.journalImages(),savedTick);
+                                namedClockRules[0]=true;
+                            }else rescue.pendingLevelImage(base[0],predecessor.intended(),plan.levelImage(),savedTick);
+                        }
+                    }
+                });
+                var next=new Checkpoint(gameTime,plan,clocks,weather,capturedBorders,capturedRules,changed,rescue!=null,base[0],stockEntityCheckpoint,stockSavedDataCheckpoint,stockPoiCheckpoint,stockTerrainCheckpoint,predecessor,
+                        levelRetryEnabled&&!drained&&rescue!=null&&(plan.levelRetryEligible()||namedClockRules[0])
+                        &&(base[0]==null||base[0].canKeepLevel()));
+                inFlight=next;captureOrdinal++;
+                return next;
+            }catch(IOException|RuntimeException failure){
+                try{plan.close();}catch(IOException cleanup){failure.addSuppressed(cleanup);}
+                if(newestJournalAttempt[0])throw fenceLevelRetry(failure);
+                throw failure;
             }
         }
 
@@ -5988,6 +6097,14 @@ public final class SavedWorldStart implements AutoCloseable {
      * inadmissible selected row and any pending generation. */
     public synchronized boolean checkpointOrdinaryAncillaryReady(StockFunctionSchedule schedule,
             StockRandomSequenceSave sequences,StockStopwatchSave watches,long now)throws IOException{
+        var cut=captureOrdinaryAncillaryReady(schedule,sequences,watches);
+        // Same monitor and no intervening call: capture has already checked
+        // the complete scope. Do not scan the journal a second time.
+        return cut!=null&&cut.consume(now);
+    }
+
+    private boolean ordinaryAncillaryReadyScope(StockFunctionSchedule schedule,StockRandomSequenceSave sequences,
+            StockStopwatchSave watches)throws IOException{
         active();requireKnownSave();requireNoStockSavedDataCheckpoint();
         if(!coalesceOrdinaryRegionSync||rescue==null||lock.isShared()||editableContinuity||!level.initialized()
                 ||managedRuntime!=null||managedPlayerSource!=null||managedProviderQueue!=null
@@ -5999,16 +6116,27 @@ public final class SavedWorldStart implements AutoCloseable {
                 ||stockEntityCheckpoint!=null||stockPoiCheckpoint!=null||stockTerrainCheckpoint!=null
                 ||!stagedStockRegions.isEmpty()||!awaitingStockRegionResults.isEmpty())
             return false;
-        boolean scheduleDirty=schedule.events.dirty(),sequenceDirty=sequences.accessed&&sequences.values.dirty(),
-                watchDirty=watches.watches.needsSave();
-        if((scheduleDirty?1:0)+(sequenceDirty?1:0)+(watchDirty?1:0)<2)return false;
         synchronized(playerSessions){
             if(!playerSessions.isEmpty()||!pendingPlayerSaves.isEmpty()||!pendingReconnects.isEmpty()
                     ||!failedPlayerSessions.isEmpty()||!failedPlayerMigrations.isEmpty())return false;
         }
         watches.check();schedule.retry.checkOwner();watches.retry.checkOwner();
+        return rescue.ordinaryReadySavedData();
+    }
+
+    /** Freeze actual existing changed rows without staging files, appending a
+     * journal frame, or retiring any live generation. The source cut remains
+     * in the existing admitted scope and must pass it again at publication. */
+    synchronized OrdinaryAncillaryCapture captureOrdinaryAncillaryReady(StockFunctionSchedule schedule,
+            StockRandomSequenceSave sequences,StockStopwatchSave watches)throws IOException{
+        active();requireKnownSave();requireNoStockSavedDataCheckpoint();
+        if(schedule==null||sequences==null||watches==null||ordinaryScheduleOwner!=schedule||
+                ordinaryRandomSequenceOwner!=sequences||ordinaryStopwatchOwner!=watches)return null;
+        boolean scheduleDirty=schedule.events.dirty(),sequenceDirty=sequences.accessed&&sequences.values.dirty(),
+                watchDirty=watches.watches.needsSave();
+        if((scheduleDirty?1:0)+(sequenceDirty?1:0)+(watchDirty?1:0)<2||
+                !ordinaryAncillaryReadyScope(schedule,sequences,watches))return null;
         var journal=rescue;
-        if(!journal.ordinaryReadySavedData())return false;
         // Complete candidate selection before creating a private stage.
         // A clean unselected owner is not a row; a dirty selected no-op,
         // unsupported source or held file still refuses the entire group.
@@ -6016,56 +6144,104 @@ public final class SavedWorldStart implements AutoCloseable {
         if(scheduleDirty){
             var candidate=WorldTimeFiles.OrdinaryReadySavedData.capture(WorldTimeFiles.RetrySavedKind.SCHEDULE,
                     root,schedule.image,schedule.events.packed(),schedule.retry.lease(journal),schedule.retry.witness);
-            if(candidate==null)return false;candidates.add(candidate);
+            if(candidate==null)return null;candidates.add(candidate);
         }
         if(sequenceDirty){
             var candidate=WorldTimeFiles.OrdinaryReadySavedData.capture(WorldTimeFiles.RetrySavedKind.RANDOM_SEQUENCES,
                     root,sequences.image,sequences.values.packed(),sequences.retryLease(journal),sequences.reissueWitness);
-            if(candidate==null)return false;candidates.add(candidate);
+            if(candidate==null)return null;candidates.add(candidate);
         }
         if(watchDirty){
             var candidate=WorldTimeFiles.OrdinaryReadySavedData.capture(WorldTimeFiles.RetrySavedKind.STOPWATCHES,
                     root,watches.image,watches.watches.packed(),watches.retry.lease(journal),watches.retry.witness);
-            if(candidate==null)return false;candidates.add(candidate);
+            if(candidate==null)return null;candidates.add(candidate);
         }
-        var publication=new SavePublication();
-        try(var ready=new OrdinaryAncillaryReadyCut()){
-            for(var candidate:candidates)
-                if(!ready.add(WorldTimeFiles.OrdinaryReadySavedData.prepare(candidate)))return false;
-            for(var row:ready.rows)row.verify();
-            // Failed append can already have committed. Do not proceed to
-            // a scalar append or release the held source on uncertainty.
-            publication.part=SaveWriteUncertain.Part.WORLD_TIME;
-            journal.ordinaryReadySavedData(ready.rows);
-            for(var row:ready.rows){
-                publication.part=row.kind()==WorldTimeFiles.RetrySavedKind.STOPWATCHES?
-                        SaveWriteUncertain.Part.STOPWATCHES:SaveWriteUncertain.Part.WORLD_TIME;
-                var result=row.publish();var captured=row.captured();
-                if(result.pending()!=null&&!journal.verifyPendingSavedData(row.kind(),result.pending().intended()))
-                    throw new IOException("ordinary ready pending saved-data receipt cannot cross held base");
-                // Same existing per-file accepted or known transient
-                // deferred receipt, including unchanged backoff clock and
-                // newer unhanded live dirty state. Independent rows continue.
-                switch(row.kind()){
-                    case SCHEDULE->{
-                        if(result.pending()!=null)schedule.retry.setPending(result.pending(),captured,now);
-                        else{schedule.image=result.saved();if(captured.equals(schedule.events.packed()))schedule.events.checkpointed();}
-                    }
-                    case RANDOM_SEQUENCES->{
-                        if(result.pending()!=null)sequences.setPending(result.pending(),captured,now);
-                        else{sequences.image=result.saved();if(captured.equals(sequences.values.packed()))sequences.values.checkpointed();}
-                    }
-                    case STOPWATCHES->{
-                        if(result.pending()!=null)watches.retry.setPending(result.pending(),captured,now);
-                        else{watches.image=result.saved();if(captured.equals(watches.watches.packed()))watches.watches.checkpointed();}
+        return new OrdinaryAncillaryCapture(schedule,sequences,watches,journal,capturedRescueTick(),candidates);
+    }
+
+    private record AncillaryFile(WorldTimeFiles.OrdinaryReadySavedData.Candidate candidate,long dirtyEpoch,long ackEpoch){}
+    final class OrdinaryAncillaryCapture {
+        private final StockFunctionSchedule schedule;
+        private final StockRandomSequenceSave sequences;
+        private final StockStopwatchSave watches;
+        private final StockWorldRescue journal;
+        private final long tick;
+        private final List<AncillaryFile> files;
+        private boolean consumed;
+        private OrdinaryAncillaryCapture(StockFunctionSchedule schedule,StockRandomSequenceSave sequences,
+                StockStopwatchSave watches,StockWorldRescue journal,long tick,
+                List<WorldTimeFiles.OrdinaryReadySavedData.Candidate> candidates){
+            this.schedule=schedule;this.sequences=sequences;this.watches=watches;this.journal=journal;this.tick=tick;
+            files=candidates.stream().map(c->new AncillaryFile(c,dirtyEpoch(c.kind()),ackEpoch(c.kind()))).toList();
+        }
+        List<String> keys(){return files.stream().map(f->f.candidate().kind().key()).toList();}
+        List<byte[]> exact(){return files.stream().map(f->f.candidate().raw()).toList();}
+        private long dirtyEpoch(WorldTimeFiles.RetrySavedKind kind){
+            return switch(kind){case SCHEDULE->schedule.events.dirtyEpoch();case RANDOM_SEQUENCES->sequences.values.dirtyEpoch();
+                case STOPWATCHES->watches.watches.dirtyEpoch();};
+        }
+        private long ackEpoch(WorldTimeFiles.RetrySavedKind kind){
+            return switch(kind){case SCHEDULE->schedule.events.ackEpoch();case RANDOM_SEQUENCES->sequences.values.ackEpoch();
+                case STOPWATCHES->watches.watches.ackEpoch();};
+        }
+        private WorldTimeFiles.Image image(WorldTimeFiles.RetrySavedKind kind){
+            return switch(kind){case SCHEDULE->schedule.image;case RANDOM_SEQUENCES->sequences.image;case STOPWATCHES->watches.image;};
+        }
+        boolean publish(long now)throws IOException{
+            synchronized(SavedWorldStart.this){
+                if(consumed||journal!=rescue||tick!=capturedRescueTick()||!ordinaryAncillaryReadyScope(schedule,sequences,watches))
+                    throw new IOException("stale ordinary ancillary capture");
+                for(var f:files){
+                    var c=f.candidate();
+                    if(c.source()!=image(c.kind())||f.ackEpoch()!=ackEpoch(c.kind()))throw new IOException("ordinary ancillary source already accepted");
+                }
+                return consume(now);
+            }
+        }
+        private boolean consume(long now)throws IOException{
+            consumed=true;
+            var publication=new SavePublication();
+            try(var ready=new OrdinaryAncillaryReadyCut()){
+                for(var f:files)
+                    if(!ready.add(WorldTimeFiles.OrdinaryReadySavedData.prepare(f.candidate())))return false;
+                for(var row:ready.rows)row.verify();
+                // Failed append can already have committed. Do not proceed to
+                // a scalar append or release the held source on uncertainty.
+                publication.part=SaveWriteUncertain.Part.WORLD_TIME;
+                journal.ordinaryReadySavedData(ready.rows);
+                for(int i=0;i<ready.rows.size();i++){
+                    var row=ready.rows.get(i);var f=files.get(i);
+                    if(f.candidate().kind()!=row.kind())throw new IOException("foreign ordinary ancillary prepared row");
+                    publication.part=row.kind()==WorldTimeFiles.RetrySavedKind.STOPWATCHES?
+                            SaveWriteUncertain.Part.STOPWATCHES:SaveWriteUncertain.Part.WORLD_TIME;
+                    var result=row.publish().accept(f.candidate());var captured=row.captured();
+                    if(result.pending()!=null&&!journal.verifyPendingSavedData(row.kind(),result.pending().intended()))
+                        throw new IOException("ordinary ready pending saved-data receipt cannot cross held base");
+                    // Same existing per-file accepted or known transient
+                    // deferred receipt, including unchanged backoff clock and
+                    // newer unhanded live dirty state. Independent rows continue.
+                    switch(row.kind()){
+                        case SCHEDULE->{
+                            if(result.pending()!=null)schedule.retry.setPending(result.pending(),captured,now,f.dirtyEpoch());
+                            else{schedule.image=result.saved();if(f.dirtyEpoch()==dirtyEpoch(row.kind())&&captured.equals(schedule.events.packed()))schedule.events.checkpointed();}
+                        }
+                        case RANDOM_SEQUENCES->{
+                            if(result.pending()!=null)sequences.setPending(result.pending(),captured,now,f.dirtyEpoch());
+                            else{sequences.image=result.saved();if(f.dirtyEpoch()==dirtyEpoch(row.kind())&&captured.equals(sequences.values.packed()))sequences.values.checkpointed();}
+                        }
+                        case STOPWATCHES->{
+                            if(result.pending()!=null)watches.retry.setPending(result.pending(),captured,now,f.dirtyEpoch());
+                            else{watches.image=result.saved();if(f.dirtyEpoch()==dirtyEpoch(row.kind())&&captured.equals(watches.watches.packed()))watches.watches.checkpointed();}
+                        }
                     }
                 }
+                return true;
+            }catch(IOException|RuntimeException failure){
+                if(publication.part==null)throw failure;
+                var uncertain=new SaveWriteUncertain(publication.part,failure);uncertainSave=uncertain;throw uncertain;
             }
-            return true;
-        }catch(IOException|RuntimeException failure){
-            if(publication.part==null)throw failure;
-            var uncertain=new SaveWriteUncertain(publication.part,failure);uncertainSave=uncertain;throw uncertain;
         }
+
     }
 
     private static final class OrdinaryAncillaryReadyCut implements AutoCloseable{
@@ -6088,7 +6264,9 @@ public final class SavedWorldStart implements AutoCloseable {
         private final SaveWriteUncertain.Part part;
         private WorldTimeFiles.PendingRandomSequence pending;
         private CompoundTag latest;
-        private long retryAt;
+        private long retryAt,latestEpoch;
+        private long dirtyEpoch(){return kind==WorldTimeFiles.RetrySavedKind.SCHEDULE?
+                ordinaryScheduleOwner.events.dirtyEpoch():ordinaryStopwatchOwner.watches.dirtyEpoch();}
         private int delay;
         private WorldTimeFiles.RandomSequenceReissueWitness witness;
         private static final long[] RETRY_SECONDS={1,2,4,8,16,30};
@@ -6103,12 +6281,12 @@ public final class SavedWorldStart implements AutoCloseable {
         private WorldTimeFiles.RandomSequenceLease lease(StockWorldRescue journal){
             return ()->{checkOwner();if(rescue!=journal)throw new IOException("ordinary saved-data rescue lease changed");};
         }
-        private void setPending(WorldTimeFiles.PendingRandomSequence next,CompoundTag captured,long now){
+        private void setPending(WorldTimeFiles.PendingRandomSequence next,CompoundTag captured,long now,long epoch){
             if(pending==null){
                 delay=0;
                 System.getLogger(SavedWorldStart.class.getName()).log(System.Logger.Level.WARNING,"Could not write "+kind.key()+"; keeping exact durable save for retry: "+next.refusal());
             }else delay=Math.min(delay+1,RETRY_SECONDS.length-1);
-            pending=next;latest=captured;retryAt=now+RETRY_SECONDS[delay]*1_000_000_000L;
+            pending=next;latest=captured;latestEpoch=epoch;retryAt=now+RETRY_SECONDS[delay]*1_000_000_000L;
         }
         private SaveWriteUncertain fence(Throwable failure){
             var uncertain=new SaveWriteUncertain(part,failure);uncertainSave=uncertain;return uncertain;
@@ -6119,15 +6297,15 @@ public final class SavedWorldStart implements AutoCloseable {
             try{
                 var journal=rescue;var lease=lease(journal);lease.verify();
                 if(!journal.verifyPendingSavedData(kind,pending.intended()))return image;
-                var captured=latest;
+                var captured=latest;long epoch=latestEpoch;
                 var result=WorldTimeFiles.retryPendingRandomSequence(pending,captured,
                         (stage,raw)->{lease.verify();journal.ordinaryRetriableSavedData(kind,stage,raw);},lease,witness);
                 if(result.pending()!=null){
                     if(!journal.verifyPendingSavedData(kind,result.pending().intended()))throw new IOException("pending saved-data receipt cannot cross held base");
-                    setPending(result.pending(),captured,now);return image;
+                    setPending(result.pending(),captured,now,epoch);return image;
                 }
                 pending=null;latest=null;delay=0;
-                if(captured.equals(live.get()))accepted.run();
+                if(epoch==dirtyEpoch()&&captured.equals(live.get()))accepted.run();
                 System.getLogger(SavedWorldStart.class.getName()).log(System.Logger.Level.INFO,"Ordinary saved-data save resumed: "+kind.key());
                 return result.saved();
             }catch(IOException|RuntimeException failure){throw fence(failure);}
@@ -6155,14 +6333,14 @@ public final class SavedWorldStart implements AutoCloseable {
                 // Only a new actual checkpoint, not a mere backoff tick,
                 // supersedes the immutable file snapshot. Journal the newer
                 // file now even where its physical move is not due yet.
-                latest=live.get();
+                latest=live.get();latestEpoch=dirtyEpoch();
                 if(!defer||now-retryAt>=0)image=retry(image,now,live,accepted);
                 else refreshPending();
                 if(!defer&&pending!=null)throw new IOException("ordinary saved-data file still pending: "+kind.key(),pending.refusal());
                 return image;
             }
             if(!dirty)return image;
-            var captured=live.get();var publication=new SavePublication();
+            var captured=live.get();long epoch=dirtyEpoch();var publication=new SavePublication();
             try{
                 var journal=rescue;var lease=lease(journal);
                 var result=WorldTimeFiles.writeStockRetriableSavedData(kind,root,image,captured,
@@ -6171,9 +6349,9 @@ public final class SavedWorldStart implements AutoCloseable {
                         lease,witness,defer);
                 if(result.pending()!=null){
                     if(!journal.verifyPendingSavedData(kind,result.pending().intended()))throw new IOException("initial pending saved-data receipt cannot cross held base");
-                    setPending(result.pending(),captured,now);return image;
+                    setPending(result.pending(),captured,now,epoch);return image;
                 }
-                if(captured.equals(live.get()))accepted.run();
+                if(epoch==dirtyEpoch()&&captured.equals(live.get()))accepted.run();
                 return result.saved();
             }catch(IOException|RuntimeException failure){
                 if(publication.part==null)throw failure;throw fence(failure);
@@ -6286,7 +6464,7 @@ public final class SavedWorldStart implements AutoCloseable {
         // Native Owed.files contains the newest handed complete save, not
         // whatever the live random streams happen to contain at retry time.
         private CompoundTag pendingLatest;
-        private long retryAt;
+        private long retryAt,pendingEpoch;
         private int retryDelay;
         private static final long[] RETRY_SECONDS={1,2,4,8,16,30};
         private WorldTimeFiles.RandomSequenceReissueWitness reissueWitness;
@@ -6324,7 +6502,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 active();requireKnownSave();
                 if(ordinaryRandomSequenceOwner!=this)throw new IOException("ordinary random sequence retry not bound");
                 if(pending!=null){
-                    pendingLatest=values.packed();
+                    pendingLatest=values.packed();pendingEpoch=values.dirtyEpoch();
                     if(nowNanos-retryAt>=0)tryPending(nowNanos);
                     else refreshPending();
                     return;
@@ -6336,7 +6514,7 @@ public final class SavedWorldStart implements AutoCloseable {
             synchronized(SavedWorldStart.this) {
                 active();requireKnownSave();requireNoStockSavedDataCheckpoint();
                 if(pending!=null){
-                    pendingLatest=values.packed();
+                    pendingLatest=values.packed();pendingEpoch=values.dirtyEpoch();
                     tryPending(System.nanoTime());
                     if(pending!=null)throw new IOException("ordinary random sequences save still pending",pending.refusal());
                     return;
@@ -6347,12 +6525,12 @@ public final class SavedWorldStart implements AutoCloseable {
         private WorldTimeFiles.RandomSequenceLease retryLease(StockWorldRescue journal){
             return ()->{active();requireKnownSave();if(lock.isShared()||rescue!=journal)throw new IOException("random sequences rescue lease changed");};
         }
-        private void setPending(WorldTimeFiles.PendingRandomSequence next,CompoundTag captured,long nowNanos){
+        private void setPending(WorldTimeFiles.PendingRandomSequence next,CompoundTag captured,long nowNanos,long epoch){
             if(pending==null){
                 retryDelay=0;
                 System.getLogger(SavedWorldStart.class.getName()).log(System.Logger.Level.WARNING,"Could not write ordinary random sequences; keeping exact durable save for retry: "+next.refusal());
             }else retryDelay=Math.min(retryDelay+1,RETRY_SECONDS.length-1);
-            pending=next;pendingLatest=captured;retryAt=nowNanos+RETRY_SECONDS[retryDelay]*1_000_000_000L;
+            pending=next;pendingLatest=captured;pendingEpoch=epoch;retryAt=nowNanos+RETRY_SECONDS[retryDelay]*1_000_000_000L;
         }
         /** The next actual handoff must reach the durable journal even
          * where this previously admitted file remains in physical backoff. */
@@ -6376,15 +6554,15 @@ public final class SavedWorldStart implements AutoCloseable {
             try{
                 var journal=rescue;var lease=retryLease(journal);lease.verify();
                 if(!journal.verifyPendingRandomSequence(pending.intended()))return; // held base, no actual retry yet
-                var captured=pendingLatest;
+                var captured=pendingLatest;long epoch=pendingEpoch;
                 var result=WorldTimeFiles.retryPendingRandomSequence(pending,captured,
                         (stage,raw)->{lease.verify();journal.randomSequenceFile(stage,raw);},lease,reissueWitness);
                 if(result.pending()!=null){
                     if(!journal.verifyPendingRandomSequence(result.pending().intended()))throw new IOException("pending RNG retry receipt cannot cross held base");
-                    setPending(result.pending(),captured,nowNanos);return;
+                    setPending(result.pending(),captured,nowNanos,epoch);return;
                 }
                 image=result.saved();pending=null;pendingLatest=null;retryDelay=0;
-                if(captured.equals(values.packed()))values.checkpointed();
+                if(epoch==values.dirtyEpoch()&&captured.equals(values.packed()))values.checkpointed();
                 System.getLogger(SavedWorldStart.class.getName()).log(System.Logger.Level.INFO,"Ordinary random sequences save resumed");
             }catch(IOException|RuntimeException failure){
                 var uncertain=new SaveWriteUncertain(SaveWriteUncertain.Part.WORLD_TIME,failure);uncertainSave=uncertain;throw uncertain;
@@ -6393,7 +6571,7 @@ public final class SavedWorldStart implements AutoCloseable {
         private void checkpointNew(boolean defer,long nowNanos)throws IOException {
                 if(ordinaryRandomSequenceOwner!=null&&ordinaryRandomSequenceOwner!=this)throw new IOException("random sequences belong to the bound ordinary owner");
                 if(!accessed||!values.dirty())return;
-                var captured=values.packed();
+                var captured=values.packed();long epoch=values.dirtyEpoch();
                 var publication=new SavePublication();
                 try {
                     WorldTimeFiles.StagedWitness ordinary=stages->{
@@ -6408,11 +6586,11 @@ public final class SavedWorldStart implements AutoCloseable {
                                 lease,reissueWitness,defer);
                         if(result.pending()!=null){
                             if(!journal.verifyPendingRandomSequence(result.pending().intended()))throw new IOException("initial pending RNG receipt cannot cross held base");
-                            setPending(result.pending(),captured,nowNanos);return;
+                            setPending(result.pending(),captured,nowNanos,epoch);return;
                         }
                         image=result.saved();
                     }else image=WorldTimeFiles.writeSavedData(image,captured,ordinary);
-                    if(captured.equals(values.packed()))values.checkpointed();
+                    if(epoch==values.dirtyEpoch()&&captured.equals(values.packed()))values.checkpointed();
                 } catch(IOException|RuntimeException failure) {
                     if(publication.part==null)throw failure;
                     var uncertain=new SaveWriteUncertain(publication.part,failure);

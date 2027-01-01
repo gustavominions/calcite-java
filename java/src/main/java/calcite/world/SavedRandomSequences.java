@@ -23,6 +23,11 @@ public final class SavedRandomSequences {
     private Map<String,WorldgenRandom.Xoroshiro> values=new HashMap<>();
     private int salt;
     private boolean includeWorldSeed=true,includeSequenceId=true,dirty;
+    private long dirtyEpoch,ackEpoch;
+    long dirtyEpoch(){return dirtyEpoch;}
+    long ackEpoch(){return ackEpoch;}
+    private void markDirty(){dirty=true;dirtyEpoch++;}
+
     private SavedRandomSequences(long worldSeed){this.worldSeed=worldSeed;}
     public static SavedRandomSequences load(long seed,Optional<CompoundTag> saved) {
         return load(seed,saved,message->System.getLogger(SavedRandomSequences.class.getName())
@@ -154,7 +159,7 @@ public final class SavedRandomSequences {
     public void ensure(String name) { sequence(name); }
     public int draw(String name,int bound) {
         if(bound<=0)throw new IllegalArgumentException("invalid random bound");
-        int value=sequence(name).nextInt(bound);dirty=true;return value;
+        int value=sequence(name).nextInt(bound);markDirty();return value;
     }
     public <T> T withSequence(String name,Function<RandomGenerator,T> use) {
         var loan=new SequenceLoan(sequence(name));
@@ -224,7 +229,7 @@ public final class SavedRandomSequences {
         private SequenceLoan(WorldgenRandom.Xoroshiro source){this.source=source;}
         private WorldgenRandom.Xoroshiro drawing(){
             if(!active)throw new IllegalStateException("random sequence loan ended");
-            dirty=true;return source;
+            markDirty();return source;
         }
         @Override public long nextLong(){return drawing().nextLong();}
         @Override public int nextInt(){return drawing().nextInt();}
@@ -251,7 +256,7 @@ public final class SavedRandomSequences {
     public List<String> completionNames(){return List.copyOf(values.keySet());}
     public boolean dirty(){return dirty;}
     void checkpointRefused(){dirty=true;}
-    public void checkpointed(){dirty=false;}
+    public void checkpointed(){dirty=false;ackEpoch++;}
     public CompoundTag packed(){
         var root=new HashMap<String,Tag>();
         root.put("salt",new IntTag(salt));

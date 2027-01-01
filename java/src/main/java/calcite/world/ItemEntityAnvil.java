@@ -427,13 +427,61 @@ public final class ItemEntityAnvil {
     }
     synchronized Map<ChunkPos,Snapshot> write(Map<ChunkPos,Snapshot> before,Map<ChunkPos,List<CompoundTag>> entities,
             int timestamp,Runnable beginWrite,Journal journal)throws IOException {
+        Objects.requireNonNull(beginWrite);
+        var cut=capture(before,entities,timestamp,journal);
+        return publish(cut,beginWrite,true).accept(cut);
+    }
+
+    // The physical generations belong to this exclusive store. The live owner
+    // separately retires dirty columns only after accepting their exact baselines.
+    private long generation;
+    static final class EntitySaveCut {
+        private final ItemEntityAnvil owner;
+        private final long generation;
+        private final int timestamp;
+        private final Journal journal;
+        private final Map<ChunkPos,Snapshot> before,after;
+        private final Map<ChunkPos,Publication> edits;
+        private boolean issued;
+        private EntitySaveCut(ItemEntityAnvil owner,int timestamp,Journal journal,Map<ChunkPos,Snapshot> before,
+                              Map<ChunkPos,Snapshot> after,Map<ChunkPos,Publication> edits){
+            this.owner=owner;this.generation=owner.generation;this.timestamp=timestamp;this.journal=journal;
+            this.before=Map.copyOf(before);this.after=Map.copyOf(after);
+            // Preserve the previous sorted journal and physical batch order.
+            this.edits=java.util.Collections.unmodifiableMap(edits);
+        }
+        /** Exact Calx-format compressed rows. A known clear has no payload;
+         * an absent-to-empty no-op has no entry. Never lend mutable cut bytes. */
+        Map<ChunkPos,byte[]> journalRecords(){
+            var records=new LinkedHashMap<ChunkPos,byte[]>();
+            edits.forEach((at,edit)->records.put(at,edit.payload==null?null:edit.payload.clone()));
+            return java.util.Collections.unmodifiableMap(records);
+        }
+    }
+    static final class EntitySaveReceipt {
+        private final EntitySaveCut cut;
+        private final long issuedGeneration;
+        private boolean accepted;
+        private EntitySaveReceipt(EntitySaveCut cut,long issuedGeneration){this.cut=cut;this.issuedGeneration=issuedGeneration;}
+        Map<ChunkPos,Snapshot> accept(EntitySaveCut expected)throws IOException{
+            synchronized(cut.owner){
+                if(expected!=cut||accepted||cut.owner.generation!=issuedGeneration)
+                    throw new IOException("foreign, stale or already accepted entity save receipt");
+                accepted=true;return cut.after;
+            }
+        }
+    }
+    /** Freeze an ordinary store's actual input sources and fully encoded
+     * output before opening any writable region or appending to its journal. */
+    synchronized EntitySaveCut capture(Map<ChunkPos,Snapshot> before,Map<ChunkPos,List<CompoundTag>> entities,
+            int timestamp)throws IOException{return capture(before,entities,timestamp,journal);}
+    private EntitySaveCut capture(Map<ChunkPos,Snapshot> before,Map<ChunkPos,List<CompoundTag>> entities,
+            int timestamp,Journal journal)throws IOException{
         if(coupledOnly)throw new IOException("coupled entity reader has no ordinary publication owner");
         if (!before.keySet().equals(entities.keySet())) throw new IllegalArgumentException("entity write keys differ");
-        Objects.requireNonNull(beginWrite);
         var ordered = before.keySet().stream().sorted(Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z)).toList();
         var result = new LinkedHashMap<ChunkPos,Snapshot>();
         var edits = new LinkedHashMap<ChunkPos,Publication>();
-        var clearRegions = new HashSet<Region>();
         for (var pos : ordered) {
             var prior = before.get(pos);
             if (!pos.equals(prior.position()) || !read(pos).digest().equals(prior.digest()))
@@ -450,7 +498,6 @@ public final class ItemEntityAnvil {
                         if(!region.read(pos).map(SavedWorldWritePlan::digest).equals(prior.digest()))
                             throw new IOException("entity sidecar changed before clear at "+pos);
                         edits.put(pos,new Publication(null,witness));
-                        clearRegions.add(new Region(pos.regionX(),pos.regionZ()));
                     }
                 }
                 continue;
@@ -463,11 +510,36 @@ public final class ItemEntityAnvil {
             result.put(pos,checked);
             edits.put(pos,new Publication(AnvilCompression.DEFLATE.compress(body),null));
         }
+        return new EntitySaveCut(this,timestamp,journal,before,result,edits);
+    }
+    /** Publish one delayed cut. Even no-op absent slots are compared again;
+     * no writable handle is opened until all prior sources still match. */
+    synchronized EntitySaveReceipt publish(EntitySaveCut cut,Runnable beginWrite)throws IOException{
+        return publish(cut,beginWrite,false);
+    }
+    private EntitySaveReceipt publish(EntitySaveCut cut,Runnable beginWrite,boolean immediate)throws IOException{
+        Objects.requireNonNull(beginWrite);
+        if(cut.owner!=this||cut.generation!=generation||cut.issued)
+            throw new IOException("foreign, stale or already issued entity save cut");
+        cut.issued=true;
+        // An attempted journal/write may be uncertain even without a positive
+        // receipt. A sibling of this cut must not silently retry that attempt.
+        long issuedGeneration=++generation;
+        var before=cut.before;var result=cut.after;var edits=cut.edits;
+        // The scalar caller captured in the same critical section and just
+        // performed this read. Delayed cuts do not get that shortcut.
+        if(!immediate)for(var prior:before.values())
+            if(!read(prior.position()).digest().equals(prior.digest()))
+                throw new IOException("entity sidecar changed before save at "+prior.position());
+        int timestamp=cut.timestamp;Journal journal=cut.journal;
+        var clearRegions=new HashSet<Region>();
         var regions = new LinkedHashMap<Region,AnvilRegionFile>();
         var byRegion = new LinkedHashMap<Region,List<Map.Entry<ChunkPos,Publication>>>();
         for(var entry:edits.entrySet()){
             var pos=entry.getKey();
-            byRegion.computeIfAbsent(new Region(pos.regionX(),pos.regionZ()),ignored->new ArrayList<>()).add(entry);
+            var key=new Region(pos.regionX(),pos.regionZ());
+            if(entry.getValue().clear()!=null)clearRegions.add(key);
+            byRegion.computeIfAbsent(key,ignored->new ArrayList<>()).add(entry);
         }
         var deferred=new HashSet<Region>();
         // The normal bound owner alone may choose a final fence.
@@ -506,9 +578,7 @@ public final class ItemEntityAnvil {
                     throw new IOException("entity slot changed before clear at "+pos);
             }
             if (!edits.isEmpty() && journal!=null) {
-                var records=new LinkedHashMap<ChunkPos,byte[]>();
-                edits.forEach((pos,edit)->records.put(pos,edit.payload()));
-                journal.beforeWrite(records);
+                journal.beforeWrite(cut.journalRecords());
             }
             if (!edits.isEmpty()){writeStarted=true;beginWrite.run();}
             for (var region : byRegion.entrySet()){
@@ -527,7 +597,7 @@ public final class ItemEntityAnvil {
             catch (IOException error) { if (failure == null) failure = error; else failure.addSuppressed(error); }
             if (failure != null) throw failure;
         }
-        return Map.copyOf(result);
+        return new EntitySaveReceipt(cut,issuedGeneration);
     }
 
     private boolean coalescible(Region key,List<Map.Entry<ChunkPos,Publication>> edits,Map<ChunkPos,Snapshot> before,Map<ChunkPos,Snapshot> after)throws IOException{

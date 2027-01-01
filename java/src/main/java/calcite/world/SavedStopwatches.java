@@ -18,6 +18,11 @@ final class SavedStopwatches {
     }
     private Map<String,Watch> saved=new HashMap<>();
     private boolean started,dirty;
+    private long dirtyEpoch,ackEpoch;
+    long dirtyEpoch(){return dirtyEpoch;}
+    long ackEpoch(){return ackEpoch;}
+    private void markDirty(){dirty=true;dirtyEpoch++;}
+
     private long handedAt;
 
     private SavedStopwatches(CompoundTag template,boolean dirty){this.template=template;this.dirty=dirty;}
@@ -89,19 +94,19 @@ final class SavedStopwatches {
     List<String> ids(){return List.copyOf(saved.keySet());}
     boolean create(String id){
         if(saved.putIfAbsent(canonical(id),new Watch(handedAt,0))!=null)return false;
-        dirty=true;return true;
+        markDirty();return true;
     }
     boolean restart(String id){
         if(saved.replace(canonical(id),new Watch(handedAt,0))==null)return false;
-        dirty=true;return true;
+        markDirty();return true;
     }
     boolean remove(String id){
         if(saved.remove(canonical(id))==null)return false;
-        dirty=true;return true;
+        markDirty();return true;
     }
     boolean needsSave(){return dirty||!saved.isEmpty();}
     void checkpointRefused(){dirty=true;}
-    void checkpointed(){dirty=false;}
+    void checkpointed(){dirty=false;ackEpoch++;}
     CompoundTag packed(){
         var rows=new HashMap<String,Tag>();
         saved.forEach((id,watch)->rows.put(id,new LongTag(started?watch.elapsed(handedAt):watch.counted())));

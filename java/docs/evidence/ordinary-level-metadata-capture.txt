@@ -1,0 +1,9 @@
+base: java-port 6785146; stock ordinary clock metadata, jdk 21, linux
+StockMetadataPhaseHandoffTest: capture at rescue tick 71; two in-memory snapshots; zero private stage, target write, or journal append until seal. Immutable copies of four output images. The older captured three-record family (primary, clocks, rules) equals journal payloads byte-for-byte; backup equals original primary. Publish exactly once; current live rule 9 survives the captured rule 4. Stale tick, same-byte source replacement, old ordinal and second publication refused. Fresh tick 92, physical cold rescue and interleaved terrain control pass.
+Independent pre-change scalar vs changed deferred: two separate project classloaders sharing one JDK, original and current actual stock fixtures and two checkpoints. All four final raw files match byte for byte, including both compressed level generations, clocks and rules. Journal headers intentionally identify independently created saves; no cross-world header comparison.
+StockClockNumericMetadataTest: 11 native numeric / boolean default vectors, exact scalar journal and cold replay.
+StockLevelHistorySaveTest: difficulty/version history preserved.
+StockPendingLevelClockRulesTest: later sidecars and pending level retry physically validated; changed same-byte inode remains refused.
+StockInitialLevelClockRulesPendingTest: actual first grouped autosave, locked level, independently durable sidecars, forced retry and cold.
+StockLevelPendingRetryTest: actual OnlineWorldFactory level-only autosave and newest named pending publication, later metadata-lane retry and cold.
+Scope: ordinary stock level-only and admitted local clock sidecars; new tests directly cover primary/backup/clocks/rules. No native all-family union, provider, multiplayer/player file, plugin, startup, worker scheduling or general parity claim.

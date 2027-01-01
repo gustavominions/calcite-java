@@ -60,6 +60,11 @@ public final class SavedScheduledFunctions {
     private final Map<String,NameRow> names = new HashMap<>();
     private long nextOrder;
     private boolean dirty;
+    private long dirtyEpoch,ackEpoch;
+    long dirtyEpoch(){return dirtyEpoch;}
+    long ackEpoch(){return ackEpoch;}
+    private void markDirty(){dirty=true;dirtyEpoch++;}
+
 
     private SavedScheduledFunctions(boolean dirty) { this.dirty = dirty; }
 
@@ -157,12 +162,12 @@ public final class SavedScheduledFunctions {
             int at=queue.size();
             queue.add(event);
             siftUp(at,event);
-            dirty=true;
+            markDirty();
         }
     }
 
     public int remove(String name) {
-        dirty=true;
+        markDirty();
         var row=names.get(name);
         if(row==null||row.times.isEmpty())return 0;
         int count=row.times.size();
@@ -186,7 +191,7 @@ public final class SavedScheduledFunctions {
             event.row.times.remove(now);
             removeEvent(event);
             retire(event.row);
-            dirty=true;
+            markDirty();
             run.accept(event.callback);
         }
     }
@@ -232,11 +237,11 @@ public final class SavedScheduledFunctions {
         put(at,event);
     }
 
-    void checkpointed(){dirty=false;}
+    void checkpointed(){dirty=false;ackEpoch++;}
     void checkpointRefused(){dirty=true;}
 
     public CompoundTag pack() {
-        dirty = false;
+        checkpointed();
         return packed();
     }
 

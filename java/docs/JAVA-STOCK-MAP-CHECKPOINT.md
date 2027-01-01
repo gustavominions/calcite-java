@@ -153,3 +153,35 @@ no-rescue online periodic map checkpoint regressions
 remain exact. No hot-adoption, unowned map data,
 arbitrary saved-data route or general retirement
 behavior is claimed.
+
+## Capture-only map generation
+
+The same bounded ordinary journaled map prefix can now capture the exact
+compressed map images *before* staging. Capture does not append a frame,
+write a temporary or target, or modify the dirty queue. The bytes retain
+the existing envelope, source identity and checks for each map; outward
+access returns a copy. The group also belongs to one original map store,
+rescue journal, journal tick and accepted store generation. No map IDs,
+semantics, storage paths or physical identity rules are added.
+
+The synchronous grouped writer consumes those same encoded bytes without
+repacking. Its complete physical receipt belongs to that particular cut
+and is accepted only once after all original target/forced-stage checks.
+Acceptance retires a dirty map only if it still refers to the originally
+captured map value. A later edit to the same map stays dirty. The
+non-journaled asynchronous worker still encodes its own immutable data
+off-thread, the non-selected scalar writer is unchanged, and neither can
+admit this new group. Allocation of new map IDs also stays separate.
+
+The fixture captures eight existing dirty maps at tick 29, edits three of
+them before publishing that first cut, then captures and publishes the
+three younger images at tick 31. Both complete sets match the scalar
+fixture bytes, including the 181,809 uncompressed NBT bytes previously
+verified against native by map ID. Mutating a returned byte array changes
+nothing. A different journal tick and a stale accepted cut both refuse.
+All targets, unrelated map/index, journal and directory names remain
+unchanged until publication; the younger maps survive a cold reopen.
+The existing two real interrupted JVM cuts, scalar fallback, grouped
+journal retirement and asynchronous online map checkpoint are regressions.
+This is not a native hash-map iteration order, unified autosave, new native
+execution, or measured speed claim.

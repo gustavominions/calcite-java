@@ -1,0 +1,30 @@
+StockOrdinaryAncillaryReadyTest
+healthy scalar: 2 actual three-file cuts, 6 journal forces, all physical/cold bytes exact
+healthy group: 2 actual three-file cuts, 2 journal forces, all physical/cold bytes exact
+capture-only three-file cut, exact older physical receipt, younger equal-byte timer mark and RNG/watch generation retained, stale cuts refused, cold latest
+capture-only three-file cut, exact older deferred receipt, younger equal-byte timer mark and RNG/watch generation retained, stale cuts refused, cold latest
+grouped actual transient schedule reissue: independent RNG/watch physical receipts, exact 1s deadline, younger unhanded state, original scalar next cut and no staged force for unchanged third file
+healthy scalar pair, omitted scheduled_events: 4 real forces, two exact selected rows per cut and unchanged sibling/cold
+healthy group pair, omitted scheduled_events: 2 real forces, two exact selected rows per cut and unchanged sibling/cold
+healthy scalar pair, omitted random_sequences: 4 real forces, two exact selected rows per cut and unchanged sibling/cold
+healthy group pair, omitted random_sequences: 2 real forces, two exact selected rows per cut and unchanged sibling/cold
+healthy scalar pair, omitted stopwatches: 4 real forces, two exact selected rows per cut and unchanged sibling/cold
+healthy group pair, omitted stopwatches: 2 real forces, two exact selected rows per cut and unchanged sibling/cold
+two selected rows: earlier physical acceptance, omitted middle unchanged, refused last exact 1s reissue, younger pair regroup and cold
+actual OnlineWorldFactory periodic autosave selects full three-file intent and accepts healthy cold exact source
+actual OnlineWorldFactory two-file cut, exact selected physical rows and untouched empty watch cold
+healthy ready cut journal forces 6 -> 2; 6 exact typed physical rows
+
+StockOrdinaryAncillaryPendingRetryTest
+two typed ordinary files: exact 1/2/4/8/16/30/30 deadlines, schedule pre-move and stopwatch postmove, fresh durable newer capture, unhanded dirty successor, independent saves and exact cold
+both actual pending typed files survive named journal compaction and exact cold recovery
+new actual checkpoint during physical backoff: newer exact dual journal records durable, both old targets unchanged, no target retry, cold latest recovery
+three real typed files: six durable handed raw rows, no physical retry before deadline, latest three recover cold, younger live state excluded
+same-byte foreign inode refused before schedule reissue; sticky existing source fence
+actual OnlineWorldFactory autosave retains both failed files; independent metadata and command save, real later tick retries both, exact cold
+
+StockRandomSequencePendingRetryTest
+actual >8MiB held metadata-base union retained exact pending RNG and resumed newest handed draw
+actual online later tick retry and independent metadata/command saves verified
+actual online immediate close retry and independent metadata/command saves verified
+StockRandomSequencePendingRetryTest: exact 1/2/4/8/16/30/30 cadence, unchanged and fresh-newer raw journal, actual independent writes/compaction/held metadata union, actual online tick/early-close where assets available, exact cold and four refusal controls

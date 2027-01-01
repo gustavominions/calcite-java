@@ -168,6 +168,46 @@ public final class StockJournaledMapCheckpointTest {
         }
         same(f,intended);
     }
+    private static void frozenCapture(Fixture f,Result baseline)throws Exception{
+        var before=images(f);
+        try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.logs,"world",16L<<20)){
+            check(owner.coalesceJournaledOrdinaryRegionSync(),"capture group policy");var maps=owner.stockMapScaling();
+            owner.rescueTick(28);first(maps);
+            var stale=owner.captureOrdinaryMapCheckpoint();
+            owner.rescueTick(29);
+            try{owner.publishOrdinaryMapCheckpoint(stale);throw new AssertionError("changed map journal tick");}
+            catch(IOException expected){check(expected.getMessage().equals("stale ordinary map capture"),"wrong map tick refusal");}
+            var frozen=owner.captureOrdinaryMapCheckpoint();
+            check(frozen!=null&&frozen.tick()==29&&frozen.rows().size()==8,"exact ordinary map source");
+            long raw=0;
+            for(var row:frozen.rows()){
+                var bytes=row.exact();check(Arrays.equals(bytes,baseline.cut.get(row.cut.id)),"captured map bytes");
+                raw+=AnvilCompression.GZIP.decompress(bytes).length;
+                bytes[0]^=1;check(!Arrays.equals(bytes,row.exact()),"capture leaked mutable image");
+            }
+            same(f,before);
+            try(var files=Files.list(f.world.resolve(FOLDER))){check(files.count()==10,"capture staged a map");}
+            check(!Files.exists(f.logs.resolve(LOG))||batches(f).isEmpty(),"capture journaled a map");
+            // The older cut must retain the physical before-image even for
+            // rows whose live pixels now belong to a younger generation.
+            second(maps);owner.publishOrdinaryMapCheckpoint(frozen);
+            same(f,baseline.cut);same(f,journal(f,IDS,1,29));
+            try{owner.publishOrdinaryMapCheckpoint(frozen);throw new AssertionError("duplicate accepted map");}
+            catch(IOException expected){check(expected.getMessage().equals("stale ordinary map capture"),"wrong duplicate refusal");}
+            for(int id:SECOND)check(maps.snapshot(id).packedData().equals(data(baseline.next.get(id))),"younger live map lost");
+            owner.rescueTick(31);var next=owner.captureOrdinaryMapCheckpoint();
+            check(next!=null&&next.rows().size()==3&&next.tick()==31,"younger cut not preserved");
+            for(var row:next.rows()){
+                check(Arrays.equals(row.exact(),baseline.next.get(row.cut.id)),"younger captured map bytes");
+                raw+=AnvilCompression.GZIP.decompress(row.exact()).length;
+            }
+            check(raw==181809,"native-sized two-cut payload changed");
+            owner.publishOrdinaryMapCheckpoint(next);same(f,baseline.next);journal(f,SECOND,2,31);
+            check(owner.captureOrdinaryMapCheckpoint()==null,"ack retained dirty group");
+        }
+        cold(f,baseline.next);
+        System.out.println("capture-only 8+3 immutable map payloads, 181809 raw NBT bytes; no preparation/journal/ack at capture; 3 younger edits, stale tick/duplicate refused, cold exact");
+    }
     private static void fallback(Fixture f)throws Exception{
         int unknown=8,alias=9;var doc=NbtCodec.readNamed(AnvilCompression.GZIP.decompress(read(f,unknown)),NbtCodec.DEFAULT_LIMITS);
         var fields=new LinkedHashMap<>(((CompoundTag)doc.tag()).children());fields.put("fixture:outside",new IntTag(42));
@@ -242,6 +282,7 @@ public final class StockJournaledMapCheckpointTest {
                 check(Arrays.equals(scalar.cut.get(id),group.cut.get(id))&&Arrays.equals(scalar.next.get(id),group.next.get(id)),"default and grouped exact map body differ");
             }
             cold(b,group.next);
+            frozenCapture(prepare(root.resolve("frozen")),scalar);
             fallback(prepare(root.resolve("fallback")));
             for(var cut:List.of("journaled","published"))killed(prepare(root.resolve(cut)),cut);
             var failed=prepare(root.resolve("substituted"));var old=images(failed);interrupted(failed,"substituted");

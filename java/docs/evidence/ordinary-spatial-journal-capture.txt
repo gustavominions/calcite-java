@@ -1,0 +1,21 @@
+OrdinarySpatialJournalCaptureTest:
+ordinary spatial capture: 16 native POI after-images at tick 29, independent tick 41 with a changed fifth body, two FULL queue images at 17/19 in frame 23, six physical MCA files and journal unchanged; three source refusals
+StockPoiJournalCheckpointTest:
+journaled POI: 16 ordered physical rows, 3 same-descriptor fences, MCA forces 48->3; stale prefix/unknown controls, 4 halted cuts, failed force, healthy retirement and cold exact
+StockJournaledQueueRegionGateTest:
+journaled canonical queue gates: exact synchronous complete source, no async/nonperiodic/unknown/root admission, 2 actual halted cuts, failed force and cold replay
+OnlineJournaledPeriodicTerrainQueuesTest:
+actual journaled ordinary periodic: 4 FULL columns, 16 scheduled entries, one exact source and final fence, 12->1 forces, cold raw bodies exact
+
+java base: 67851468a72f97e876689b82137f55212da37f07, Linux, JDK 21
+POI exact reference: stock-poi-checkpoint-native.tsv sha256 16576d877e0d527227d3b356b7b3ac063b8e2dc9236e35742c3ec66fc557a3d6
+terrain after-images in ascending x: 4 x 511 bytes, aggregate sha256 b980053d23293d1c4ceb77774036f5d0f1bbefee1054cfced638f8978452d364
+
+Fresh pinned Calx 0a957126, compiler ff3db0fa, independent physical cross-read:
+journaled four ordered queue FULLs and one exact explicit native sync
+0	511	7a1db2268d90b8aa3b571dc035e3302a3d2b34a467e80e6c3e5a13dfacbaba7e
+1	511	fda92ff1049ee6cd42c35485e587d1da15c3d14140a1d892b8ad6891acb11f71
+2	511	8cf1eb867b42904d577b78200a536d589e69ca9e5c20a11b5b3c09d176260cda
+3	511	2e3c0c1b0592ea43e1077e610723862f822633a6a8054f8a266396fd80a1c87a
+actual native POI ready cut: 16 ordered journal rows, 3 explicit region syncs
+16 after-images: 1824 bytes. All 16 complete before/after TSV rows match the checked reference exactly.

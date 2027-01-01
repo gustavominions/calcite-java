@@ -238,6 +238,19 @@ final class WorldTimeFiles {
                            StockGameRules.Snapshot rules,StockGameRules.Snapshot publishedRules,
                            long lastPlayed,String difficulty,java.util.Set<String> authorizedWeather,boolean levelRetry,
                            boolean namedPendingClockRules)throws IOException {
+        return captureStock(source,gameTime,clocks,publishedClocks,weather,publishedWeather,borders,publishedBorders,
+                rules,publishedRules,lastPlayed,difficulty,authorizedWeather,levelRetry,namedPendingClockRules).prepare();
+    }
+
+    /** An immutable ordered byte cut, before any private file is created,
+     * journaled, or accepted. The original source and typed pending proofs
+     * still control every later staging and physical publication. */
+    static StockCapture captureStock(StockSources source,long gameTime,WorldClockBanks clocks,WorldClockBanks publishedClocks,
+                           SavedWorldWeather.Banks weather,SavedWorldWeather.Banks publishedWeather,
+                           Map<String,PreparedWorldBorder.Settings> borders,Map<String,PreparedWorldBorder.Settings> publishedBorders,
+                           StockGameRules.Snapshot rules,StockGameRules.Snapshot publishedRules,
+                           long lastPlayed,String difficulty,java.util.Set<String> authorizedWeather,boolean levelRetry,
+                           boolean namedPendingClockRules)throws IOException {
         source.verify();
         var levelBefore=levelRetry?LevelPairBefore.capture(source):null;
         var levelDoc=document(source.global.level);
@@ -249,139 +262,200 @@ final class WorldTimeFiles {
         levelFields.put("version_history",LevelData.currentHistoryTag(levelFields.get("version_history")));
         levelFields.put("difficulty_settings",LevelData.currentDifficultyTag(levelFields.get("difficulty_settings"),difficulty));
         var level=replace(levelRoot,"Data",new CompoundTag(levelFields));
-        var staged=new ArrayList<Stage>();
-        try {
-            var rawLevel=encode(levelDoc.name(),level);
-            if(levelBefore!=null){
-                var next=AnvilCompression.GZIP.compress(rawLevel);
-                if(!canonicalLevel(next))levelBefore=null;
-                else{
-                    levelBefore.verify();
-                    staged.add(Stage.copyExisting(source.global.backup.path,source.global.level.bytes));
-                    levelBefore.verify();
-                    staged.add(Stage.copyExisting(source.global.level.path,next));
-                    levelBefore.verify();
-                }
-            }
-            if(levelBefore==null){
-                staged.add(Stage.copy(source.global.backup.path,source.global.level.bytes));
-                staged.add(Stage.gzip(source.global.level.path,rawLevel));
-            }
-            // The initial named-cut candidate must not force exact sidecar
-            // staging on a filesystem lacking the level/parent identities.
-            boolean dirtyRules=rules!=null&&rules!=publishedRules;
-            boolean dirtyClock=clocks.global().dirty()&&(publishedClocks==null||publishedClocks.global()!=clocks.global());
-            boolean exactClockRules=namedPendingClockRules&&levelBefore!=null&&(dirtyRules||dirtyClock)&&
-                    RandomSequenceParents.capture(levelBefore.directory)!=null;
-            if(dirtyRules) {
-                String name="";
-                CompoundTag root;
-                if(source.rules.bytes()!=null) {
-                    var doc=document(source.rules);name=doc.name();root=(CompoundTag)doc.tag();
-                } else root=new CompoundTag(Map.of("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION)));
-                root=replace(replace(root,"data",rules.pack()),"DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION));
-                stageSaved(staged,source.rules,encode(name,root),exactClockRules);
-            }
-            // Every native clock step dirties a bank, even when the readings didn't change.
-            // Only skip a snapshot we've actually published, not a fresh one with equal readings.
-            if(dirtyClock) {
-                CompoundTag envelope;
-                String name="";
-                if(source.global.clocks.bytes!=null) {
-                    var doc=document(source.global.clocks);
-                    envelope=(CompoundTag)doc.tag();name=doc.name();
-                }else envelope=new CompoundTag(Map.of("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),"data",new CompoundTag(Map.of())));
-                var data=clockPayload(child(envelope,"data"),clocks.global());
-                stageSaved(staged,source.global.clocks,encode(name,replace(envelope,"data",data)),exactClockRules);
-            }
-            // Border documents can contain both clock and weather overrides. Compose all
-            // changes against the same captured document and publish each target once.
-            var borderUpdates=new LinkedHashMap<String,NbtCodec.Named>();
-            if(weather!=null) {
-                var globalWeather=source.weather.bytes()==null?java.util.Optional.<NbtCodec.Named>empty()
-                        :java.util.Optional.of(document(source.weather));
-                var weatherBorders=new LinkedHashMap<String,NbtCodec.Named>();
-                for(String dimension:weather.overrides().keySet()) {
-                    var image=source.borders.get(dimension);
-                    if(image==null)throw new IOException("unknown saved weather override "+dimension);
-                    NbtCodec.Named doc=image.bytes()!=null?currentBorder(document(image),dimension):null;
-                    if(doc==null&&authorizedWeather.contains(dimension)&&borders!=null&&borders.containsKey(dimension))
-                        doc=new NbtCodec.Named("",new CompoundTag(Map.of("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),
-                                "data",PreparedWorldBorder.pack(borders.get(dimension)))));
-                    if(doc==null)throw new IOException("missing border document for weather override "+dimension);
-                    weatherBorders.put(dimension,doc);
-                }
-                var update=SavedWorldWeather.plan(globalWeather,weatherBorders,weather,
-                        java.util.Optional.ofNullable(publishedWeather),authorizedWeather);
-                if(update.global().isPresent()) {
-                    var doc=update.global().orElseThrow();
-                    stageSaved(staged,source.weather,encode(doc.name(),(CompoundTag)doc.tag()));
-                }
-                borderUpdates.putAll(update.borders());
-            }
-            for(var entry:clocks.overrides().entrySet()) {
-                if(!entry.getValue().dirty()||(publishedClocks!=null
-                        &&publishedClocks.overrides().get(entry.getKey())==entry.getValue()))continue;
-                var image=source.borders.get(entry.getKey());
-                if(image==null)throw new IOException("unknown saved clock override "+entry.getKey());
-                var doc=borderUpdates.get(entry.getKey());
-                if(doc==null&&image.bytes()!=null)doc=currentBorder(document(image),entry.getKey());
-                if(doc==null){
-                    var state=borders==null?null:borders.get(entry.getKey());
-                    if(state==null)throw new IOException("missing live border for new realm clock");
-                    doc=new NbtCodec.Named("",new CompoundTag(Map.of("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),
-                            "data",PreparedWorldBorder.pack(state))));
-                }
-                var root=(CompoundTag)doc.tag();
-                var data=child(root,"data");
-                var settings=data.children().containsKey("calcite:world_settings")?child(data,"calcite:world_settings"):new CompoundTag(Map.of());
-                var old=settings.children().containsKey("clocks")?child(settings,"clocks"):new CompoundTag(Map.of());
-                var bank=clockPayload(old,entry.getValue());
-                var updated=replace(root,"data",replace(data,"calcite:world_settings",replace(settings,"clocks",bank)));
-                borderUpdates.put(entry.getKey(),new NbtCodec.Named(doc.name(),updated));
-            }
-            if(borders!=null)for(var entry:borders.entrySet()) {
-                String dimension=entry.getKey();
-                if(publishedBorders!=null&&Objects.equals(publishedBorders.get(dimension),entry.getValue()))continue;
+        var captured=new ArrayList<MetadataImage>();
+        var next=AnvilCompression.GZIP.compress(encode(levelDoc.name(),level));
+        if(levelBefore!=null&&!canonicalLevel(next))levelBefore=null;
+        if(levelBefore!=null)levelBefore.verify();
+        captured.add(new MetadataImage(source.global.backup.path,null,source.global.level.bytes.clone(),levelBefore!=null));
+        captured.add(new MetadataImage(source.global.level.path,null,next,levelBefore!=null));
+        // The initial named-cut candidate must not force exact sidecar
+        // staging on a filesystem lacking the level/parent identities.
+        boolean dirtyRules=rules!=null&&rules!=publishedRules;
+        boolean dirtyClock=clocks.global().dirty()&&(publishedClocks==null||publishedClocks.global()!=clocks.global());
+        boolean exactClockRules=namedPendingClockRules&&levelBefore!=null&&(dirtyRules||dirtyClock)&&
+                RandomSequenceParents.capture(levelBefore.directory)!=null;
+        if(dirtyRules) {
+            String name="";
+            CompoundTag root;
+            if(source.rules.bytes()!=null) {
+                var doc=document(source.rules);name=doc.name();root=(CompoundTag)doc.tag();
+            } else root=new CompoundTag(Map.of("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION)));
+            root=replace(replace(root,"data",rules.pack()),"DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION));
+            captureSaved(captured,source.rules,encode(name,root),exactClockRules);
+        }
+        // Every native clock step dirties a bank, even when the readings didn't change.
+        // Only skip a snapshot we've actually published, not a fresh one with equal readings.
+        if(dirtyClock) {
+            CompoundTag envelope;
+            String name="";
+            if(source.global.clocks.bytes!=null) {
+                var doc=document(source.global.clocks);
+                envelope=(CompoundTag)doc.tag();name=doc.name();
+            }else envelope=new CompoundTag(Map.of("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),"data",new CompoundTag(Map.of())));
+            var data=clockPayload(child(envelope,"data"),clocks.global());
+            captureSaved(captured,source.global.clocks,encode(name,replace(envelope,"data",data)),exactClockRules);
+        }
+        // Border documents can contain both clock and weather overrides. Compose all
+        // changes against the same captured document and publish each target once.
+        var borderUpdates=new LinkedHashMap<String,NbtCodec.Named>();
+        if(weather!=null) {
+            var globalWeather=source.weather.bytes()==null?java.util.Optional.<NbtCodec.Named>empty()
+                    :java.util.Optional.of(document(source.weather));
+            var weatherBorders=new LinkedHashMap<String,NbtCodec.Named>();
+            for(String dimension:weather.overrides().keySet()) {
                 var image=source.borders.get(dimension);
-                if(image==null)throw new IOException("unknown saved border "+dimension);
-                NbtCodec.Named doc;
-                if(borderUpdates.containsKey(dimension))doc=borderUpdates.get(dimension);
-                else if(image.bytes()!=null)doc=document(image);
-                else {
-                    var root=new LinkedHashMap<String,Tag>();
-                    root.put("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION));
-                    root.put("data",new CompoundTag(Map.of()));
-                    doc=new NbtCodec.Named("",new CompoundTag(root));
-                }
-                doc=currentBorder(doc,dimension);
-                var root=(CompoundTag)doc.tag();
-                var data=child(root,"data");
-                var fields=new LinkedHashMap<>(data.children());
-                var state=entry.getValue();
-                fields.putAll(PreparedWorldBorder.pack(state).children());
-                if(state.pvp()!=null||state.spawning()!=null||state.difficulty()!=null){
-                    var previous=fields.get("calcite:world_settings");
-                    if(previous!=null&&!(previous instanceof CompoundTag))throw new IOException("expected saved world settings compound");
-                    var settings=new LinkedHashMap<String,Tag>();
-                    if(previous instanceof CompoundTag old)settings.putAll(old.children());
-                    if(state.pvp()!=null)settings.put("pvp",new NbtCodec.ByteTag((byte)(state.pvp()?1:0)));
-                    if(state.spawning()!=null)settings.put("spawning",new NbtCodec.ByteTag((byte)(state.spawning()?1:0)));
-                    if(state.difficulty()!=null)settings.put("difficulty",new IntTag(state.difficulty().ordinal()));
-                    fields.put("calcite:world_settings",new CompoundTag(settings));
-                }
-                borderUpdates.put(dimension,new NbtCodec.Named(doc.name(),replace(root,"data",new CompoundTag(fields))));
+                if(image==null)throw new IOException("unknown saved weather override "+dimension);
+                NbtCodec.Named doc=image.bytes()!=null?currentBorder(document(image),dimension):null;
+                if(doc==null&&authorizedWeather.contains(dimension)&&borders!=null&&borders.containsKey(dimension))
+                    doc=new NbtCodec.Named("",new CompoundTag(Map.of("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),
+                            "data",PreparedWorldBorder.pack(borders.get(dimension)))));
+                if(doc==null)throw new IOException("missing border document for weather override "+dimension);
+                weatherBorders.put(dimension,doc);
             }
-            for(var entry:borderUpdates.entrySet()) {
-                var image=source.borders.get(entry.getKey());
-                var doc=entry.getValue();
-                stageSaved(staged,image,encode(doc.name(),(CompoundTag)doc.tag()));
+            var update=SavedWorldWeather.plan(globalWeather,weatherBorders,weather,
+                    java.util.Optional.ofNullable(publishedWeather),authorizedWeather);
+            if(update.global().isPresent()) {
+                var doc=update.global().orElseThrow();
+                captureSaved(captured,source.weather,encode(doc.name(),(CompoundTag)doc.tag()));
             }
-            var expected=source.withStages(staged);
-            return new StockPlan(source,expected,staged,levelBefore,exactClockRules);
-        }catch(IOException|RuntimeException failure) {
-            try{closeStages(staged);}catch(IOException cleanup){failure.addSuppressed(cleanup);}
-            throw failure;
+            borderUpdates.putAll(update.borders());
+        }
+        for(var entry:clocks.overrides().entrySet()) {
+            if(!entry.getValue().dirty()||(publishedClocks!=null
+                    &&publishedClocks.overrides().get(entry.getKey())==entry.getValue()))continue;
+            var image=source.borders.get(entry.getKey());
+            if(image==null)throw new IOException("unknown saved clock override "+entry.getKey());
+            var doc=borderUpdates.get(entry.getKey());
+            if(doc==null&&image.bytes()!=null)doc=currentBorder(document(image),entry.getKey());
+            if(doc==null){
+                var state=borders==null?null:borders.get(entry.getKey());
+                if(state==null)throw new IOException("missing live border for new realm clock");
+                doc=new NbtCodec.Named("",new CompoundTag(Map.of("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),
+                        "data",PreparedWorldBorder.pack(state))));
+            }
+            var root=(CompoundTag)doc.tag();
+            var data=child(root,"data");
+            var settings=data.children().containsKey("calcite:world_settings")?child(data,"calcite:world_settings"):new CompoundTag(Map.of());
+            var old=settings.children().containsKey("clocks")?child(settings,"clocks"):new CompoundTag(Map.of());
+            var bank=clockPayload(old,entry.getValue());
+            var updated=replace(root,"data",replace(data,"calcite:world_settings",replace(settings,"clocks",bank)));
+            borderUpdates.put(entry.getKey(),new NbtCodec.Named(doc.name(),updated));
+        }
+        if(borders!=null)for(var entry:borders.entrySet()) {
+            String dimension=entry.getKey();
+            if(publishedBorders!=null&&Objects.equals(publishedBorders.get(dimension),entry.getValue()))continue;
+            var image=source.borders.get(dimension);
+            if(image==null)throw new IOException("unknown saved border "+dimension);
+            NbtCodec.Named doc;
+            if(borderUpdates.containsKey(dimension))doc=borderUpdates.get(dimension);
+            else if(image.bytes()!=null)doc=document(image);
+            else {
+                var root=new LinkedHashMap<String,Tag>();
+                root.put("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION));
+                root.put("data",new CompoundTag(Map.of()));
+                doc=new NbtCodec.Named("",new CompoundTag(root));
+            }
+            doc=currentBorder(doc,dimension);
+            var root=(CompoundTag)doc.tag();
+            var data=child(root,"data");
+            var fields=new LinkedHashMap<>(data.children());
+            var state=entry.getValue();
+            fields.putAll(PreparedWorldBorder.pack(state).children());
+            if(state.pvp()!=null||state.spawning()!=null||state.difficulty()!=null){
+                var previous=fields.get("calcite:world_settings");
+                if(previous!=null&&!(previous instanceof CompoundTag))throw new IOException("expected saved world settings compound");
+                var settings=new LinkedHashMap<String,Tag>();
+                if(previous instanceof CompoundTag old)settings.putAll(old.children());
+                if(state.pvp()!=null)settings.put("pvp",new NbtCodec.ByteTag((byte)(state.pvp()?1:0)));
+                if(state.spawning()!=null)settings.put("spawning",new NbtCodec.ByteTag((byte)(state.spawning()?1:0)));
+                if(state.difficulty()!=null)settings.put("difficulty",new IntTag(state.difficulty().ordinal()));
+                fields.put("calcite:world_settings",new CompoundTag(settings));
+            }
+            borderUpdates.put(dimension,new NbtCodec.Named(doc.name(),replace(root,"data",new CompoundTag(fields))));
+        }
+        for(var entry:borderUpdates.entrySet()) {
+            var image=source.borders.get(entry.getKey());
+            var doc=entry.getValue();
+            captureSaved(captured,image,encode(doc.name(),(CompoundTag)doc.tag()));
+        }
+        return new StockCapture(source,levelBefore,exactClockRules,captured);
+    }
+
+    private record MetadataImage(Path path,Image saved,byte[] bytes,boolean existing){
+        boolean writes(){return saved==null||!Arrays.equals(saved.bytes,bytes);}
+    }
+    private static void captureSaved(List<MetadataImage> rows,Image image,byte[] raw)throws IOException{
+        captureSaved(rows,image,raw,false);
+    }
+    private static void captureSaved(List<MetadataImage> rows,Image image,byte[] raw,boolean exact)throws IOException{
+        byte[] packed=AnvilCompression.GZIP.compress(raw);
+        image.verifyWritable();
+        boolean owned=exact&&!Arrays.equals(image.bytes(),packed)&&image.bytes()!=null&&Files.readAttributes(image.path(),BasicFileAttributes.class,NOFOLLOW_LINKS).fileKey()!=null;
+        rows.add(new MetadataImage(image.path(),image,packed,owned));
+    }
+    /** Separate capture and seal calls can span a tick. Only an existing
+     * real parent and an exact physical before-image (or witnessed absence)
+     * may cross that gap; scalar calls retain their original platform scope. */
+    private record DeferredMetadataSource(Image image,StockMapCheckpointCut.Parents parents,ExactRandomSequenceFile file){
+        static DeferredMetadataSource capture(Path world,Image image)throws IOException{
+            var parents=StockMapCheckpointCut.Parents.capture(world,image.path().getParent());
+            if(parents==null)throw new IOException("deferred metadata parents unavailable");
+            var identity=image.bytes()==null?null:ExactRandomSequenceFile.capture(image.path(),image.bytes());
+            if(image.bytes()!=null&&identity==null)throw new IOException("deferred metadata file identity unavailable");
+            var cut=new DeferredMetadataSource(image,parents,identity);cut.verify();return cut;
+        }
+        void verify()throws IOException{
+            parents.verify();
+            if(file==null){if(!Files.notExists(image.path(),NOFOLLOW_LINKS))throw new IOException("deferred metadata name changed");}
+            else{
+                if(StockMapCheckpointCut.Identity.file(image.path())==null)throw new IOException("deferred metadata source no longer exclusive");
+                file.verify(image.path(),image.bytes());
+            }
+            parents.verify();
+        }
+    }
+    static final class StockCapture {
+        private final StockSources source;
+        private final LevelPairBefore levelBefore;
+        private final boolean exactClockRules;
+        private final List<MetadataImage> rows;
+        private boolean consumed;
+        private StockCapture(StockSources source,LevelPairBefore levelBefore,boolean exactClockRules,List<MetadataImage> rows){
+            this.source=source;this.levelBefore=levelBefore;this.exactClockRules=exactClockRules;this.rows=List.copyOf(rows);
+        }
+        Map<Path,byte[]> exactImages(){
+            var result=new LinkedHashMap<Path,byte[]>();
+            for(var r:rows)if(r.writes())result.put(r.path(),r.bytes().clone());
+            return java.util.Collections.unmodifiableMap(result);
+        }
+        private List<DeferredMetadataSource> deferred=List.of();
+        void bindDeferred(Path world)throws IOException{
+            var held=new ArrayList<DeferredMetadataSource>();
+            for(var row:rows){
+                Image before=row.saved()!=null?row.saved():(row.path().equals(source.global.level.path())?source.global.level:source.global.backup);
+                held.add(DeferredMetadataSource.capture(world,before));
+            }
+            deferred=List.copyOf(held);
+        }
+        synchronized StockPlan prepare()throws IOException{
+            if(consumed)throw new IOException("stock metadata byte cut already used");
+            consumed=true;
+            for(var guard:deferred)guard.verify();
+            source.verify();var stages=new ArrayList<Stage>();
+            try{
+                for(var r:rows){
+                    if(r.saved()!=null)r.saved().verifyWritable();
+                    if(!r.writes())continue;
+                    if(levelBefore!=null&&r.saved()==null)levelBefore.verify();
+                    stages.add(Stage.stage(r.path(),r.bytes(),false,r.saved(),r.bytes(),r.existing()));
+                    if(levelBefore!=null&&r.saved()==null)levelBefore.verify();
+                }
+                for(var guard:deferred)guard.verify();
+                return new StockPlan(source,source.withStages(stages),stages,levelBefore,exactClockRules,deferred);
+            }catch(IOException|RuntimeException failure){
+                try{closeStages(stages);}catch(IOException cleanup){failure.addSuppressed(cleanup);}
+                throw failure;
+            }
         }
     }
 
@@ -399,8 +473,10 @@ final class WorldTimeFiles {
         private final LevelStagedProof levelProof;
         private final List<PendingClockRuleProof> clockRules;
         private boolean sealed,used,closed,sidecarsUsed;
-        private StockPlan(StockSources source,StockSources expected,List<Stage> stages,LevelPairBefore before,boolean namedPendingClockRules)throws IOException{
-            this.source=source;this.expected=expected;this.stages=List.copyOf(stages);
+        private final List<DeferredMetadataSource> deferred;
+        private StockPlan(StockSources source,StockSources expected,List<Stage> stages,LevelPairBefore before,boolean namedPendingClockRules,
+                List<DeferredMetadataSource> deferred)throws IOException{
+            this.deferred=deferred;this.source=source;this.expected=expected;this.stages=List.copyOf(stages);
             var proofs=new ArrayList<PendingClockRuleProof>(2);
             if(namedPendingClockRules&&before!=null&&stages.size()>2&&stages.size()<=4){
                 for(int i=2;i<stages.size();i++){
@@ -458,6 +534,7 @@ final class WorldTimeFiles {
 
         void seal(StagedWitness witness)throws IOException{
             if(sealed||used||closed)throw new IOException("stock time plan already sealed or used");
+            for(var guard:deferred)guard.verify();
             source.verify();
             verifyStages();
             verifySavedTargets(stages);
@@ -468,6 +545,7 @@ final class WorldTimeFiles {
         StockSources publish(Runnable begins,Witness witness)throws IOException{
             if(!sealed||used||closed)throw new IOException("stock time plan is not sealed or already used");
             used=true;
+            for(var guard:deferred)guard.verify();
             source.verify();
             verifyStages();
             begins.run();
@@ -1157,15 +1235,16 @@ final class WorldTimeFiles {
      * physical before/stage witnesses as the periodic map owner. Force and
      * attest every changed private source before its single durable intent;
      * only then may any actual map name be replaced. */
-    static void writeOrdinaryMapCut(List<StockMapCheckpointCut> cuts,Runnable begins,
+    static void writeOrdinaryMapCut(List<StockMapCheckpointCut.Group.Row> cuts,Runnable begins,
             OrdinaryMapJournal journal,Witness published)throws IOException{
         if(cuts.isEmpty()||cuts.size()>32)throw new IOException("ordinary map cut outside bounded owner");
         try(var held=new OwnedMapStages()){
             long bytes=0;
-            for(var cut:cuts){
+            for(var captured:cuts){
+                var cut=captured.cut;
                 cut.verifySource();
                 var image=cut.source();
-                var stage=Stage.saved(image,savedDataBytes(image,cut.data.packedData()),true);
+                var stage=Stage.savedEncoded(image,captured.exact(),true);
                 if(stage==null){cut.accepted(image);continue;}
                 // Record the owned name immediately, even if its prepared
                 // physical witness is rejected before the durable callback.
@@ -1190,7 +1269,7 @@ final class WorldTimeFiles {
             }
             // The whole captured cut owns the final receipts. A later rename
             // cannot accept an earlier substituted physical map name.
-            for(var cut:cuts)cut.accepted(cut.saved);
+            for(var row:cuts)row.cut.accepted(row.cut.saved);
         }
     }
 
@@ -1324,18 +1403,32 @@ final class WorldTimeFiles {
         private final OwnedRandomSequenceStage stage;
         private final RandomSequenceLease lease;
         private final RandomSequenceReissueWitness witness;
+        private final Candidate candidate;
         private boolean published;
-        private OrdinaryReadySavedData(RetrySavedKind kind,Image source,CompoundTag captured,byte[] encoded,
-                RandomSequenceParents parents,ExactRandomSequenceFile prior,OwnedRandomSequenceStage stage,
-                RandomSequenceLease lease,RandomSequenceReissueWitness witness){
-            this.kind=kind;this.source=source;this.captured=captured;this.encoded=encoded;
-            this.parents=parents;this.prior=prior;this.stage=stage;this.lease=lease;this.witness=witness;
+        private OrdinaryReadySavedData(Candidate candidate,OwnedRandomSequenceStage stage){
+            this.candidate=candidate;this.stage=stage;kind=candidate.kind;source=candidate.source;
+            captured=candidate.captured;encoded=candidate.raw;parents=candidate.parents;prior=candidate.prior;
+            lease=candidate.lease;witness=candidate.witness;
+        }
+        /** A published or precisely deferred physical outcome belongs to
+         * one specific immutable cut and may be acknowledged exactly once. */
+        static final class Receipt {
+            private Candidate candidate;
+            private final RandomSequenceSaveResult result;
+            private Receipt(Candidate candidate,RandomSequenceSaveResult result){this.candidate=candidate;this.result=result;}
+            RandomSequenceSaveResult accept(Candidate expected)throws IOException{
+                if(candidate==null||candidate!=expected)throw new IOException("foreign or repeated ordinary ancillary receipt");
+                candidate=null;return result;
+            }
         }
         // Complete the no-op/shape/identity selection for all selected rows
         // before any one of them creates or forces a temporary file.
         record Candidate(RetrySavedKind kind,Image source,CompoundTag captured,byte[] raw,
                 RandomSequenceParents parents,ExactRandomSequenceFile prior,RandomSequenceLease lease,
-                RandomSequenceReissueWitness witness){}
+                RandomSequenceReissueWitness witness){
+            Candidate{raw=raw.clone();}
+            @Override public byte[] raw(){return raw.clone();}
+        }
         static Candidate capture(RetrySavedKind kind,Path world,Image source,CompoundTag captured,
                 RandomSequenceLease lease,RandomSequenceReissueWitness witness)throws IOException {
             lease.verify();
@@ -1359,7 +1452,7 @@ final class WorldTimeFiles {
             }
         }
         static OrdinaryReadySavedData prepare(Candidate candidate)throws IOException{
-            var source=candidate.source();var raw=candidate.raw();var parents=candidate.parents();var prior=candidate.prior();
+            var source=candidate.source();var raw=candidate.raw;var parents=candidate.parents();var prior=candidate.prior();
             candidate.lease().verify();parents.verify();prior.verify(source.path(),source.bytes());source.verifyWritable();
             if(!singleLink(source.path()))return null;
             var staged=Stage.copyExisting(source.path(),raw);
@@ -1372,8 +1465,7 @@ final class WorldTimeFiles {
                 try{staged.close();}catch(IOException close){failure.addSuppressed(close);}
                 throw failure;
             }
-            var ready=new OrdinaryReadySavedData(candidate.kind(),source,candidate.captured(),raw,parents,prior,held,
-                    candidate.lease(),candidate.witness());
+            var ready=new OrdinaryReadySavedData(candidate,held);
             try{ready.verify();return ready;}
             catch(IOException|RuntimeException failure){
                 try{ready.close();}catch(IOException close){failure.addSuppressed(close);}
@@ -1395,11 +1487,11 @@ final class WorldTimeFiles {
         CompoundTag captured(){return captured;}
         Staged intent(){return new Staged(source.path(),stage.stage().temporary());}
         byte[] intended(){return encoded.clone();}
-        RandomSequenceSaveResult publish()throws IOException{
+        Receipt publish()throws IOException{
             verify();
             published=true;
             try(stage){
-                return publishRetriablePrepared(kind,source,captured,encoded,parents,prior,stage,lease,witness,true);
+                return new Receipt(candidate,publishRetriablePrepared(kind,source,captured,encoded,parents,prior,stage,lease,witness,true));
             }
         }
         @Override public void close()throws IOException{if(!published)stage.close();}
@@ -1716,6 +1808,10 @@ final class WorldTimeFiles {
         return encode(name,root);
     }
 
+    static byte[] encodeOwnedMap(Image source,CompoundTag data)throws IOException{
+        return AnvilCompression.GZIP.compress(savedDataBytes(source,data));
+    }
+
     /** D188 stock saved-data replacement, not the level.dat safe_replace/backup path. */
     private static Image writeSingleSavedData(Image source,CompoundTag data,Runnable begins,
             StagedWitness observer)throws IOException{
@@ -1752,14 +1848,6 @@ final class WorldTimeFiles {
         return bytes;
     }
 
-    private static void stageSaved(List<Stage> stages,Image source,byte[] raw)throws IOException{
-        stageSaved(stages,source,raw,false);
-    }
-    private static void stageSaved(List<Stage> stages,Image source,byte[] raw,boolean exact)throws IOException{
-        var stage=Stage.saved(source,raw,exact);
-        if(stage!=null)stages.add(stage);
-    }
-
     // All changed saved-data targets must be admitted before the first staged
     // level/backup replacement. The staged journal may already exist.
     private static void verifySavedTargets(List<Stage> stages)throws IOException{
@@ -1774,7 +1862,9 @@ final class WorldTimeFiles {
         /** D188 SavedFiles, excluding level.dat and level.dat_old safe_replace. */
         static Stage saved(Image source,byte[] raw)throws IOException{return saved(source,raw,false);}
         static Stage saved(Image source,byte[] raw,boolean exact)throws IOException{
-            byte[] bytes=AnvilCompression.GZIP.compress(raw);
+            return savedEncoded(source,AnvilCompression.GZIP.compress(raw),exact);
+        }
+        static Stage savedEncoded(Image source,byte[] bytes,boolean exact)throws IOException{
             source.verifyWritable();
             if(Arrays.equals(source.bytes(),bytes))return null;
             boolean owned=exact&&source.bytes()!=null&&Files.readAttributes(source.path(),BasicFileAttributes.class,NOFOLLOW_LINKS).fileKey()!=null;

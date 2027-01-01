@@ -391,9 +391,45 @@ final class StockWorldRescue implements AutoCloseable {
         return new TerrainBatchReceipt(acceptedGeneration,records);
     }
 
+    /**
+     * Exact pre-append native spatial source. Rows and their payloads are
+     * immutable; no file, MCA descriptor, holder or dirty state is acquired
+     * here. This is a journal source only, never a physical write receipt.
+     * Only the current scalar writers can dispatch it, under the original
+     * physical preflight and this journal's monitor. A later coordinated
+     * saver can inspect the rows but cannot publish an old cut by itself.
+     */
+    static final class OrdinarySpatialCapture {
+        private final StockWorldRescue owner;
+        private final long capturedTick,frameTick,baseGeneration;
+        private final List<RescueJournalFrames.Record> rows;
+        private OrdinarySpatialCapture(StockWorldRescue owner,long frameTick,List<RescueJournalFrames.Record> rows){
+            this.owner=owner;this.capturedTick=owner.tick;this.frameTick=frameTick;
+            this.baseGeneration=owner.generation;this.rows=List.copyOf(rows);
+        }
+        long frameTick(){return frameTick;}
+        long baseGeneration(){return baseGeneration;}
+        List<RescueJournalFrames.Record> records(){return rows;}
+    }
+
+    // Kept private: the capture does not substitute for the MCA descriptor,
+    // before-image or permit checks in either caller. Each scalar writer
+    // appends its own fresh capture once; it does not retry a failed append.
+    private void appendOrdinarySpatial(OrdinarySpatialCapture cut,String missing)throws IOException{
+        if(cut.owner!=this||cut.baseGeneration!=generation||cut.capturedTick!=tick)
+            throw new IOException("ordinary spatial journal capture no longer current");
+        var entries=cut.rows.stream().map(r->new RescueJournalRotation.Entry(r,cut.baseGeneration,true)).toList();
+        if(!rotation.append(cut.frameTick,entries))throw new IOException(missing);
+    }
+
     /** Exact complete ready source for the bounded ordinary synchronous
      * canonical scheduled queue region; no checksum-only receipt. */
     synchronized TerrainBatchReceipt ordinaryQueueBatch(String folder,List<TerrainImage> images,long savedTick,long acceptedGeneration)throws IOException{
+        var cut=captureOrdinaryQueue(folder,images,savedTick,acceptedGeneration);
+        appendOrdinarySpatial(cut,"ordinary queue durable journal receipt missing");
+        return new TerrainBatchReceipt(cut.baseGeneration,cut.rows);
+    }
+    synchronized OrdinarySpatialCapture captureOrdinaryQueue(String folder,List<TerrainImage> images,long savedTick,long acceptedGeneration)throws IOException{
         if(generation!=acceptedGeneration||!java.util.Set.of("dimensions/minecraft/overworld/region",
                 "dimensions/minecraft/the_nether/region","dimensions/minecraft/the_end/region").contains(folder)
                 ||images.size()<2||images.size()>calcite.runtime.TicketedStockChunks.Storage.REGION_PASS_LIMIT)
@@ -409,9 +445,7 @@ final class StockWorldRescue implements AutoCloseable {
             RescueJournalPlan.validateCheckpointRecord(1,key,payload);
             records.add(new RescueJournalFrames.Record(1,RescueJournalPlan.terrainTime(at,image.root.children()),key,payload));
         }
-        var entries=records.stream().map(r->new RescueJournalRotation.Entry(r,acceptedGeneration,true)).toList();
-        if(!rotation.append(savedTick,entries))throw new IOException("ordinary queue durable journal receipt missing");
-        return new TerrainBatchReceipt(acceptedGeneration,records);
+        return new OrdinarySpatialCapture(this,savedTick,records);
     }
 
     synchronized void generated(String folder, ChunkPos pos, ChunkNbtDocument document, byte[] bytes,
@@ -540,10 +574,14 @@ final class StockWorldRescue implements AutoCloseable {
     /** Native Save.Poi: the actual bounded ordinary validated repair cut
      * hands its exact already packed spatial rows before any region write. */
     synchronized void ordinaryPoiBatch(String folder,List<AnvilRegionFile.EncodedChunk> rows)throws IOException{
+        var cut=captureOrdinaryPoi(folder,rows);
+        appendOrdinarySpatial(cut,"ordinary POI durable journal receipt missing");
+    }
+    synchronized OrdinarySpatialCapture captureOrdinaryPoi(String folder,List<AnvilRegionFile.EncodedChunk> rows)throws IOException{
         if(!java.util.Set.of("dimensions/minecraft/overworld/poi","dimensions/minecraft/the_nether/poi",
                 "dimensions/minecraft/the_end/poi").contains(folder)||rows.isEmpty()||rows.size()>128)
             throw new IOException("invalid ordinary stock POI journal family");
-        var seen=new java.util.HashSet<ChunkPos>();var entries=new ArrayList<RescueJournalRotation.Entry>(rows.size());
+        var seen=new java.util.HashSet<ChunkPos>();var records=new ArrayList<RescueJournalFrames.Record>(rows.size());
         long bytes=0;
         for(var row:rows){
             if(row.packed().length==0||(row.packed().length+5L+AnvilRegionFile.SECTOR_BYTES-1)/AnvilRegionFile.SECTOR_BYTES>=256
@@ -553,9 +591,9 @@ final class StockWorldRescue implements AutoCloseable {
             RescueJournalPlan.validateCheckpointRecord(1,key,payload);
             // Do not infer a complete source from CRC-only duplicate metadata.
             // Strictly require the durable receipt of this entire captured cut.
-            entries.add(new RescueJournalRotation.Entry(new RescueJournalFrames.Record(1,tick,key,payload),generation,true));
+            records.add(new RescueJournalFrames.Record(1,tick,key,payload));
         }
-        if(!rotation.append(tick,entries))throw new IOException("ordinary POI durable journal receipt missing");
+        return new OrdinarySpatialCapture(this,tick,records);
     }
 
     /** Actual already-owned direct workstation insertion. Same stock

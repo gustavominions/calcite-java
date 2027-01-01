@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
@@ -13,6 +14,70 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
  * actual forced stage inode may replace its before-image while the live owner
  * keeps changing the in-memory map. No other physical source is accepted. */
 final class StockMapCheckpointCut {
+    /**
+     * A sealed set of the already admitted ordinary journaled rows, in the
+     * existing owner's order. Only the encoded image is shared with a
+     * future save generation. The live store never hands over its dirty
+     * markers, and no file is staged, journaled or moved by capture.
+     */
+    static final class Group {
+        static final class Row{
+            final StockMapCheckpointCut cut;
+            private final byte[] exact;
+            Row(StockMapCheckpointCut cut)throws IOException{
+                // The selecting owner just validated this before-image.
+                // Revalidate at physical issue; do not scan the file twice
+                // during the same synchronous capture.
+                this.cut=cut;
+                exact=WorldTimeFiles.encodeOwnedMap(cut.source(),cut.data.packedData());
+            }
+            byte[] exact(){return exact.clone();}
+        }
+        static final class Receipt{
+            private final Group group;
+            private final List<WorldTimeFiles.Image> files;
+            private Receipt(Group group,List<WorldTimeFiles.Image> files){this.group=group;this.files=List.copyOf(files);}
+        }
+        private final Object owner;
+        private final StockWorldRescue journal;
+        private final long generation,tick;
+        private final List<Row> rows;
+        private boolean issued,accepted;
+        Group(Object owner,StockWorldRescue journal,long generation,long tick,List<StockMapCheckpointCut> cuts)throws IOException{
+            if(owner==null||journal==null||cuts.size()<2||cuts.size()>32)throw new IOException("outside ordinary map group");
+            this.owner=owner;this.journal=journal;this.generation=generation;this.tick=tick;
+            var selected=new ArrayList<Row>();long total=0;
+            for(var cut:cuts){
+                var row=new Row(cut);total+=cut.source().bytes().length+(long)row.exact.length;
+                if(total>8L<<20)throw new IOException("ordinary map capture exceeds held-byte budget");
+                selected.add(row);
+            }
+            rows=List.copyOf(selected);
+        }
+        List<Row> rows(){return rows;}
+        long tick(){return tick;}
+        void require(Object current,StockWorldRescue log,long ordinal,long at)throws IOException{
+            if(owner!=current||journal!=log||generation!=ordinal||tick!=at||accepted)
+                throw new IOException("stale ordinary map capture");
+        }
+        Receipt publish(Runnable begins,WorldTimeFiles.OrdinaryMapJournal journal,WorldTimeFiles.Witness published)throws IOException{
+            if(issued)throw new IOException("ordinary map cut already issued");
+            issued=true;
+            WorldTimeFiles.writeOrdinaryMapCut(rows,begins,journal,published);
+            var completed=new ArrayList<WorldTimeFiles.Image>(rows.size());
+            for(var row:rows){
+                var saved=row.cut.saved;
+                if(saved==null||!Arrays.equals(row.exact,saved.bytes()))throw new IOException("ordinary map physical receipt differs");
+                completed.add(saved);
+            }
+            return new Receipt(this,completed);
+        }
+        List<WorldTimeFiles.Image> accept(Receipt receipt)throws IOException{
+            if(accepted||receipt==null||receipt.group!=this||!issued)throw new IOException("foreign ordinary map receipt");
+            accepted=true;return receipt.files;
+        }
+    }
+
     record Identity(Path path,Object key) {
         static Identity directory(Path path)throws IOException{
             var a=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);

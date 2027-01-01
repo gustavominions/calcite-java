@@ -68,13 +68,26 @@ public final class StockMetadataPhaseHandoffTest {
             clock.bindRules(live);live.set("random_tick_speed",4);
             owner.rescueTick(71);
             if(split){
-                try(var receipt=clock.stageCheckpoint(time,first,30_001,Difficulty.HARD,null,null)){
+                var journalPath=f.logs.resolve("journal-1.bin");
+                byte[] initialJournal=Files.exists(journalPath)?Files.readAllBytes(journalPath):null;
+                var old=clock.captureCheckpoint(time,first,30_001,Difficulty.HARD,null,null);
+                var bytes=old.exactImages();
+                assert bytes.size()==4&&old.savedTick()==71;
+                assert Arrays.equals(f.before.get(LEVEL),bytes.get(f.world.resolve(OLD)));
+                byte[] saved=bytes.get(f.world.resolve(LEVEL)).clone();
+                Arrays.fill(bytes.get(f.world.resolve(LEVEL)),(byte)0);
+                assert Arrays.equals(old.exactImages().get(f.world.resolve(LEVEL)),saved);
+                live.set("random_tick_speed",9);
+                var younger=clock.captureCheckpoint(time+1,first.tick(true,true),30_002,Difficulty.NORMAL,null,null);
+                unchanged(f);noTemporary(f);
+                assert Arrays.equals(initialJournal,Files.exists(journalPath)?Files.readAllBytes(journalPath):null);
+                try(var receipt=clock.stageCaptured(old)){
                     var held=journal(f,1,71);
+                    for(var key:FILES)assert Arrays.equals(old.exactImages().get(f.world.resolve(key)),held.get(key)):key;
                     unchanged(f);
                     assert !owner.checkpointDrainedRescue();
                     refused(()->clock.stageCheckpoint(time+1,first.tick(true,true),30_002,Difficulty.NORMAL,null,null));
                     refused(()->clock.flush(time+1,first,30_002,Difficulty.NORMAL));
-                    live.set("random_tick_speed",9);
                     owner.rescueTick(91);
                     lane.submit(()->{receipt.publish();return null;}).get();
                     refused(receipt::publish);
@@ -82,6 +95,9 @@ public final class StockMetadataPhaseHandoffTest {
                     assert rule(f)==4;
                     assert Arrays.equals(f.before.get(LEVEL),Files.readAllBytes(f.world.resolve(OLD)));
                 }
+                owner.rescueTick(71);
+                refused(()->clock.stageCaptured(old));refused(()->clock.stageCaptured(younger));
+                noTemporary(f);journal(f,1,71);
             }else{
                 clock.checkpoint(time,first,30_001,Difficulty.HARD);
                 live.set("random_tick_speed",9);
@@ -189,6 +205,26 @@ public final class StockMetadataPhaseHandoffTest {
         }
     }
 
+    private static void staleBeforeSeal(Fixture f)throws Exception{
+        try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.logs,"world",16L<<20)){
+            var clock=owner.prepareStockClockSave();var start=clock.start();
+            var rules=owner.stockGameRules();clock.bindRules(rules);rules.set("random_tick_speed",6);
+            owner.rescueTick(81);
+            var cut=clock.captureCheckpoint(start.metadata().time()+1,start.clocks().tick(true,true),
+                    44_000,Difficulty.NORMAL,null,null);
+            var journal=f.logs.resolve("journal-1.bin");
+            byte[] before=Files.exists(journal)?Files.readAllBytes(journal):null;
+            owner.rescueTick(82);refused(()->clock.stageCaptured(cut));owner.rescueTick(81);
+            var path=f.world.resolve(RULES);
+            var replacement=Files.createTempFile(path.getParent(),"foreign-rule-", ".dat");
+            Files.write(replacement,Files.readAllBytes(path));
+            Files.move(replacement,path,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            refused(()->clock.stageCaptured(cut));
+            unchanged(f);noTemporary(f);
+            assert Arrays.equals(before,Files.exists(journal)?Files.readAllBytes(journal):null);
+        }
+    }
+
     private static void unjournaled(Fixture f)throws Exception{
         try(var owner=SavedWorldStart.open(f.world)){
             var clock=owner.prepareStockClockSave();var start=clock.start();
@@ -210,6 +246,8 @@ public final class StockMetadataPhaseHandoffTest {
             refusedPublication(fixture(Files.createDirectory(scratch.resolve("damaged-stage"))),true);
             refusedPublication(fixture(Files.createDirectory(scratch.resolve("abandoned"))),false);
             interleaved(fixture(Files.createDirectory(scratch.resolve("interleaved"))));
+            staleBeforeSeal(fixture(Files.createDirectory(scratch.resolve("stale-capture"))));
+            System.out.println("metadata byte cut: no stage or journal; older level+backup+clock+rules exact, younger rules retained, stale tick/source/ordinal and duplicate refused");
             unjournaled(fixture(Files.createDirectory(scratch.resolve("no-journal"))));
             System.out.println("StockMetadataPhaseHandoffTest: held journal/target cut, interleaved terrain, captured rules, exact direct/worker bytes, refusals and physical recovery");
         }finally{

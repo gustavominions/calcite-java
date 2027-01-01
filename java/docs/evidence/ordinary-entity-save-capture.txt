@@ -1,0 +1,11 @@
+entity capture: 5 ordered before/after slots, known clear, exact immutable compressed body, no-op absent; foreign, duplicate and stale receipts refused; 6 physical slots cold
+native entity_io handoff transcript exact: held 10/20, accepted 11/21, cold 13/23; younger inputs untouched
+entity sidecar checkpoint: empty-slot preflight and Calx clear-separated region batches
+held	17	27
+accepted	18	28
+cold	20	30
+actual ordinary autosave sidecar ages [17, 27] -> +1 -> +3, two later real ticks while physical write held, metadata only after receipt, cold exact
+stale worker CAS: receipt failed, sibling/changed source and old metadata retained on cold reopen
+CAL-3074 stock pause analogue: actual two-dimension owner, normal dirty move, paused checkpoint, close without another tick, two lost entity-region files replayed, four exact Anvil roots, five unique identities and unchanged unknown row
+StockEntityRegionExplicitFenceTest: actual stationary live item checkpoint, 2 MCA default 3→1 each, unknown body fallback 3, raw bytes exact, six killed JVMs, actual failed force and three direct controls
+actual expiry tombstones + survivor: mixed region forces 4->1, clear-only 2->1; unknown fallback; 3 halted physical cuts, failed force and cold exact replay

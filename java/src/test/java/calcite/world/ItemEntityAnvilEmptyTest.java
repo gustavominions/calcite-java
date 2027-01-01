@@ -60,6 +60,8 @@ public final class ItemEntityAnvilEmptyTest {
                             Map.of(first,List.of(),far,List.of(marker)),124,writes::incrementAndGet),"changed before save");
             check(writes.get()==2 && Files.notExists(entities.resolve("r.2.0.mca")),"stale clear does not publish another slot");
             batchesAroundClear(world.resolve("batch"));
+            delayedAbsent(world.resolve("absent"));
+            nativeAgePhases(world.resolve("ages"));
             omittedEntityList(world.resolve("omitted-list"));
             clearPadsWrittenRegion(world.resolve("short-region"));
             oversizedEntityClear(world.resolve("external"));
@@ -217,7 +219,8 @@ public final class ItemEntityAnvilEmptyTest {
     }
 
     private static void batchesAroundClear(Path directory)throws Exception {
-        var store = new ItemEntityAnvil(directory);
+        var journals=new AtomicInteger();
+        var store = new ItemEntityAnvil(directory,records->{journals.incrementAndGet();});
         var before = new LinkedHashMap<ChunkPos,ItemEntityAnvil.Snapshot>();
         var initial = new LinkedHashMap<ChunkPos,List<CompoundTag>>();
         var changed = new LinkedHashMap<ChunkPos,List<CompoundTag>>();
@@ -236,8 +239,29 @@ public final class ItemEntityAnvilEmptyTest {
         for (int x = 0; x < 6; x++) check(start.getInt(x * 4) == ((x + 2) << 8 | 1),"initial slot " + x);
         var previous = new LinkedHashMap<ChunkPos,ItemEntityAnvil.Snapshot>();
         changed.keySet().forEach(at -> previous.put(at,saved.get(at)));
-        store.write(previous,changed,22,commits::incrementAndGet);
-        check(commits.get() == 2,"one commit callback per owner submission");
+        var wrongStore=new ItemEntityAnvil(directory);
+        var pending=store.capture(previous,changed,22);
+        var stale=store.capture(previous,changed,22);
+        check(Arrays.equals(start.array(),Files.readAllBytes(file))&&commits.get()==1&&journals.get()==1,
+                "capturing two complete cuts changed an MCA or journal counter");
+        var exact=pending.journalRecords();
+        check(List.copyOf(exact.keySet()).equals(List.copyOf(previous.keySet()))&&exact.get(new ChunkPos(2,0))==null,
+                "captured nullable clear and insertion order");
+        var a=new ChunkPos(0,0);var packed=exact.get(a).clone();
+        Arrays.fill(exact.get(a),(byte)0);
+        changed.put(a,List.of(oldEntity)); // caller changed its later live projection
+        previous.clear();                  // neither mutable input is held by the writer
+        rejects(()->wrongStore.publish(pending,commits::incrementAndGet),"foreign, stale");
+        var receipt=store.publish(pending,commits::incrementAndGet);
+        rejects(()->receipt.accept(stale),"foreign, stale");
+        var accepted=receipt.accept(pending);
+        check(accepted.get(a).entities().equals(List.of(newEntity))&&
+                Arrays.equals(packed,Arrays.copyOfRange(framed(directory,a),5,5+packed.length)),
+                "old captured body was not the actual inline payload");
+        rejects(()->receipt.accept(pending),"already accepted");
+        rejects(()->store.publish(pending,commits::incrementAndGet),"already issued");
+        rejects(()->store.publish(stale,commits::incrementAndGet),"stale");
+        check(commits.get()==2&&journals.get()==2,"one journal and commit per actual publication");
         var published = ByteBuffer.wrap(Files.readAllBytes(file));
         // Native storage/regions.calx publishes [0,1], clears [2], then publishes [3,4].
         int[] expected = {8,9,0,2,3,7};
@@ -251,6 +275,56 @@ public final class ItemEntityAnvilEmptyTest {
         for (int x = 0; x < expected.length; x++)
             check(reopened.read(new ChunkPos(x,0)).entities().equals(x == 2 ? List.of()
                     : x == 5 ? List.of(oldEntity) : List.of(newEntity)),"reopened entity payload: " + x);
+    }
+
+    private static CompoundTag agedItem(ChunkPos pos,int age){
+        var f=new LinkedHashMap<String,Tag>();f.put("id",new StringTag("minecraft:item"));
+        f.put("UUID",new IntArrayTag(new int[]{0,1811,0,pos.x()+1}));
+        f.put("Pos",new calcite.wire.NbtCodec.ListTag(6,List.of(new calcite.wire.NbtCodec.DoubleTag(pos.x()*16+8.5),
+                new calcite.wire.NbtCodec.DoubleTag(64),new calcite.wire.NbtCodec.DoubleTag(8.5))));
+        f.put("NoGravity",new calcite.wire.NbtCodec.ByteTag((byte)1));
+        var stack=new LinkedHashMap<String,Tag>();stack.put("id",new StringTag("minecraft:stone"));stack.put("count",new IntTag(4));
+        f.put("Item",new CompoundTag(stack));f.put("Health",new calcite.wire.NbtCodec.ShortTag((short)5));
+        f.put("Age",new calcite.wire.NbtCodec.ShortTag((short)age));f.put("PickupDelay",new calcite.wire.NbtCodec.ShortTag((short)0));
+        return new CompoundTag(f);
+    }
+    private static String agePhase(Path directory,String phase,ChunkPos a,ChunkPos b)throws IOException{
+        var cold=new ItemEntityAnvil(directory);var s=new StringBuilder(phase);
+        for(var at:List.of(a,b))s.append('\t').append(((calcite.wire.NbtCodec.ShortTag)cold.read(at).entities().getFirst().children().get("Age")).value());
+        return s.append('\n').toString();
+    }
+    private static void nativeAgePhases(Path directory)throws Exception{
+        var a=new ChunkPos(0,0);var b=new ChunkPos(1,0);var store=new ItemEntityAnvil(directory);
+        var old=store.write(Map.of(a,store.read(a),b,store.read(b)),Map.of(a,List.of(agedItem(a,10)),b,List.of(agedItem(b,20))),1,()->{});
+        var desired=new LinkedHashMap<ChunkPos,List<CompoundTag>>();
+        desired.put(a,List.of(agedItem(a,11)));desired.put(b,List.of(agedItem(b,21)));
+        var cut=store.capture(old,desired,7);
+        var got=agePhase(directory,"held",a,b);
+        desired.put(a,List.of(agedItem(a,13)));desired.put(b,List.of(agedItem(b,23)));
+        var accepted=store.publish(cut,()->{}).accept(cut);
+        got+=agePhase(directory,"accepted",a,b);
+        store.write(accepted,desired,9,()->{});got+=agePhase(directory,"cold",a,b);
+        try(var in=ItemEntityAnvilEmptyTest.class.getResourceAsStream("/calcite/runtime/stock-entity-checkpoint-native.tsv")){
+            check(in!=null&&Arrays.equals(got.getBytes(java.nio.charset.StandardCharsets.UTF_8),in.readAllBytes()),
+                    "complete captured entity age phases differed from pinned Calx owner");
+        }
+        System.out.println("native entity_io handoff transcript exact: held 10/20, accepted 11/21, cold 13/23; younger inputs untouched");
+    }
+    private static void delayedAbsent(Path directory)throws Exception{
+        var store=new ItemEntityAnvil(directory);var other=new ItemEntityAnvil(directory);
+        var a=new ChunkPos(0,0);var b=new ChunkPos(64,0);
+        var row=new CompoundTag(Map.of("id",new StringTag("minecraft:pig")));
+        var cut=store.capture(Map.of(a,store.read(a),b,store.read(b)),Map.of(a,List.of(),b,List.of(row)),81);
+        check(cut.journalRecords().size()==1&&cut.journalRecords().containsKey(b)&&Files.notExists(directory),
+                "absent-to-empty is not a clear; no region may exist yet");
+        other.write(Map.of(a,other.read(a)),Map.of(a,List.of(row)),82,()->{});
+        rejects(()->store.publish(cut,()->{throw new AssertionError("publication after absent source changed");}),"changed before save");
+        check(Files.notExists(directory.resolve(b.regionFilename())),"no sibling handle opened for stale absent slot");
+        var old=store.capture(Map.of(a,store.read(a)),Map.of(a,List.of(row)),83);
+        var accepted=store.publish(old,()->{});
+        store.write(Map.of(a,store.read(a)),Map.of(a,List.of(row)),84,()->{});
+        rejects(()->accepted.accept(old),"stale");
+        System.out.println("entity capture: 5 ordered before/after slots, known clear, exact immutable compressed body, no-op absent; foreign, duplicate and stale receipts refused; 6 physical slots cold");
     }
 
     private static byte[] framed(Path directory,ChunkPos pos)throws IOException{

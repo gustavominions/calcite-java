@@ -170,6 +170,63 @@ public final class StockOrdinaryAncillaryReadyTest {
         }
     }
 
+    @FunctionalInterface private interface Action {void run()throws IOException;}
+    private static void stale(Action action)throws IOException{
+        try{action.run();}catch(IOException expected){return;}
+        throw new AssertionError("stale ancillary cut accepted");
+    }
+    private static List<String> children(Path folder)throws IOException{
+        try(var paths=Files.list(folder)){return paths.map(p->p.getFileName().toString()).sorted().toList();}
+    }
+    private static void capturedBeforeStage(Fixture f,boolean refused)throws Exception{
+        List<byte[]> finalBytes;
+        try(var save=SavedWorldStart.openWithRescueJournal(f.world,f.logs,"world",16L<<20)){
+            check(save.coalesceJournaledOrdinaryRegionSync(),"ordinary scope");
+            var o=bind(save);boolean[] permit={!refused};
+            if(refused)o.schedule.observeReissue((attempt,tmp,target,raw)->{
+                if(!permit[0])throw new IOException("Resource temporarily unavailable");
+            });
+            save.rescueTick(20);save.stockCommandStorage(f.world).write("fixture","one",new CompoundTag(Map.of("v",new IntTag(1))));
+            save.rescueTick(28);mutate(o,0);
+            var before=images(f);var dir=f.world.resolve("data/minecraft");
+            var names=children(dir);var logNames=children(f.logs);var journal=frames(f).size();
+            var staleTick=save.captureOrdinaryAncillaryReady(o.schedule,o.sequences,o.watches);
+            check(staleTick!=null,"ordinary capture");
+            save.rescueTick(29);stale(()->staleTick.publish(0));
+            var cut=save.captureOrdinaryAncillaryReady(o.schedule,o.sequences,o.watches);
+            var competing=save.captureOrdinaryAncillaryReady(o.schedule,o.sequences,o.watches);
+            check(cut!=null&&competing!=null&&cut.keys().equals(KEYS),"three immutable files");
+            var exact=cut.exact();cut.exact().getFirst()[0]^=1;
+            same(cut.exact(),exact,"capture exposed mutable encoded bytes");
+            same(images(f),before,"capture changed physical files");
+            check(children(dir).equals(names)&&children(f.logs).equals(logNames)&&frames(f).size()==journal
+                    &&o.schedule.events().dirty()&&o.sequences.values().dirty(),"capture staged, journaled or acknowledged");
+            // A missing removal is a genuine native dirty mark with identical
+            // packed bytes. Equality alone must not retire the younger mark.
+            check(o.schedule.events().remove("fixture:absent")==0,"native marked same queue");
+            o.sequences.values().draw("fixture:younger",37);
+            o.watches.handedMillis(1400);check(o.watches.create("fixture:younger"),"younger watch");
+            check(cut.publish(0),"original immutable generation published");
+            stale(()->cut.publish(0));stale(()->competing.publish(0));
+            var rows=ancillary(f,29);
+            check(rows.size()==1,"single existing group held journal");
+            same(rows.getFirst().records().stream().map(RescueJournalFrames.Record::payload).toList(),exact,"older captured intents");
+            if(refused){check(Arrays.equals(raw(f,0),before.get(0)),"pending target changed");
+                permit[0]=true;o.schedule.retryDue(1_000_000_000L);}
+            same(images(f),exact,"older captured receipts");
+            check(o.schedule.events().dirty()&&o.sequences.values().dirty()&&o.watches.elapsedMillis("fixture:younger").isPresent(),
+                    "younger generation retired by old receipt");
+            save.rescueTick(31);scalar(o,1_000_000_001L);
+            finalBytes=images(f);
+            check(Arrays.equals(finalBytes.get(0),exact.get(0))&&!o.schedule.events().dirty()&&
+                    !Arrays.equals(finalBytes.get(1),exact.get(1))&&!Arrays.equals(finalBytes.get(2),exact.get(2)),
+                    "new actual scalar generation failed");
+            check(save.checkpointDrainedRescue(),"actual receipt drained");
+        }
+        cold(f,finalBytes);
+        System.out.println("capture-only three-file cut, exact older "+(refused?"deferred":"physical")+
+                " receipt, younger equal-byte timer mark and RNG/watch generation retained, stale cuts refused, cold latest");
+    }
     private static void transientRetry(Fixture f)throws Exception{
         var initial=images(f);var attempts=new int[]{0};var allow=new boolean[]{false};
         List<byte[]> exact;
@@ -416,6 +473,8 @@ public final class StockOrdinaryAncillaryReadyTest {
             var b=healthy(fixture(root.resolve("group"),null),true,args.length==0?null:Path.of(args[0]));
             for(int i=0;i<a.cuts.size();i++)same(a.cuts.get(i),b.cuts.get(i),"exact healthy default vs selected pair "+i);
             nativeProof(b);
+            capturedBeforeStage(fixture(root.resolve("capture-healthy"),null),false);
+            capturedBeforeStage(fixture(root.resolve("capture-pending"),null),true);
             transientRetry(fixture(root.resolve("transient"),null));
             for(int omitted=0;omitted<3;omitted++){
                 var old=healthyPair(fixture(root.resolve("scalar-pair-"+omitted),null,omitted),omitted,false,null);
