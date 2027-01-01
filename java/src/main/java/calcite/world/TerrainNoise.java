@@ -232,6 +232,23 @@ public final class TerrainNoise {
         return result;
     }
 
+    static boolean nativeVolumeEligible(Volume v){
+        return v.width<=16&&v.height<=384&&v.depth<=16
+                &&(long)v.x+(v.width-1L)*v.stepX<=Integer.MAX_VALUE
+                &&(long)v.y+(v.height-1L)*v.stepY<=Integer.MAX_VALUE
+                &&(long)v.z+(v.depth-1L)*v.stepZ<=Integer.MAX_VALUE;
+    }
+
+    /** Actual native stack volume order, including untouched masked
+     * lanes and binary32 accumulation in original octave order. */
+    void addNativeVolume(Volume v,double xz,double ys,float amplitude,float[] out,byte[] mask,NoiseLattice.VolumeScratch scratch){
+        if(!nativeVolumeEligible(v)||out.length<v.size()||mask!=null&&mask.length<v.size()||mode==Mode.SIMPLEX)
+            throw new IllegalArgumentException("outside native bounded Perlin volume");
+        if(mode!=Mode.STACK)direct.addVolume(v,xz,ys,amplitude,smeared,fudge,out,mask,scratch);
+        else for(Layer layer:layers)layer.lattice.addVolume(v,xz*layer.frequency,ys*layer.frequency,
+                amplitude*layer.amplitude,smeared,layer.fudge,out,mask,scratch);
+    }
+
     /** Probe order X/Z/Y, each layer accumulated sequentially in binary32. */
     public float[] volume(Volume v,double xzScale,double yScale,float amplitude) {
         float[] result=new float[v.size()];

@@ -52,6 +52,7 @@ public final class ClimateRouter {
         private StockAxisFields.Scope axes;
         private StockBulkRoot.Scratch bulkScratch;
         private StockFiveGrid.BoundMemo earlyBoundMemo;
+        private DensityBlended.VolumeLoan earlyBlended;
         private BlendAccess blendAccess;
         private int epoch;
         private final StockFindTop.Source findTopNodes=this::call;
@@ -533,15 +534,22 @@ public final class ClimateRouter {
             if(out[p]==null||out[p].length<256*Math.min(192,height-p*192))return null;
         var whole=new TerrainNoise.Volume(5,(height>>3)+1,5,bx,low,bz,4,8,4);
         var previous=context.corners;var previousBox=context.bulk;var previousAxes=context.axes;
+        var previousBlended=context.earlyBlended;
         boolean previousFiveGrid=context.fiveGridCorners;
         try{
             begin(context);
             context.corners=new StockCornerGrid.Scope(whole,gridSlots);
             context.axes=axisFields.scope(whole);context.bulk=null;context.fiveGridCorners=true;
+            // Authenticated stock old blended source. A lazy local
+            // full corner-volume loan follows native compiled Lerp;
+            // no point, foreign grid, blended or given cut uses it.
+            context.earlyBlended=DensityBlended.nativeVolumeEnabled()&&blendedNoises[156]!=null
+                    ?blendedNoises[156].new VolumeLoan(whole):null;
             if(context.earlyBoundMemo==null)context.earlyBoundMemo=new StockFiveGrid.BoundMemo();
             return StockFiveGrid.earlyFill(fiveGrid,bx,low,bz,height,context::asVolume,out,rows,aq,context.earlyBoundMemo);
         }finally{
             context.corners=previous;context.bulk=previousBox;context.axes=previousAxes;context.fiveGridCorners=previousFiveGrid;
+            context.earlyBlended=previousBlended;
         }
     }
 
@@ -799,7 +807,13 @@ public final class ClimateRouter {
         WorldgenRandomBits random=legacy?new WorldgenRandom.Legacy(seed):modern.fromHashOf("minecraft:terrain");
         var sampler = new DensityBlended(random, parameters);
         if(blendedNoises!=null)blendedNoises[node]=sampler;
-        return (c,x,y,z)->c.isVolume ? sampler.inVolume(x,y,z) : sampler.sample(x,y,z);
+        if(node!=156||!DensityBlended.nativeVolumeEnabled())
+            return (c,x,y,z)->c.isVolume?sampler.inVolume(x,y,z):sampler.sample(x,y,z);
+        return (c,x,y,z)->{
+            var loan=c.earlyBlended;
+            if(c.isVolume&&c.fiveGridCorners&&c.bulk==null&&loan!=null&&loan.contains(x,y,z))return loan.get(x,y,z);
+            return c.isVolume?sampler.inVolume(x,y,z):sampler.sample(x,y,z);
+        };
     }
 
     private static float linearGrid(Context c,int slot,int src,int sx,int sy,int sz,int x,int y,int z) {

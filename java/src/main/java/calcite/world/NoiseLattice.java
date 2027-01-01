@@ -64,6 +64,88 @@ final class NoiseLattice {
                 lerp(ay, lerp(ax, dx4, dx5), lerp(ax, dx6, dx7)));
     }
 
+    /** Native lattice volume's per-axis work and contiguous Y-cell
+     * runs. One bounded loan is reused across the stack's octaves. */
+    static final class VolumeScratch{
+        int[] yCells=new int[0],runEnd=new int[0],x0=new int[0],x1=new int[0],zCell=new int[0];
+        float[] yr=new float[0],ay=new float[0],xr=new float[0],ax=new float[0],zr=new float[0],az=new float[0];
+        void prepare(TerrainNoise.Volume v){
+            if(yCells.length<v.height()){
+                int n=v.height();yCells=new int[n];runEnd=new int[n];yr=new float[n];ay=new float[n];
+            }
+            if(x0.length<v.width()){
+                int n=v.width();x0=new int[n];x1=new int[n];xr=new float[n];ax=new float[n];
+            }
+            if(zCell.length<v.depth()){
+                int n=v.depth();zCell=new int[n];zr=new float[n];az=new float[n];
+            }
+        }
+    }
+
+    /** Exact scalar JVM counterpart of native Lattice.perlin_volume_scaled
+     * and perlin_vol_3d's axis-prepared, masked cell-run kernel. The
+     * XZ partial and Y contribution retain original f32 operation order.
+     * No new permutation, sampled result cache or approximating math. */
+    void addVolume(TerrainNoise.Volume v,double xz,double ys,float amplitude,boolean smeared,double fudge,
+                   float[] out,byte[] mask,VolumeScratch s){
+        s.prepare(v);int nx=v.width(),ny=v.height(),nz=v.depth();
+        for(int y=0;y<ny;y++){
+            double original=(v.y()+y*v.stepY())*ys,py=wrap(original)+dy;
+            int fy=floor(py);double fraction=py-fy;
+            s.yCells[y]=fy;s.ay[y]=smooth((float)fraction);
+            if(smeared){
+                double limit=original>=0.0&&original<fraction?original:fraction;
+                fraction-=(double)floor(limit/fudge+(double)1.0e-7f)*fudge;
+            }
+            s.yr[y]=(float)fraction;
+        }
+        for(int start=0;start<ny;){
+            int end=start+1;while(end<ny&&s.yCells[end]==s.yCells[start])end++;
+            s.runEnd[start]=end;start=end;
+        }
+        for(int x=0;x<nx;x++){
+            double px=wrap((v.x()+x*v.stepX())*xz)+dx;
+            int fx=floor(px);float rx=(float)(px-fx);
+            s.x0[x]=p(fx);s.x1[x]=p(fx+1);s.xr[x]=rx;s.ax[x]=smooth(rx);
+        }
+        for(int z=0;z<nz;z++){
+            double pz=wrap((v.z()+z*v.stepZ())*xz)+dz;
+            int fz=floor(pz);float rz=(float)(pz-fz);
+            s.zCell[z]=fz;s.zr[z]=rz;s.az[z]=smooth(rz);
+        }
+        // Public Java volume order is X/Z/Y. Axis values and each Y
+        // run's prepared gradient terms belong to only this lattice.
+        for(int x=0;x<nx;x++){
+            int x0=s.x0[x],x1=s.x1[x];float rx=s.xr[x],rx1=rx-1f,ax=s.ax[x];
+            for(int z=0;z<nz;z++){
+                int fz=s.zCell[z],off=(x*nz+z)*ny;float rz=s.zr[z],rz1=rz-1f,az=s.az[z];
+                for(int start=0;start<ny;){
+                    int end=s.runEnd[start];
+                    if(mask!=null){
+                        int y=start;while(y<end&&mask[off+y]==0)y++;
+                        if(y==end){start=end;continue;}
+                    }
+                    int fy=s.yCells[start],xy00=p(x0+fy),xy01=p(x0+fy+1),xy10=p(x1+fy),xy11=p(x1+fy+1);
+                    int g000=p(xy00+fz)&15,g100=p(xy10+fz)&15,g010=p(xy01+fz)&15,g110=p(xy11+fz)&15,
+                            g001=p(xy00+fz+1)&15,g101=p(xy10+fz+1)&15,g011=p(xy01+fz+1)&15,g111=p(xy11+fz+1)&15;
+                    float d000=GX[g000]*rx+GZ[g000]*rz,d100=GX[g100]*rx1+GZ[g100]*rz,
+                            d010=GX[g010]*rx+GZ[g010]*rz,d110=GX[g110]*rx1+GZ[g110]*rz,
+                            d001=GX[g001]*rx+GZ[g001]*rz1,d101=GX[g101]*rx1+GZ[g101]*rz1,
+                            d011=GX[g011]*rx+GZ[g011]*rz1,d111=GX[g111]*rx1+GZ[g111]*rz1;
+                    float y000=GY[g000],y100=GY[g100],y010=GY[g010],y110=GY[g110],
+                            y001=GY[g001],y101=GY[g101],y011=GY[g011],y111=GY[g111];
+                    for(int y=start;y<end;y++)if(mask==null||mask[off+y]!=0){
+                        float ry=s.yr[y],ry1=ry-1f,ay=s.ay[y];
+                        float value=lerp(az,lerp(ay,lerp(ax,d000+y000*ry,d100+y100*ry),lerp(ax,d010+y010*ry1,d110+y110*ry1)),
+                                lerp(ay,lerp(ax,d001+y001*ry,d101+y101*ry),lerp(ax,d011+y011*ry1,d111+y111*ry1)));
+                        out[off+y]+=amplitude*value;
+                    }
+                    start=end;
+                }
+            }
+        }
+    }
+
     float simplex(double x, double y) {
         return (float) simplexExact(x,y);
     }

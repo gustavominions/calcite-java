@@ -22,7 +22,14 @@ public final class DensityBlendedSlice {
         WorldgenRandomBits random=legacy?new WorldgenRandom.Legacy(state)
                 :new WorldgenRandom.Xoroshiro(state).forkPositional().fromHashOf("minecraft:terrain");
         var noise=new DensityBlended(random,parameters);
-        return new DirectDensitySlice.Root(7,noise.range(),noise);
+        if(!DensityBlended.nativeVolumeEnabled())return new DirectDensitySlice.Root(7,noise.range(),noise);
+        // Explicit detached reference volume owns just its latest operation.
+        return new DirectDensitySlice.Root(7,noise.range(),new DirectDensitySlice.Sampler(){
+            private DensityBlended.VolumeLoan loan;
+            public float sample(int x,int y,int z){return noise.sample(x,y,z);}
+            public void beginVolume(TerrainNoise.Volume v){loan=TerrainNoise.nativeVolumeEligible(v)?noise.new VolumeLoan(v):null;}
+            public float inVolume(int x,int y,int z){return loan!=null&&loan.contains(x,y,z)?loan.get(x,y,z):noise.inVolume(x,y,z);}
+        });
     }
 
     private static DensityBlended.Parameters read(Object value) {
