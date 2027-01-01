@@ -135,13 +135,22 @@ public final class FreshStockLighting {
         var registry=GeneratedBlockRegistry.stock();
         var column=decorated.get(center);
         var projected=new ArrayList<ChunkPacket.BlockEntity>();
-        for(var entity:column.blockEntities()) {
+        for(var entity:column.nativeFreshPacketEntities()) {
             var f=entity.children();
             if(!(f.get("id") instanceof StringTag)||
                     !(f.get("x") instanceof IntTag x)||!(f.get("y") instanceof IntTag)||
                     !(f.get("z") instanceof IntTag z)||(x.value()>>4)!=center.x()||(z.value()>>4)!=center.z())
                 throw new IllegalArgumentException("fresh block entity has invalid coordinates");
-            project(center,entity).ifPresent(projected::add);
+            if(column.nativeUnstructuredFullOrder()&&new StringTag("minecraft:mob_spawner").equals(f.get("id"))){
+                // Native block_entity_updates.own_of inserts the filtered
+                // fields into a fresh JavaHashMap. Only this actual dungeon
+                // projection is changed; public/cold update-tag codec intact.
+                project(center,entity).ifPresent(body->{
+                    if(!(body.data() instanceof CompoundTag tag))throw new IllegalStateException("missing dungeon spawner update");
+                    var update=new java.util.HashMap<String,Tag>();tag.children().forEach(update::put);
+                    projected.add(new ChunkPacket.BlockEntity(body.packedXz(),body.y(),body.kind(),new CompoundTag(update)));
+                });
+            }else project(center,entity).ifPresent(projected::add);
         }
         var packet=light.packetFor(center,column.terrain().column(),projected);
         var document=save(column,light,SavedChunkTicks.WORLDGEN,gameTime,registry,false);
@@ -428,9 +437,9 @@ public final class FreshStockLighting {
                                          SavedChunkTicks ticks,long gameTime,GeneratedBlockRegistry registry,boolean keepNoiseBiomes) {
         var terrain=column.terrain();var world=terrain.column();var pos=terrain.position();
         // Native ChunkData metadata order for actual ordinary generated
-        // canonical structured FULL. Retained, managed, provider or other
+        // canonical fresh FULL. Retained, managed, provider or other
         // caller-created columns keep their previous serialization owner.
-        boolean nativeOrder=column.nativeStructuredFullOrder()&&light!=null
+        boolean nativeOrder=column.nativeOrdinaryFullOrder()&&light!=null
                 &&registry==GeneratedBlockRegistry.stock()&&!keepNoiseBiomes;
         var sections=new ArrayList<Tag>();
         int bottom=world.minY()>>4;
@@ -469,8 +478,8 @@ public final class FreshStockLighting {
             structures.put("References",original.get("References"));structures.put("starts",original.get("starts"));
             fields.put("structures",new CompoundTag(structures));
         }else fields.put("structures",column.structures());
-        fields.put("block_entities",new ListTag(column.blockEntities().isEmpty()?0:10,
-                new ArrayList<Tag>(column.blockEntities())));
+        var entities=nativeOrder?column.nativeFreshSavedEntities():column.blockEntities();
+        fields.put("block_entities",new ListTag(entities.isEmpty()?0:10,new ArrayList<Tag>(entities)));
         fields.put("Heightmaps",new CompoundTag(heights));
         fields.put("sections",new ListTag(10,sections));
         fields.put("PostProcessing",new ListTag(9,post));

@@ -35,7 +35,8 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
 
     // Serialization provenance only: bound to the actual fresh structured
     // terrain and structures, never a grant of generation/storage authority.
-    private record NativeStructuredOrder(TerrainHandoff.Unlit terrain,CompoundTag structures){}
+    private record NativeStructuredOrder(TerrainHandoff.Unlit terrain,CompoundTag structures,List<CompoundTag> blockEntities,
+                                         FeatureRegion.NativeDungeonFullOrder dungeon){}
     public record Column(TerrainHandoff.Unlit terrain,SavedChunkTicks.Queues ticks,
                          calcite.wire.NbtCodec.CompoundTag structures,
                          List<calcite.wire.NbtCodec.CompoundTag> blockEntities,
@@ -43,16 +44,28 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                          Map<Integer,PoiChunkData.Section> pois,NativeStructuredOrder nativeOrder) {
         public Column {
             blockEntities=List.copyOf(blockEntities);entities=List.copyOf(entities);pois=Map.copyOf(pois);
-            if(nativeOrder!=null&&(nativeOrder.terrain()!=terrain||nativeOrder.structures()!=structures))
+            if(nativeOrder!=null&&(nativeOrder.terrain()!=terrain||nativeOrder.structures()!=structures
+                    ||nativeOrder.blockEntities()!=blockEntities))
                 throw new IllegalArgumentException("ordinary structured FULL order source changed");
         }
         public Column(TerrainHandoff.Unlit terrain,SavedChunkTicks.Queues ticks,CompoundTag structures,
                       List<CompoundTag> blockEntities,List<CompoundTag> entities,Map<Integer,PoiChunkData.Section> pois){
             this(terrain,ticks,structures,blockEntities,entities,pois,null);
         }
-        boolean nativeStructuredFullOrder(){return nativeOrder!=null;}
+        boolean nativeStructuredFullOrder(){return nativeOrder!=null&&nativeOrder.dungeon()==null;}
+        boolean nativeUnstructuredFullOrder(){return nativeOrder!=null&&nativeOrder.dungeon()!=null;}
+        boolean nativeOrdinaryFullOrder(){return nativeOrder!=null;}
+        List<CompoundTag> nativeFreshSavedEntities(){
+            return nativeUnstructuredFullOrder()?nativeOrder.dungeon().saved():blockEntities;
+        }
+        List<CompoundTag> nativeFreshPacketEntities(){
+            return nativeUnstructuredFullOrder()?nativeOrder.dungeon().packet():blockEntities;
+        }
         private Column withNativeStructuredFullOrder(){
-            return new Column(terrain,ticks,structures,blockEntities,entities,pois,new NativeStructuredOrder(terrain,structures));
+            return new Column(terrain,ticks,structures,blockEntities,entities,pois,new NativeStructuredOrder(terrain,structures,blockEntities,null));
+        }
+        private Column withNativeUnstructuredFullOrder(FeatureRegion.NativeDungeonFullOrder dungeon){
+            return new Column(terrain,ticks,structures,blockEntities,entities,pois,new NativeStructuredOrder(terrain,structures,blockEntities,dungeon));
         }
         public Column(TerrainHandoff.Unlit terrain,SavedChunkTicks.Queues ticks,calcite.wire.NbtCodec.CompoundTag structures,
                       List<calcite.wire.NbtCodec.CompoundTag> blockEntities,List<calcite.wire.NbtCodec.CompoundTag> entities) {
@@ -88,7 +101,8 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private final ClimateBiomeSource.Resolver biomes;
     private final StockDecorator decorator;
     private final List<ChunkPos> terrainPlan, decorationPlan, outputPositions;
-    private final boolean sharedFresh,narrowFreshBodies,nativeStructuredFullOrder;
+    private final boolean sharedFresh,narrowFreshBodies,nativeStructuredFullOrder,nativeCanonicalUnstructured;
+    private boolean nativeUnstructuredFullOrder;
     private record SharedBasis(List<ChunkPos> centers,ClimateBiomeSource source,CarverAssets carvers,
                              StockWorldGeneration.Structures assets,boolean structures,boolean positiveStructures){}
     private final SharedBasis sharedBasis;
@@ -220,6 +234,13 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         cohort.liveNativeBiomeSchedule=true;cohort.liveNativeStarts=true;
         cohort.skipEmptyNativeMarkers();
         return cohort;
+    }
+
+    /** Direct ordinary/reference and scheduled factory only. The saved
+     * neighbor/replay overload explicitly retains historical serialization. */
+    FreshStockDecoration ordinaryUnstructuredFullOrder(boolean ordinary){
+        nativeUnstructuredFullOrder=ordinary&&nativeCanonicalUnstructured;
+        return this;
     }
 
     FreshStockDecoration ordinarySource(StockWorldGeneration source){
@@ -614,8 +635,10 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         };
         narrowFreshBodies=stockLevel&&saved.isEmpty()&&!sharedFresh&&!positiveGap&&!strictFullHalo&&suppliedBases.isEmpty()
                 &&scratch==null&&source.stockDecorationScheduleEligible();
-        nativeStructuredFullOrder=narrowFreshBodies&&settings.name().equals("minecraft:overworld")
-                &&source.stockNearestSource(settings.name())&&structureCheck!=null&&templates!=null;
+        boolean canonicalFresh=narrowFreshBodies&&settings.name().equals("minecraft:overworld")
+                &&source.stockNearestSource(settings.name());
+        nativeStructuredFullOrder=canonicalFresh&&structureCheck!=null&&templates!=null;
+        nativeCanonicalUnstructured=canonicalFresh&&structureCheck==null;
         var router=new ClimateRouter(name,seed);
         biomes=Objects.requireNonNull(source).resolver(router);
         terrain=new CarverTerrain(surfaces,Objects.requireNonNull(carvers),name,seed,source,null,null,scratch);
@@ -967,8 +990,13 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 var body=FeatureRegion.handoffPrepared(pos,chunk,seed,neighbors);
                 var saved=placesStructures()?structureCheck.savedStructures(pos):EMPTY_STRUCTURES;
                 var column=new Column(body.terrain(),body.ticks(),saved,managedPartWay&&!pos.equals(fullCenter)?FeatureRegion.partWayBlockEntityTags(chunk):FeatureRegion.blockEntityTags(chunk));
-                if(nativeStructuredFullOrder&&placesStructures()&&!managedPartWay)
-                    column=column.withNativeStructuredFullOrder();
+                if(!managedPartWay){
+                    if(nativeStructuredFullOrder&&placesStructures())column=column.withNativeStructuredFullOrder();
+                    else if(nativeUnstructuredFullOrder&&!placesStructures()){
+                        var order=FeatureRegion.nativeDungeonFullOrder(chunk,column.blockEntities());
+                        if(order!=null)column=column.withNativeUnstructuredFullOrder(order);
+                    }
+                }
                 result.put(pos,column.withEntities(FeatureRegion.entityTags(pos,chunk))
                         .withPois(chunk.savedPois()));
             }

@@ -1,5 +1,11 @@
 # Ordinary stock structured FULL metadata bytes
 
+The historical Java unstructured lit/packet controls below are
+retained as evidence of that earlier revision. A later actual native
+[structure-free lit FULL and packet witness](JAVA-NATIVE-UNSTRUCTURED-LIT-FULL-ORDER.md)
+closes the bounded fresh dungeon writer while preserving those
+historical reconstructed/replay representations.
+
 Pinned native `storage/chunk.calx::write_metadata_before_sections`
 writes the four FULL Heightmaps in explicit order:
 OCEAN_FLOOR, MOTION_BLOCKING_NO_LEAVES, MOTION_BLOCKING,

@@ -1,5 +1,11 @@
 # native ordinary biome block job
 
+The historical Java unstructured lit/packet controls below are
+retained as evidence of that earlier revision. A later actual native
+[structure-free lit FULL and packet witness](JAVA-NATIVE-UNSTRUCTURED-LIT-FULL-ORDER.md)
+closes the bounded fresh dungeon writer while preserving those
+historical reconstructed/replay representations.
+
 The pinned native `Generator.biomes` first tries
 `SourceBiomes.block_4x4` / `BiomeSource.block_4x4_in` for an
 unblended, aligned 4x4 chunk job. The previous Java resolver only

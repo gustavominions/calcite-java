@@ -1,0 +1,38 @@
+Native witness binary SHA-256 49af89056d6441b5fd57cfcef212e370e5b02b646a6f665d1d9a7dd54d815b65
+Actual final native witness outputs:
+EMPTY_STARTS|1024
+UNLIT|47684|63e86c81d69ec45a9f56f20196203e5ccf939e4d932ae839ae2deff556322fa6
+CENTER|2|0|{References:{},starts:{}}
+FULL|62144|fd7ae083a488a4b317bcb82c1370453d0ecfc84f729875fd48fbcba168d3fd94
+PACKET|52770|a629a934ece0c706e27f94955efaee759586506f44d1e7b36a65c440955c812f
+Actual new native unlit and original fixture cmp passed.
+
+diagnostic.log
+nbt semantic true
+order  [zPos, block_entities, yPos, LastUpdate, structures, InhabitedTime, xPos, Heightmaps, sections, isLightOn, block_ticks, PostProcessing, DataVersion, fluid_ticks, status] vs [zPos, block_entities, yPos, LastUpdate, structures, InhabitedTime, xPos, Heightmaps, sections, block_ticks, PostProcessing, DataVersion, fluid_ticks, status, isLightOn]
+order /block_entities/0 [LootTable, components, keepPacked, x, y, z, id, LootTableSeed] vs [LootTable, components, x, y, z, id, LootTableSeed, keepPacked]
+order /block_entities/1 [components, MaxNearbyEntities, RequiredPlayerRange, SpawnCount, SpawnData, MaxSpawnDelay, Delay, keepPacked, x, y, z, id, SpawnRange, MinSpawnDelay, SpawnPotentials] vs [components, MaxNearbyEntities, RequiredPlayerRange, SpawnCount, SpawnData, MaxSpawnDelay, Delay, x, y, z, id, SpawnRange, MinSpawnDelay, SpawnPotentials, keepPacked]
+order /Heightmaps [OCEAN_FLOOR, MOTION_BLOCKING_NO_LEAVES, MOTION_BLOCKING, WORLD_SURFACE] vs [WORLD_SURFACE, OCEAN_FLOOR, MOTION_BLOCKING, MOTION_BLOCKING_NO_LEAVES]
+native BE [BlockEntity[packedXz=228, y=-12, kind=9, data=CompoundTag[children={MaxNearbyEntities=ShortTag[value=6], RequiredPlayerRange=ShortTag[value=16], SpawnCount=ShortTag[value=4], SpawnData=CompoundTag[children={entity=CompoundTag[children={id=StringTag[value=minecraft:zombie]}]}], MaxSpawnDelay=ShortTag[value=800], SpawnRange=ShortTag[value=4], Delay=ShortTag[value=20], MinSpawnDelay=ShortTag[value=200]}]], BlockEntity[packedXz=226, y=-12, kind=1, data=null]]
+java BE [BlockEntity[packedXz=226, y=-12, kind=1, data=null], BlockEntity[packedXz=228, y=-12, kind=9, data=CompoundTag[children={MaxNearbyEntities=ShortTag[value=6], RequiredPlayerRange=ShortTag[value=16], SpawnCount=ShortTag[value=4], SpawnData=CompoundTag[children={entity=CompoundTag[children={id=StringTag[value=minecraft:zombie]}]}], MaxSpawnDelay=ShortTag[value=800], Delay=ShortTag[value=20], SpawnRange=ShortTag[value=4], MinSpawnDelay=ShortTag[value=200]}]]]
+sections true
+matched BE 228 -12 kind/data true
+order /packet/228 [MaxNearbyEntities, RequiredPlayerRange, SpawnCount, SpawnData, MaxSpawnDelay, SpawnRange, Delay, MinSpawnDelay] vs [MaxNearbyEntities, RequiredPlayerRange, SpawnCount, SpawnData, MaxSpawnDelay, Delay, SpawnRange, MinSpawnDelay]
+matched BE 226 -12 kind/data true
+wire matches after BE order correction false
+
+generic-proof.log
+A fresh JVM Map.of control [References, starts]; native unlit 47684 exact, native lit 62144 fd7ae083a488a4b317bcb82c1370453d0ecfc84f729875fd48fbcba168d3fd94, native packet 52770 a629a934ece0c706e27f94955efaee759586506f44d1e7b36a65c440955c812f, cold exact; reconstructed/managed-storage history exact, actual replay history exact
+
+scheduled-proof.log
+B fresh JVM Map.of control [References, starts]; native unlit 47684 exact, native lit 62144 fd7ae083a488a4b317bcb82c1370453d0ecfc84f729875fd48fbcba168d3fd94, native packet 52770 a629a934ece0c706e27f94955efaee759586506f44d1e7b36a65c440955c812f, cold exact; reconstructed/managed-storage history exact
+
+structured-proof.log
+native structured 417 planned / 416 real jobs, 72 real STARTS / 1152 exact rows / 6 positives / 801 pieces, 25 biome blocks / 289 retained rows verified, 225 TERRAIN, 94 DECORATE, native raw FULL 94442 and exact packet 57886, generic raw native exact, reconstructed historical raw exact, two cold physical rows; fixed/far/replay fallback
+zero native FULL key-order differences; native/Java raw dce0e38f5f294c910828ff87528b5038fda170179e320123666752dfdc24b439; historical reconstructed 07f965a631a179be3af82df7010b6017a3fe11343cf2843a00101e8480016a09
+
+ring-proof.log
+native ring overlap 410 planned / 409 real jobs, one actual RING, 64 real STARTS / 1024 exact rows / 12 positives / 777 pieces, 25 biome blocks / 289 retained rows verified, 225 TERRAIN, 94 DECORATE, native raw FULL 59197 and exact packet 46438, generic raw native exact, reconstructed historical raw exact, two cold physical rows; fixed/far/replay fallback and 127 unrelated rings unresolved
+zero native FULL key-order differences; native/Java raw fe827eafd93ab1f8278f8f9272eca4edf6b51f5e42d8c3b9ef01b04f51bea22f; historical reconstructed 1ab147f29925af263d0388a8ac9167a470a7a68151456dc759eccb0d8cd2ad0b
+
+Generic and scheduled native raw lit FULL/packet cmp passed.

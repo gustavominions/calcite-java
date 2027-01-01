@@ -874,6 +874,64 @@ final class FeatureRegion {
         return List.copyOf(result);
     }
 
+    /** The existing ordinary dungeon factories create small real default
+     * JavaHashMap tags. Preserve their actual saved set order, but copy
+     * the map before inserting keepPacked as native saved_block_entities,
+     * and retain the real ProtoChunk map-order handoff for the wire.
+     * Other BE shapes/pending/authored/custom paths retain their old owner. */
+    record NativeDungeonFullOrder(List<CompoundTag> saved,List<CompoundTag> packet){
+        NativeDungeonFullOrder{saved=List.copyOf(saved);packet=List.copyOf(packet);}
+    }
+    static NativeDungeonFullOrder nativeDungeonFullOrder(Chunk chunk,List<CompoundTag> old){
+        if(chunk.savedInput||chunk.imposter)return null;
+        if(old.isEmpty())return new NativeDungeonFullOrder(List.of(),List.of());
+        if(chunk.realOrder==null)return null;
+        var byPlace=new HashMap<Pos,CompoundTag>();
+        var ordered=new ArrayList<CompoundTag>();
+        for(var tag:old){
+            var f=tag.children();
+            if(!(f.get("x") instanceof IntTag x)||!(f.get("y") instanceof IntTag y)||!(f.get("z") instanceof IntTag z)
+                    ||!(f.get("id") instanceof StringTag id)||!new ByteTag((byte)0).equals(f.get("keepPacked")))return null;
+            var at=new Pos(x.value(),y.value(),z.value());
+            var owner=chunk.blockEntities.get(at);
+            if(owner==null||!owner.real||owner.authoredStaticOrder||!chunk.realOrder.contains(at)
+                    ||!(owner.data instanceof CompoundTag raw))return null;
+            var fields=raw.children();
+            if(!new CompoundTag(Map.of()).equals(fields.get("components")))return null;
+            if(id.value().equals("minecraft:chest")){
+                var required=Set.of("LootTable","components","id","x","y","z");
+                if(!fields.keySet().containsAll(required)||!new StringTag("minecraft:chests/simple_dungeon").equals(fields.get("LootTable"))
+                        ||fields.size()!=required.size()&&!(fields.size()==required.size()+1&&fields.get("LootTableSeed") instanceof LongTag))return null;
+            }else if(id.value().equals("minecraft:mob_spawner")){
+                if(!fields.keySet().equals(Set.of("components","id","x","y","z","Delay","MinSpawnDelay","MaxSpawnDelay",
+                        "SpawnCount","MaxNearbyEntities","RequiredPlayerRange","SpawnRange","SpawnPotentials","SpawnData")))return null;
+                for(var key:List.of("Delay","MinSpawnDelay","MaxSpawnDelay","SpawnCount","MaxNearbyEntities","RequiredPlayerRange","SpawnRange"))
+                    if(!(fields.get(key) instanceof ShortTag))return null;
+                if(!(fields.get("SpawnPotentials") instanceof ListTag list)||!list.elements().isEmpty()
+                        ||!(fields.get("SpawnData") instanceof CompoundTag spawn)
+                        ||!spawn.children().keySet().equals(Set.of("entity"))
+                        ||!(spawn.children().get("entity") instanceof CompoundTag mob)
+                        ||!mob.children().keySet().equals(Set.of("id"))||!(mob.children().get("id") instanceof StringTag))return null;
+            }else return null;
+            // Source map is the actual fresh FeatureRegion.chestLoot or
+            // spawner HashMap projection. Do not sort or reconstruct values.
+            var copied=new HashMap<String,Tag>();
+            fields.forEach(copied::put);copied.put("keepPacked",f.get("keepPacked"));
+            var row=new CompoundTag(copied);
+            if(!row.equals(tag)||byPlace.put(at,row)!=null)throw new IllegalStateException("native dungeon save values changed");
+            ordered.add(row);
+        }
+        // Native ordered_block_entity_map inserts each actually saved real
+        // position in the ProtoChunk map's order into a fresh OpenHashMap.
+        // Every saved tag here is a real tracked position; there are no
+        // fallback/pending or foreign rows in this bounded lane.
+        var wire=new GeneratedBlockEntityOrder.RealPositions();
+        for(var at:chunk.realOrder.order())if(byPlace.containsKey(at))wire.put(at);
+        if(wire.size()!=ordered.size())throw new IllegalStateException("incomplete native dungeon wire order");
+        var packet=wire.order().stream().map(byPlace::get).toList();
+        return new NativeDungeonFullOrder(ordered,packet);
+    }
+
     /** Validate the destination before handing generated entities to the sidecar owner. */
     static List<CompoundTag> entityTags(ChunkPos pos,Chunk chunk) {
         var result=new ArrayList<CompoundTag>();

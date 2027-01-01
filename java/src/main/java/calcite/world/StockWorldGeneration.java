@@ -368,7 +368,11 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         }
         if(flatLayerPhase!=null&&!neighbors.isEmpty())
             return FreshFlatDecoration.withStructures(pos,seed,level,flat,surfaces,facts,structureAssets);
-        return begin(pos);
+        var cohort=begin(pos);
+        // The saved-input/replay entry point keeps its prior unstructured
+        // byte representation even when its read-only neighbor list is empty.
+        if(cohort instanceof FreshStockDecoration fresh)fresh.ordinaryUnstructuredFullOrder(false);
+        return cohort;
     }
 
     private boolean guardedPreTerrainOwner(){
@@ -781,7 +785,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                     structureAssets.assets(),structureAssets.pools(),structureAssets.templates()).ordinarySource(this);
         if(!guardedPreTerrainOwner())return begin(pos);
         return FreshStockDecoration.scheduledWithoutStructures(pos,noise,seed,level,source,surfaces,carvers,facts,
-                structureAssets==null?null:structureAssets.templates()).ordinarySource(this);
+                structureAssets==null?null:structureAssets.templates()).ordinarySource(this).ordinaryUnstructuredFullOrder(true);
     }
 
     @Override public Cohort begin(ChunkPos pos) throws IOException {
@@ -791,7 +795,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                     ?FreshStockDecoration.withStructures(pos,noise,seed,level,source,surfaces,carvers,facts,
                             structureAssets.assets(),structureAssets.pools(),structureAssets.templates())
                     :FreshStockDecoration.withoutStructures(pos,noise,seed,level,source,surfaces,carvers,facts,
-                            structureAssets==null?null:structureAssets.templates());
+                            structureAssets==null?null:structureAssets.templates()).ordinaryUnstructuredFullOrder(guardedPreTerrainOwner());
             case FLAT -> ground!=null && UniformFlatGround.interior(pos) ? ground.begin(pos)
                     :flatLayerPhase!=null?FreshFlatDecoration.withLayerPhase(pos,seed,level,flat,surfaces,facts,structureAssets,flatLayerPhase)
                     :structures?FreshFlatDecoration.withStructures(pos,seed,level,flat,surfaces,facts,structureAssets)
