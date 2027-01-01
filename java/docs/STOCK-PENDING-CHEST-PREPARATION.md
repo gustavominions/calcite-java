@@ -169,11 +169,11 @@ comparator proof, unmodified verified stock data, and rejects overflow,
 luck-dependent, plugin/mod/guest, unknown or other input owners.
 
 This path requires an already owned **unkeyed** ordinary saved world,
-named recoverable journal with room, previously existing canonical
-physical `data/minecraft/random_sequences.dat`, and the current ordinary
-`StockRandomSequenceSave` (no pending/owed or conflicting in-flight
-save). It is not a new file bootstrap or a generic mixed checkpoint
-authority. If any of these proofs is absent the source remains pending,
+named recoverable journal with room, either the existing canonical
+physical `data/minecraft/random_sequences.dat` or the exact live initial
+absence receipt below, and the current ordinary `StockRandomSequenceSave`
+(no pending/owed or conflicting in-flight save). It is not a general
+missing-file bootstrap or a generic mixed checkpoint authority. If any of these proofs is absent the source remains pending,
 with no alternate RNG or independent write. The full captured bank
 includes its actual defaults, all current rows, dirty and acknowledgment
 epochs and selected generator identity. Its preview uses a detached
@@ -228,3 +228,63 @@ same-column comparator and ordinary storage regressions remain intact.
 Other stock loot tables, unverified or keyed world sequences, global
 level RNG, cross-column notifications, arbitrary mixed saves, and
 whole CAL-295 lifecycle parity remain out of scope.
+
+## First physical bank of a pristine new world
+
+Native startup makes a dirty `RandomSequences.fresh()` when the
+named saved data has no root, then the stock chest's zero seed uses
+that actual bank. Do not infer a fresh owner merely because an old
+initialized world lacks the file. The paired first-file route is
+admitted only by this stock service's own actual initial spawn
+operation, before it creates terrain or admits a player. It verifies
+the unique exact current, canonical uninitialized first level and
+the pristine generator settings-only directory shape (with an optional
+empty local plugin-data folder and the existing session lock). No
+previous-only/damaged-level, initialized missing name, other saved
+state, preexisting terrain/player or selected non-stock source mints
+this proof. Unsupported file identity leaves ordinary startup intact.
+
+The new absent source holds the exact physical parent-directory and
+generator identities, the exact persisted seed settings and the
+witnessed empty RNG target under the same exclusive world lease.
+It passes once to the actual startup random-sequence owner, not to an
+arbitrary later saver, and rechecks absence and source identity for
+each paired attempt. Native-default fresh bank state is created through
+the existing live `SavedRandomSequences` loader. Default changes and
+earlier real live draws, if present, still belong to that actual bank.
+
+Only when the already admitted zero-seed chest's exact two-record
+transaction is ready does the new bank stage create and force a private
+file in the existing directory. Its native saved-data envelope, exact
+still-absent name, stage and generator identities must be verified
+before the same terrain-plus-RNG journal frame is handed off. After the
+held terrain descriptor is forced, the exact first RNG image is moved
+to its witnessed absent target and the parent directory is forced;
+no replacement option or independent retry of a now-visible name. The
+actual bank and chest/menu are acknowledged only after both physical
+receipts. All previous existing canonical file, ordinary mixed checkpoint,
+and scalar retry paths retain their original admission and behavior.
+Any uncertain paired write remains fenced for the existing recovery.
+
+The actual first-creation metadata initializer and initial spawn are
+exercised before installing the local physical chest fixtures. The
+new live bank starts with native salt zero, default inclusion flags,
+no sequence rows and no physical file; the test selects the existing
+native witness's salt seven through the actual default-setting operation,
+without manufacturing any sequence row. The first and second menus
+verify 27 native exact slot/item/component placements, four advanced
+words, 54 schedule attempts and four accepted receiver ticks. The
+first menu is the first named sequence creation and first physical
+bank file, in exactly one two-record journal frame; the second uses
+the existing named-file owner. Cold reopen preserves both rows.
+Two actual process halts at the paired journal and terrain-force cuts,
+before the first RNG file exists, prove cold recovery creates the
+formerly absent canonical bank along with the exact chest and
+receiver queue, using the same existing journal records and recovery
+implementation. An initialized historical missing file and a
+nonpristine uninitialized world already containing terrain refuse the
+same eligible zero-seed chest without changing its bytes, queue, live
+bank or missing name. The existing twelve named fills and both
+existing-file process-cut tests remain green. The previously generated
+pinned native RandomSequences/loot witness is reused; no new native
+rebuild or expanded loot/context claim.

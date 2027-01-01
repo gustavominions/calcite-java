@@ -69,7 +69,14 @@ public final class StockPendingChestSequenceOwnerTest {
         return (CompoundTag)((CompoundTag)named.tag()).children().get("data");
     }
     private static void prepare(Path root)throws Exception{
-        Files.createDirectories(root);SavedWorldStartTest.setUp(root);Files.createDirectories(region(root));
+        Files.createDirectories(root);SavedWorldStartTest.setUp(root);writeTerrain(root);
+        try(var saved=SavedWorldStart.open(root)){
+            var sequences=saved.prepareStockRandomSequences();sequences.values().defaults(7,true,true);
+            sequences.values().draw("minecraft:quest",1000);sequences.checkpoint();
+        }
+    }
+    private static void writeTerrain(Path root)throws Exception{
+        Files.createDirectories(region(root));
         var terrain=new LinkedHashMap<BlockPos,Integer>();var rows=new ArrayList<Tag>();
         // Two physical chests per table across independent cold owners;
         // an extra wrong-facing receiver is a no-draw/no-consume control.
@@ -93,10 +100,6 @@ public final class StockPendingChestSequenceOwnerTest {
             var fields=new LinkedHashMap<>(doc.tag().children());fields.put("isLightOn",new ByteTag((byte)1));
             if(p.equals(CENTER))fields.put("block_entities",new ListTag(10,rows));
             write(root,doc.withTag(new CompoundTag(fields)));
-        }
-        try(var saved=SavedWorldStart.open(root)){
-            var sequences=saved.prepareStockRandomSequences();sequences.values().defaults(7,true,true);
-            sequences.values().draw("minecraft:quest",1000);sequences.checkpoint();
         }
     }
     private static AuthoritativeMovement.Snapshot pose(int i){
@@ -169,23 +172,55 @@ public final class StockPendingChestSequenceOwnerTest {
         return ((LongArrayTag)row.children().get("source")).value();
     }
     private static void state(CompoundTag bank,int i,NativeRow expect){check(Arrays.equals(source(bank,i),new long[]{expect.low(),expect.high()}),"native sequence state "+i);}
+    private static void freshMetadata(Path root,Path assets)throws Exception{
+        var props=new calcite.config.OrderedProperties();
+        props.set("level-seed","42");props.set("level-type","minecraft:flat");props.set("generate-structures","false");
+        StockWorldInitializer.createFromProperties(root,assets,props,false,VerifiedVanillaBundle.open(assets.resolve("server-26.4.1.jar")));
+        check(Files.notExists(root.resolve(RNG))&&Files.notExists(region(root)),"actual metadata-only world");
+    }
+    private static void initializeFresh(SavedWorldStart owner,Path root,Path assets)throws Exception{
+        check(!owner.metadata().initialized()&&owner.commandSeed()==42L,"actual uninitialized fresh generation seed");
+        owner.initializeStockSpawn(SurfaceAssets.open(assets.resolve("surface.json.gz")),CarverAssets.open(assets.resolve("carvers.json.gz")),
+                assets.resolve("features.gz"),null,TICKS);
+        check(owner.metadata().initialized()&&Files.notExists(root.resolve(RNG)),"spawn initialized without initial bank");
+        writeTerrain(root); // exact physical stock held chest fixtures after real initialization
+    }
+    private static byte[] priorRng(Path root)throws IOException{return Files.exists(root.resolve(RNG))?Files.readAllBytes(root.resolve(RNG)):null;}
     private static void exercise(Path root,Path logs,StockBlockLoot detached,StockFluidFacts facts,int begin,int end,int crash)throws Exception{
+        exercise(root,logs,detached,facts,begin,end,crash,null,false);
+    }
+    /** freshAssets marks the actual live initial spawn cut; ambiguous marks
+     * an initialized cold missing file, which must never be readmitted. */
+    private static void exercise(Path root,Path logs,StockBlockLoot detached,StockFluidFacts facts,int begin,int end,int crash,
+            Path freshAssets,boolean ambiguous)throws Exception{
+        boolean fresh=freshAssets!=null;
         var expected=expected();var age=new AtomicLong();var wref=new LivePlayWorld[1];var bref=new LiveBlockUpdates[1];var ticksSeen=new ArrayList<BlockPos>();
-        try(var saved=SavedWorldStart.openWithRescueJournal(root,logs,"world",16L<<20)){
+        try(var saved=fresh?SavedWorldStart.openForStockStartup(root,logs,"world",16L<<20):SavedWorldStart.openWithRescueJournal(root,logs,"world",16L<<20)){
             saved.enableTicketedBootstrap();check(saved.coalesceJournaledOrdinaryRegionSync(),"actual named journal owner");
+            if(fresh)initializeFresh(saved,root,freshAssets);
             var sequence=saved.prepareStockRandomSequences();check(sequence.enableOrdinaryPeriodicRetry(),"actual ordinary sequence owner");
-            var bank=sequence.values();check(bank.packed().equals(rngPhysical(root))&&!bank.dirty(),"cold named bank");
+            var bank=sequence.values();
+            if(fresh||ambiguous){
+                check(bank.dirty()&&bank.packed().equals(new CompoundTag(Map.of("salt",new IntTag(0),"sequences",new CompoundTag(Map.of()))))&&priorRng(root)==null,
+                        "actual initial default named bank, no physical file");
+                // Apply the existing live reset-default and named draw
+                // operations, as in the pinned native witness. Never derive a
+                // substitute RNG or precreate a physical file.
+                bank.defaults(7,true,true);
+                if(ambiguous)bank.draw("minecraft:quest",1000);
+                else check(bank.completionNames().isEmpty(),"first physical bank has no previously made sequence");
+            }else check(bank.packed().equals(rngPhysical(root))&&!bank.dirty(),"cold named bank");
             var loot=detached.withSequences(()->bank);
-            if(crash==0){
-                var oldFile=Files.readAllBytes(root.resolve(RNG));
+            if(crash==0&&!fresh){
+                var oldFile=priorRng(root);
                 var stale=loot.previewStockChestSequence(table(begin));
                 bank.draw("minecraft:quest",1000);
-                check(!stale.current()&&bank.dirty()&&Arrays.equals(oldFile,Files.readAllBytes(root.resolve(RNG))),
+                check(!stale.current()&&bank.dirty()&&Arrays.equals(oldFile,priorRng(root)),
                         "unrelated unhanded draw must invalidate the whole captured bank");
             }
             var initialQuest=((CompoundTag)((CompoundTag)bank.packed().children().get("sequences")).children().get("minecraft:quest"));
             var bounds=saved.realms().stream().filter(r->r.name().equals(DIM)).findFirst().orElseThrow().bounds();
-            if(crash!=0)StockChestSequenceJournalProbe.haltAt(saved,logs,crash==82,crash);
+            if(crash!=0)StockChestSequenceJournalProbe.haltAt(saved,logs,crash==82||crash==84,crash);
             var storage=saved.openStockChunkStorage(DIM,settings(root),TICKS,FreshStockLighting::project);
             try(var level=new TicketedStockLevel(2,1,storage,p->{throw new AssertionError("new terrain "+p);},new Immediate(),false,TICKS,age::get,bounds);
                 var sim=new TicketedStockSimulation(level,LevelData.parse(new CompoundTag(Map.of())),SavedWorldClocks.load(Optional.empty()),new TicketedStockSimulation.Hooks(){
@@ -218,11 +253,18 @@ public final class StockPendingChestSequenceOwnerTest {
                     sim.checkpoint(age.get());ticksSeen.clear();
                 }
                 if(crash==0){
-                    moving.set(COUNT);var oldTerrain=bytes(root);var oldRng=Files.readAllBytes(root.resolve(RNG));var oldBank=bank.packed();long order=world.nextScheduledOrder();
-                    check(use(input,COUNT,output)==null&&Arrays.equals(oldTerrain,bytes(root))&&Arrays.equals(oldRng,Files.readAllBytes(root.resolve(RNG)))&&
+                    moving.set(COUNT);var oldTerrain=bytes(root);var oldRng=priorRng(root);var oldBank=bank.packed();long order=world.nextScheduledOrder();
+                    check(use(input,COUNT,output)==null&&Arrays.equals(oldTerrain,bytes(root))&&Arrays.equals(oldRng,priorRng(root))&&
                             oldBank.equals(bank.packed())&&bank.dirty()&&world.nextScheduledOrder()==order,"refusal changed chest/RNG/queue/dirty state");
                 }
                 int pairs=StockChestSequenceJournalProbe.pairs(logs);
+                if(ambiguous){
+                    moving.set(0);var prior=bytes(root);var before=bank.packed();long order=world.nextScheduledOrder();
+                    check(use(input,0,output)==null&&Arrays.equals(prior,bytes(root))&&priorRng(root)==null&&
+                            bank.packed().equals(before)&&bank.dirty()&&world.nextScheduledOrder()==order&&
+                            StockChestSequenceJournalProbe.pairs(logs)==pairs,"cold missing initialized bank acquired fresh authority");
+                    return;
+                }
                 for(int i=begin;i<end;i++){
                     moving.set(i);var preview=loot.previewStockChestSequence(table(i));nativeFill(preview.result(),expected.get(i));
                     var before=bank.packed();check(preview.current(),"actual detached source preview");
@@ -232,7 +274,8 @@ public final class StockPendingChestSequenceOwnerTest {
                     compareSlots(result,persisted,preview.result());
                     check(!persisted.children().containsKey("LootTable")&&!persisted.children().containsKey("LootTableSeed")&&!preview.current()&&!before.equals(bank.packed()),"one-time owned sequence");
                     state(bank.packed(),i,expected.get(i));check(bank.packed().equals(rngPhysical(root))&&!bank.dirty(),"physical bank not exactly acknowledged");
-                    check(initialQuest.equals(((CompoundTag)((CompoundTag)bank.packed().children().get("sequences")).children().get("minecraft:quest"))),"unrelated source changed");
+                    check(Objects.equals(initialQuest,((CompoundTag)((CompoundTag)bank.packed().children().get("sequences")).children().get("minecraft:quest"))),"unrelated source changed");
+                    if(fresh)check(bank.completionNames().size()==i+1,"first named sequence created exactly once");
                     check(world.nextScheduledOrder()-order==2L*preview.result().placed().size(),"exact per-slot attempts");
                     var queue=TICKS.read(CENTER,document(root).tag()).blocks();
                     var actualQueue=queue.stream().filter(t->t.position().y()==site(moving.get()).y()).map(ScheduledBlockTicks.Saved::position).toList();
@@ -253,6 +296,7 @@ public final class StockPendingChestSequenceOwnerTest {
         var assets=Path.of(env);var registry=PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin"));
         var loot=StockBlockLoot.load(assets.resolve("server-26.4.1.jar"),registry);var facts=StockFluidFacts.open(assets.resolve("features.gz"));
         if(args.length==3){exercise(Path.of(args[0]),Path.of(args[1]),loot,facts,0,1,Integer.parseInt(args[2]));return;}
+        if(args.length==4&&args[3].equals("fresh")){exercise(Path.of(args[0]),Path.of(args[1]),loot,facts,0,1,Integer.parseInt(args[2]),assets,false);return;}
         var expected=expected();Path scratch=Files.createTempDirectory("stock-chest-sequence");
         try{
             var root=scratch.resolve("normal");var logs=Files.createDirectories(scratch.resolve("normal-journal"));prepare(root);
@@ -281,6 +325,38 @@ public final class StockPendingChestSequenceOwnerTest {
                 }
             }
             System.out.println("twelve native named sequence fills through real physical menus; two process cuts recover both exact records");
+            var fresh=scratch.resolve("fresh");var freshLogs=Files.createDirectories(scratch.resolve("fresh-journal"));
+            freshMetadata(fresh,assets);
+            exercise(fresh,freshLogs,loot,facts,0,2,0,assets,false);
+            try(var recovered=SavedWorldStart.openWithRescueJournal(fresh,freshLogs,"world",16L<<20)){
+                var bank=recovered.prepareStockRandomSequences().values();state(bank.packed(),0,expected.get(0));state(bank.packed(),1,expected.get(1));
+                check(bank.packed().equals(rngPhysical(fresh))&&!bank.dirty(),"first created bank cold");
+            }
+            var ambiguous=scratch.resolve("ambiguous");var ambiguousLogs=Files.createDirectories(scratch.resolve("ambiguous-journal"));
+            freshMetadata(ambiguous,assets);
+            try(var abandoned=SavedWorldStart.openForStockStartup(ambiguous,null,null,0)){initializeFresh(abandoned,ambiguous,assets);}
+            check(priorRng(ambiguous)==null,"initialized historical missing bank fixture");
+            exercise(ambiguous,ambiguousLogs,loot,facts,0,0,0,null,true);
+            var interrupted=scratch.resolve("preexisting-terrain");var interruptedLogs=Files.createDirectories(scratch.resolve("preexisting-terrain-journal"));
+            freshMetadata(interrupted,assets);writeTerrain(interrupted); // not the pristine metadata-only startup cut any more
+            exercise(interrupted,interruptedLogs,loot,facts,0,0,0,assets,true);
+            for(int cut:new int[]{83,84}){
+                var world=scratch.resolve("fresh-cut-"+cut);var journal=Files.createDirectories(scratch.resolve("fresh-journal-"+cut));
+                freshMetadata(world,assets);
+                var beforeBank=SavedRandomSequences.load(42,Optional.empty());beforeBank.defaults(7,true,true);
+                var plan=loot.withSequences(()->beforeBank).previewStockChestSequence(table(0));nativeFill(plan.result(),expected.getFirst());
+                var run=new ProcessBuilder(Path.of(System.getProperty("java.home"),"bin","java").toString(),"-Xmx256m","-cp",System.getProperty("java.class.path"),
+                        StockPendingChestSequenceOwnerTest.class.getName(),world.toString(),journal.toString(),Integer.toString(cut),"fresh").inheritIO().start();
+                check(run.waitFor()==cut,"fresh physical cut failed");
+                check(priorRng(world)==null&&StockChestSequenceJournalProbe.pairs(journal)==1,"fresh bank existed before recovery");
+                try(var recovered=SavedWorldStart.openWithRescueJournal(world,journal,"world",16L<<20)){
+                    var bank=recovered.prepareStockRandomSequences().values();state(bank.packed(),0,expected.getFirst());
+                    var row=document(world).stockBlockEntityAt(site(0)).orElseThrow();compareSlots(null,row,plan.result());
+                    check(bank.packed().equals(rngPhysical(world))&&!bank.dirty()&&bank.completionNames().equals(List.of("minecraft:"+table(0).key))&&TICKS.read(CENTER,document(world).tag()).blocks().size()==2,
+                            "first absent-name paired recovery");
+                }
+            }
+            System.out.println("fresh actual initial spawn: first RNG bank created only with chest+queue frame; initialized missing and nonpristine uninitialized bank refused; two fresh process cuts recover absent name");
         }finally{try(var paths=Files.walk(scratch)){for(var f:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(f);}}
     }
 }

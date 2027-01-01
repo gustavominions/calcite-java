@@ -183,6 +183,8 @@ final class StockTerrainPeriodicCut {
         public StockWorldRescue.OrdinarySpatialCapture source(){return source;}
         void verify()throws IOException{owner.verify(run);}
         Object identity(){return run.source.region.file.key;}
+        Path physicalPath(){return run.source.region.file.path;}
+        boolean contains(ChunkPos at){return run.source.rows.stream().anyMatch(row->row.request.position().equals(at));}
     }
     final class PreparedMixed implements AutoCloseable{
         private final List<EncodedRun> encoded;

@@ -190,6 +190,28 @@ public final class StockWorldInitializer {
         return pristineSettingsImage(target);
     }
 
+    /** Exact metadata-only *current* first creation, before the actual
+     * spawn initializer or any player/terrain/saved bank. This is not a
+     * rule for old initialized worlds with an absent random_sequences.dat,
+     * nor the previous-only or damaged-level recovery route. */
+    static WorldTimeFiles.Image pristineCurrentSequenceSettings(Path target)throws IOException{
+        onlyChildren(target,Set.of("level.dat","data","session.lock"),Set.of("plugin-data"));
+        Path pluginData=target.resolve("plugin-data");
+        if(Files.exists(pluginData,NOFOLLOW_LINKS))onlyChildren(pluginData,Set.of(),Set.of());
+        var primary=WorldTimeFiles.Image.capture(target.resolve("level.dat"));
+        if(primary.bytes()==null||StockPoiPeriodicCut.Identity.capture(primary.path(),false)==null)
+            throw new IOException("fresh stock sequence requires a unique current first level");
+        var doc=WorldTimeFiles.document(primary);
+        if(!doc.name().isEmpty()||!(doc.tag() instanceof CompoundTag outer)||!outer.children().keySet().equals(Set.of("Data"))||
+                !(outer.children().get("Data") instanceof CompoundTag data)||!(data.children().get("LastPlayed") instanceof LongTag time)||
+                time.value()<0||!initialLevel(target,new BlockPos(0,0,0),false).write(time.value()).equals(data))
+            throw new IOException("fresh stock sequence requires the pristine uninitialized current level");
+        var settings=pristineSettingsImage(target);
+        if(settings.bytes()==null)throw new IOException("fresh stock sequence requires the exact persisted generation seed");
+        primary.verify();settings.verify();
+        return settings;
+    }
+
     /** D2685 / CAL-3121: the previous level is the exact metadata-only
      * first creation, not an initialized or earlier played world. Its
      * primary is absent or the already captured, structurally damaged image.

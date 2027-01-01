@@ -1508,6 +1508,122 @@ final class WorldTimeFiles {
         @Override public void close()throws IOException{if(!published)stage.close();}
     }
 
+    /** Local paired chest RNG stage. The existing canonical bank and a
+     * previously witnessed genuinely fresh absent bank have separate
+     * physical source rules, no wider ordinary saved-data admission. */
+    interface PendingChestSequenceStage extends AutoCloseable {
+        Image source();
+        Staged intent();
+        byte[] intended();
+        void verify()throws IOException;
+        Image publish()throws IOException;
+        @Override void close()throws IOException;
+    }
+    static PendingChestSequenceStage preparePendingChestSequence(Path world,Image source,CompoundTag data,
+            FreshChestSequenceSource fresh,RandomSequenceLease lease,RandomSequenceReissueWitness witness)throws IOException{
+        if(source.bytes()==null)
+            return fresh==null?null:fresh.prepare(source,data,lease,witness);
+        var candidate=OrdinaryReadySavedData.capture(RetrySavedKind.RANDOM_SEQUENCES,world,source,data,lease,witness);
+        if(candidate==null)return null;
+        var held=OrdinaryReadySavedData.prepare(candidate);
+        if(held==null)return null;
+        return new PendingChestSequenceStage(){
+            public Image source(){return candidate.source();}
+            public Staged intent(){return held.intent();}
+            public byte[] intended(){return held.intended();}
+            public void verify()throws IOException{held.verify();}
+            public Image publish()throws IOException{
+                var saved=held.publish().accept(candidate);
+                if(saved.pending()!=null)throw saved.pending().refusal(); // pair cannot become an independent retry
+                return saved.saved();
+            }
+            public void close()throws IOException{held.close();}
+        };
+    }
+
+    /** Minted only from the actual pristine initial spawn owner's exact
+     * persisted generator and missing bank before terrain/player work.
+     * Parent and generator identities persist until first publication;
+     * no cold initialized world's missing name can manufacture this cut. */
+    static final class FreshChestSequenceSource {
+        private final Image absent,generator;
+        private final RandomSequenceParents parents;
+        private final ExactRandomSequenceFile generatorIdentity;
+        private boolean consumed;
+        private FreshChestSequenceSource(Image absent,Image generator,RandomSequenceParents parents,
+                ExactRandomSequenceFile generatorIdentity){
+            this.absent=absent;this.generator=generator;this.parents=parents;this.generatorIdentity=generatorIdentity;
+        }
+        static FreshChestSequenceSource capture(Path world,Image generator)throws IOException{
+            if(!generator.path().equals(world.resolve("data/minecraft/world_gen_settings.dat"))||generator.bytes()==null)return null;
+            var parents=RandomSequenceParents.capture(world);
+            var identity=ExactRandomSequenceFile.capture(generator.path(),generator.bytes());
+            if(parents==null||identity==null||StockMapCheckpointCut.Identity.file(generator.path())==null)return null;
+            var absent=Image.capture(world.resolve(RetrySavedKind.RANDOM_SEQUENCES.key()));
+            if(absent.bytes()!=null)return null;
+            var proof=new FreshChestSequenceSource(absent,generator,parents,identity);
+            proof.verify(absent);return proof;
+        }
+        boolean ready(Image held){
+            try{verify(held);return true;}catch(IOException changed){return false;}
+        }
+        private void verify(Image held)throws IOException{
+            if(consumed||held.bytes()!=null||!held.path().equals(absent.path())||
+                    !Files.notExists(absent.path(),NOFOLLOW_LINKS))
+                throw new IOException("fresh stock sequence name is no longer absent");
+            parents.verify();generatorIdentity.verify(generator.path(),generator.bytes());
+            if(StockMapCheckpointCut.Identity.file(generator.path())==null)throw new IOException("fresh sequence generator alias");
+            absent.verify();parents.verify();
+        }
+        PendingChestSequenceStage prepare(Image held,CompoundTag data,RandomSequenceLease lease,
+                RandomSequenceReissueWitness witness)throws IOException{
+            lease.verify();if(!ready(held))return null;
+            var raw=AnvilCompression.GZIP.compress(savedDataBytes(absent,data));
+            if(raw.length>256*1024||!canonicalRetrySavedData(RetrySavedKind.RANDOM_SEQUENCES,raw))return null;
+            var stage=Stage.copyExisting(absent.path(),raw);
+            try{
+                var identity=ExactRandomSequenceFile.capture(stage.temporary(),raw);
+                if(identity==null||!identity.key().equals(stage.heldKey())||
+                        StockMapCheckpointCut.Identity.file(stage.temporary())==null){stage.close();return null;}
+                var prepared=new PendingChestSequenceStage(){
+                    private boolean moved;
+                    public Image source(){return held;}
+                    public Staged intent(){return new Staged(absent.path(),stage.temporary());}
+                    public byte[] intended(){return raw.clone();}
+                    public void verify()throws IOException{
+                        if(moved)throw new IOException("fresh stock sequence stage already moved");
+                        lease.verify();FreshChestSequenceSource.this.verify(held);identity.verify(stage.temporary(),raw);
+                        if(StockMapCheckpointCut.Identity.file(stage.temporary())==null)
+                            throw new IOException("fresh stock sequence stage aliased");
+                    }
+                    public Image publish()throws IOException{
+                        verify();
+                        if(witness!=null)witness.beforeMove(1,stage.temporary(),stage.target(),raw.clone());
+                        verify();
+                        // The exact absent name is held by the original
+                        // exclusive owner. No REPLACE_EXISTING or retry of
+                        // a possibly now-visible new file.
+                        Files.move(stage.temporary(),stage.target(),StandardCopyOption.ATOMIC_MOVE);
+                        moved=true;verifyMovedRandomSequence(stage,identity,raw,parents,lease);
+                        generatorIdentity.verify(generator.path(),generator.bytes());
+                        if(witness!=null)witness.beforeDirectorySync(1,stage.temporary(),stage.target(),raw.clone());
+                        RescueFilesystem.syncDirectory(stage.target().getParent());
+                        verifyMovedRandomSequence(stage,identity,raw,parents,lease);
+                        generatorIdentity.verify(generator.path(),generator.bytes());
+                        if(StockMapCheckpointCut.Identity.file(stage.target())==null)
+                            throw new IOException("fresh stock sequence published identity aliased");
+                        consumed=true;
+                        return new Image(stage.target(),raw,SavedWorldWritePlan.digest(raw));
+                    }
+                    public void close()throws IOException{stage.close();}
+                };
+                prepared.verify();return prepared;
+            }catch(IOException|RuntimeException failure){
+                try{stage.close();}catch(IOException close){failure.addSuppressed(close);}throw failure;
+            }
+        }
+    }
+
     /** A later ordinary tick may retry only the previously proven single
      * file. Journal verification is performed by the journal owner before
      * calling this method; a newer state gets a fresh record before move. */

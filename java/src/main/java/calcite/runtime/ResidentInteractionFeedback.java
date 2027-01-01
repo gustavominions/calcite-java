@@ -10,8 +10,17 @@ import java.util.ArrayList;
 import java.util.function.LongSupplier;
 
 /** Ordered interaction packets with their own native level audiences. */
-record ResidentInteractionFeedback(List<Effect> effects) {
-    ResidentInteractionFeedback {effects=List.copyOf(effects);}
+record ResidentInteractionFeedback(List<Effect> effects,LiveItemEntities.MooshroomPublication mooshroom,List<byte[]> actorAfter) {
+    ResidentInteractionFeedback(List<Effect> effects){this(effects,null,List.of());}
+    ResidentInteractionFeedback {effects=List.copyOf(effects);actorAfter=List.copyOf(actorAfter);}
+    ResidentInteractionFeedback withMooshroom(LiveItemEntities.MooshroomPublication publication){
+        if(mooshroom!=null||publication==null)throw new IllegalStateException("mooshroom publication changed");
+        return new ResidentInteractionFeedback(effects,publication,List.of());
+    }
+    ResidentInteractionFeedback afterShearWear(byte[] packet){
+        if(mooshroom==null||!actorAfter.isEmpty())throw new IllegalStateException("mooshroom wear publication changed");
+        return new ResidentInteractionFeedback(effects,mooshroom,List.of(packet));
+    }
     record Effect(Vec3 at,double radius,boolean centered,boolean includeActor,byte[] packet){
         boolean reaches(Vec3 viewer,boolean actor,boolean inLevel){
             if((actor&&!includeActor)||(centered&&!inLevel))return false;

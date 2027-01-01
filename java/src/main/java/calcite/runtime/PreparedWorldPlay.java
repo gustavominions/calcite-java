@@ -282,6 +282,24 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var packets=pairStockSnowballPackets(source,shot);
         if(!packets.isEmpty())play.emitPreparedPeer(packets);
     }
+    /** One phase of an actual same-realm conversion. Use this viewer's
+     * normal sent/listed chunks and existing trackers, never another peer's
+     * visibility or the acting peer's tracking authority. */
+    void presentMooshroomConversion(PeerState source,LiveItemEntities.MooshroomPublication receipt,int phase)throws IOException{
+        bindOwner();var viewer=peerState().orElse(null);
+        if(viewer==null||!entityInLevel()||!viewer.dimension().equals(source.dimension())||ticketWorld==null||ticketLevel==null)return;
+        var items=ticketWorld.liveItems(viewer.dimension()).orElse(null);
+        if(items==null)return;
+        List<byte[]> packets=List.of();int drops=receipt.drops().size();
+        if(phase>=0&&phase<drops&&itemTracker!=null)
+            packets=itemTracker.pairMooshroomDrop(items,receipt,phase,viewer.motion().position(),play.preparedViewRadius(),
+                    play::preparedViewContains,ticketLevel::entitiesListed);
+        else if(phase==drops&&residentMobTracker!=null)
+            packets=residentMobTracker.pairConvertedMooshroom(items,receipt,viewer.motion().position(),play.preparedViewRadius(),
+                    play::preparedViewContains,ticketLevel::entitiesListed);
+        else if(phase==drops+1&&residentMobTracker!=null)packets=residentMobTracker.removeConvertedMooshroom(items,receipt);
+        if(!packets.isEmpty())sendPeer(packets);
+    }
     private java.util.function.BiConsumer<PeerState,LiveFireworks.View> peerStockRocket;
     void withCohortStockRocket(java.util.function.BiConsumer<PeerState,LiveFireworks.View> audience){
         if(peerUsed.get()||peerStockRocket!=null)throw new IllegalStateException("stock ground rocket audience already bound");
@@ -3043,7 +3061,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if(target.type().equals("minecraft:mooshroom")&&item.equals("minecraft:shears")){
             var feedback=items.shearMooshroom(target,ticketWorld.blockLoot().orElse(null));
             if(feedback==null)return null;
-            if(!creative&&stockInventory.wearInHand(hand,stack,1))play.emitPreparedPeer(List.of(stockInventory.contentPacket()));
+            if(!creative&&stockInventory.wearInHand(hand,stack,1))feedback=feedback.afterShearWear(stockInventory.contentPacket());
             return feedback;
         }
         if(target.type().equals("minecraft:sheep")&&item.equals("minecraft:shears")){

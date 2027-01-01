@@ -33,6 +33,37 @@ final class LiveResidentMobTracker {
         if(hit.afterHealth()<=0)primaryDeath.add(t.uuid());
         return true;
     }
+    /** Mob.made -> converted_from retains the fresh head yaw and only
+     * its nondefault synchronized values, exactly in the native bundle. */
+    List<byte[]> pairConvertedMooshroom(LiveItemEntities owner,LiveItemEntities.MooshroomPublication receipt,
+            Vec3 viewer,int radius,Predicate<ChunkPos> sent,Predicate<ChunkPos> listed)throws IOException{
+        if(!owner.currentMooshroomPublication(receipt))return List.of();
+        var cow=receipt.cow();var p=cow.position();var col=ChunkPos.containing(p.x(),p.z());
+        if(known.containsKey(cow.uuid())||!LiveResidentMobs.trackingType(cow.type()).visible(p,viewer,radius)
+                ||!sent.test(col)||!listed.test(col))return List.of();
+        var presentation=cow.presentation();var fields=new ArrayList<PlayEntityMetadata.Field>(8);
+        if(presentation.name()!=null)fields.add(name(cow));
+        if(presentation.visible())fields.add(new PlayEntityMetadata.Field(3,new PlayEntityMetadata.Flag(true)));
+        if(presentation.silent())fields.add(new PlayEntityMetadata.Field(4,new PlayEntityMetadata.Flag(true)));
+        if(cow.noGravity())fields.add(new PlayEntityMetadata.Field(PlayEntityMetadata.NO_GRAVITY_SLOT,new PlayEntityMetadata.Flag(true)));
+        fields.add(new PlayEntityMetadata.Field(9,new PlayEntityMetadata.Decimal(cow.health())));
+        if(cow.flags()!=0)fields.add(new PlayEntityMetadata.Field(15,new PlayEntityMetadata.Tiny(cow.flags())));
+        var bundle=PlayEntityPackets.write(new PlayEntityPackets.Bundle());
+        var packets=List.of(bundle,PlayEntityPackets.write(new PlayEntityPackets.Spawn(cow.entity(),cow.uuid(),
+                StatisticRegistry.VANILLA_26_4_1.entityTypeId(cow.type()),vec(p),vec(cow.velocity()),
+                nativeAngle(cow.pitch()),nativeAngle(cow.yaw()),nativeAngle(cow.headYaw()),0)),
+                PlayEntityMetadata.write(new PlayEntityMetadata.Update(cow.entity(),fields)),bundle);
+        known.put(cow.uuid(),new Seen(cow,cow.velocity(),cow.equipment()));return packets;
+    }
+    List<byte[]> removeConvertedMooshroom(LiveItemEntities owner,LiveItemEntities.MooshroomPublication receipt)throws IOException{
+        if(!owner.currentMooshroomPublication(receipt))return List.of();
+        var removed=receipt.removed();var old=known.get(removed.uuid());
+        if(old==null||old.view().entity()!=removed.entity()||!old.view().type().equals("minecraft:mooshroom"))return List.of();
+        var packet=PlayEntityPackets.write(new PlayEntityPackets.Remove(List.of(removed.entity())));
+        known.remove(removed.uuid());primaryWhole.remove(removed.uuid());primaryDeath.remove(removed.uuid());
+        return List.of(packet);
+    }
+    private static byte nativeAngle(float degrees){return (byte)Math.floor(degrees*256F/360F);}
     List<byte[]> refresh(LiveItemEntities owner,Vec3 viewer,int radius,Predicate<ChunkPos> sent)throws IOException{
         return update(owner.mobViews(viewer,radius,sent),owner.mobDeaths(),viewer);
     }

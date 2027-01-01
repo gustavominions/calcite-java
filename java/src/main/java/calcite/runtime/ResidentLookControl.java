@@ -8,7 +8,9 @@ final class ResidentLookControl {
     private Vec3 target;
     private double targetY;
     private int cooldown,stableTime;
-    ResidentLookControl(float yaw){head=body=yaw;}
+    ResidentLookControl(float yaw){this(yaw,yaw);}
+    ResidentLookControl(float head,float body){this.head=head;this.body=body;}
+    float bodyYaw(){return body;}
     float head(){return head;}
     void at(Vec3 feet,float eyes,float speed){at(feet,eyes,speed,40F);}
     void at(Vec3 feet,float eyes,float speed,float maxPitch){

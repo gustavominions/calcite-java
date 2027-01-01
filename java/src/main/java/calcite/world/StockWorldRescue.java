@@ -904,14 +904,14 @@ final class StockWorldRescue implements AutoCloseable {
      * inline terrain/queue row and the exact forced named RNG stage in
      * the same recoverable frame. No general mixed or guest family. */
     synchronized boolean ordinaryPendingChestSequence(String folder,ChunkPos pos,NbtCodec.CompoundTag root,
-            byte[] terrain,WorldTimeFiles.OrdinaryReadySavedData rng,long savedTick,long acceptedGeneration,
+            byte[] terrain,WorldTimeFiles.PendingChestSequenceStage rng,long savedTick,long acceptedGeneration,
             Runnable beforeAppend)throws IOException{
         if(!java.util.Set.of("dimensions/minecraft/overworld","dimensions/minecraft/the_nether",
                 "dimensions/minecraft/the_end").contains(folder)||terrain.length==0||
                 (terrain.length+5L+AnvilRegionFile.SECTOR_BYTES-1)/AnvilRegionFile.SECTOR_BYTES>=256||
-                savedTick!=tick||acceptedGeneration!=generation||rng.kind()!=WorldTimeFiles.RetrySavedKind.RANDOM_SEQUENCES)
+                savedTick!=tick||acceptedGeneration!=generation)
             throw new IOException("foreign stock pending chest sequence frame");
-        var intent=rng.intent();var key=rng.kind().key();
+        var intent=rng.intent();var key=WorldTimeFiles.RetrySavedKind.RANDOM_SEQUENCES.key();
         if(!intent.target().equals(world.resolve(key))||intent.temporary().equals(intent.target())||
                 !intent.temporary().getParent().equals(intent.target().getParent()))
             throw new IOException("stock pending chest sequence physical target differs");

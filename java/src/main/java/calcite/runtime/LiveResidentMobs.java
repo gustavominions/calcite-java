@@ -1765,14 +1765,21 @@ final class LiveResidentMobs {
         if(!StockMooshroomShear.ordinary(row.children()))return null;
         return new MooshroomConversion(target,row,m.mushroomType,(float)m.height());
     }
-    boolean convertMooshroom(MooshroomConversion cut,NaturalMob identity,Runnable addMushrooms)throws IOException{
-        if(!Objects.equals(cut,mooshroomConversion(cut.target()))||!identity.type().equals("minecraft:cow")||identity.birth()==null)return false;
+    View convertMooshroom(MooshroomConversion cut,NaturalMob identity,Runnable addMushrooms)throws IOException{
+        if(!Objects.equals(cut,mooshroomConversion(cut.target()))||!identity.type().equals("minecraft:cow")||identity.birth()==null)return null;
         var old=mobs.get(cut.target().uuid());
         var row=StockMooshroomShear.cow(cut.source(),identity.uuid());
         var cow=new Mob(identity.entity(),identity.uuid(),identity.type(),type(identity.type()),row,old.pos,old.velocity,10,0,identity.birth());
         cow.rotation(old.yaw,old.pitch);cow.ground=old.ground;
-        if(!teams.finishSplit(old.uuid,List.of(cow.uuid)))return false;
-        addMushrooms.run();add(cow);remove(old);dirty.add(old.column());return true;
+        // Native snap_to changes body position/yaw/pitch but not the fresh
+        // constructor head yaw. converted_from carries its old body rot.
+        cow.look=new ResidentLookControl(identity.birth().constructorYaw(),old.look==null?old.yaw:old.look.bodyYaw());
+        if(!teams.finishSplit(old.uuid,List.of(cow.uuid)))return null;
+        addMushrooms.run();add(cow);remove(old);dirty.add(old.column());return cow.view();
+    }
+    boolean currentConvertedCow(View cow){
+        var current=mobs.get(cow.uuid());
+        return current!=null&&current.name.equals("minecraft:cow")&&cow.equals(current.view());
     }
     boolean ordinaryMushroomStew(Target target){
         var mob=mobs.get(target.uuid());

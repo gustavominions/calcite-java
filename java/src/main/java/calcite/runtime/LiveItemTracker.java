@@ -46,6 +46,21 @@ public final class LiveItemTracker {
         return refresh(items.visibleViews(viewer,range,sent),items.pickups(),viewer,sent,ownMenuChanges,true);
     }
 
+    /** Native new ItemEntity pairings immediately after one accepted
+     * mooshroom conversion. Ordinary periodic pairing is unchanged. */
+    List<byte[]> pairMooshroomDrop(LiveItemEntities owner,LiveItemEntities.MooshroomPublication receipt,int index,
+            Vec3 viewer,int viewChunks,Predicate<ChunkPos> sent,Predicate<ChunkPos> listed)throws IOException{
+        check();
+        if(!owner.currentMooshroomPublication(receipt)||index<0||index>=receipt.drops().size())return List.of();
+        var item=receipt.drops().get(index);var p=item.position();double dx=p.x()-viewer.x(),dz=p.z()-viewer.z();
+        double reach=Math.min(range,Math.max(0,viewChunks)*16D);var col=ChunkPos.containing(p.x(),p.z());
+        if(known.containsKey(item.uuid())||dx*dx+dz*dz>reach*reach||!sent.test(col)||!listed.test(col))return List.of();
+        var bundle=PlayEntityPackets.write(new PlayEntityPackets.Bundle());
+        var packets=List.of(bundle,PlayEntityPackets.write(new PlayEntityPackets.Spawn(item.entity(),item.uuid(),type,
+                vec(p),vec(item.velocity()),(byte)0,(byte)Math.floor(item.yaw()*256F/360F),(byte)0,0)),
+                PlayItemEntityPackets.metadata(item.entity(),item.trackedStack(),item.noGravity()),bundle);
+        known.put(item.uuid(),item);return packets;
+    }
     private List<byte[]> refresh(List<LiveItemEntities.View> items,List<LiveItemEntities.Pickup> pickups,
             Vec3 viewer,Predicate<ChunkPos> sent,Map<Long,List<byte[]>> ownMenuChanges,boolean filtered)throws IOException{
         check();

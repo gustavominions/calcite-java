@@ -1351,17 +1351,34 @@ public final class PreparedCohortService {
                                                 owner.attackResident(request.entity());
                                             else {
                                                 var feedback=owner.interactResident(request.entity(),request.hand());
-                                                if(feedback!=null)for(var effect:feedback.effects()){
-                                                    // Native send_level_events_with sends the acting player
-                                                    // first and then the other viewers for each effect.
-                                                    if(effect.reaches(source.motion().position(),true,owner.entityInLevel()))
-                                                        owner.sendPeer(List.of(effect.packet()));
-                                                    for(var viewingSlot:gates.snapshot()){
-                                                        if(viewingSlot.owner==null||viewingSlot.closed||viewingSlot.owner==owner)continue;
-                                                        var peer=viewingSlot.owner.peerState().orElse(null);
-                                                        if(peer!=null&&peer.dimension().equals(source.dimension())
-                                                                &&effect.reaches(peer.motion().position(),false,viewingSlot.owner.entityInLevel()))
-                                                            viewingSlot.owner.sendPeer(List.of(effect.packet()));
+                                                if(feedback!=null){
+                                                    for(var effect:feedback.effects()){
+                                                        // Native send_level_events_with sends the acting player
+                                                        // first and then the other viewers for each effect.
+                                                        if(effect.reaches(source.motion().position(),true,owner.entityInLevel()))
+                                                            owner.sendPeer(List.of(effect.packet()));
+                                                        for(var viewingSlot:gates.snapshot()){
+                                                            if(viewingSlot.owner==null||viewingSlot.closed||viewingSlot.owner==owner)continue;
+                                                            var peer=viewingSlot.owner.peerState().orElse(null);
+                                                            if(peer!=null&&peer.dimension().equals(source.dimension())
+                                                                    &&effect.reaches(peer.motion().position(),false,viewingSlot.owner.entityInLevel()))
+                                                                viewingSlot.owner.sendPeer(List.of(effect.packet()));
+                                                        }
+                                                    }
+                                                    var conversion=feedback.mooshroom();
+                                                    if(conversion!=null){
+                                                        // Native add_item and add_mob send each entity to
+                                                        // the other current peers, then the lent acting peer.
+                                                        // The removal of its old pairing is last.
+                                                        for(int phase=0;phase<=conversion.drops().size()+1;phase++){
+                                                            for(var viewingSlot:gates.snapshot()){
+                                                                var viewer=viewingSlot.owner;
+                                                                if(viewer!=null&&viewer!=owner&&!viewingSlot.closed&&!viewingSlot.finished)
+                                                                    viewer.presentMooshroomConversion(source,conversion,phase);
+                                                            }
+                                                            owner.presentMooshroomConversion(source,conversion,phase);
+                                                        }
+                                                        if(!feedback.actorAfter().isEmpty())owner.sendPeer(feedback.actorAfter());
                                                     }
                                                 }
                                             }

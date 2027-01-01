@@ -20,10 +20,18 @@ final class StockPoiUpdates {
     }
     private record Change(Pos pos,int before,int after) {}
     private record RecordKey(int x,int y,int z,String type) {}
-    record Plan(Path directory,ChunkPos pos,byte[] before,byte[] after,boolean ordinaryCheckpoint,boolean ordinaryAddition) {
-        Plan(Path directory,ChunkPos pos,byte[] before,byte[] after){this(directory,pos,before,after,false,false);}
+    record Plan(Path directory,ChunkPos pos,byte[] before,byte[] after,boolean ordinaryCheckpoint,boolean ordinaryAddition,
+            StockActivePoiTerrainCut.Source activeTerrain) {
+        Plan(Path directory,ChunkPos pos,byte[] before,byte[] after){this(directory,pos,before,after,false,false,null);}
         Plan(Path directory,ChunkPos pos,byte[] before,byte[] after,boolean ordinaryCheckpoint){
-            this(directory,pos,before,after,ordinaryCheckpoint,false);
+            this(directory,pos,before,after,ordinaryCheckpoint,false,null);
+        }
+        Plan(Path directory,ChunkPos pos,byte[] before,byte[] after,boolean ordinaryCheckpoint,boolean ordinaryAddition){
+            this(directory,pos,before,after,ordinaryCheckpoint,ordinaryAddition,null);
+        }
+        Plan bindActiveTerrain(StockActivePoiTerrainCut.Source source){
+            if(!ordinaryCheckpoint||ordinaryAddition||activeTerrain!=null||source==null||!source.at.equals(pos))return this;
+            return new Plan(directory,pos,before,after,ordinaryCheckpoint,ordinaryAddition,source);
         }
         void write(int timestamp,Runnable beginWrite)throws IOException {
             if(java.nio.file.Files.notExists(directory.resolve(pos.regionFilename()),java.nio.file.LinkOption.NOFOLLOW_LINKS))

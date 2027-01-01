@@ -3022,6 +3022,26 @@ public final class LiveItemEntities {
                 PlaySoundPackets.Position.fromBlocks(at.x(),at.y(),at.z()),1,pitch,seeds.getAsLong()).encode();
         return new ResidentSound(at,packet);
     }
+    /** Owner-only receipt of one actual completed ordinary conversion, in
+     * native publication order. No detached caller can construct a receipt. */
+    static final class MooshroomPublication {
+        private final LiveItemEntities source;
+        private final LiveResidentMobs.Target removed;
+        private final List<View> drops;
+        private final LiveResidentMobs.View cow;
+        private MooshroomPublication(LiveItemEntities source,LiveResidentMobs.Target removed,List<View> drops,LiveResidentMobs.View cow){
+            this.source=source;this.removed=removed;this.drops=List.copyOf(drops);this.cow=cow;
+        }
+        LiveResidentMobs.Target removed(){return removed;}
+        List<View> drops(){return drops;}
+        LiveResidentMobs.View cow(){return cow;}
+    }
+    boolean currentMooshroomPublication(MooshroomPublication cut){
+        check();
+        if(cut==null||cut.source!=this||mobs.entityId(cut.removed.uuid())>=0||!mobs.currentConvertedCow(cut.cow))return false;
+        for(var drop:cut.drops){var item=items.get(drop.uuid());if(item==null||!drop.equals(view(item)))return false;}
+        return true;
+    }
     ResidentInteractionFeedback shearMooshroom(LiveResidentMobs.Target target,StockBlockLoot loot)throws IOException{
         check();
         if(loot==null||!loot.stockMooshroomShearingReady()||!nativeSavedRootSource()||preparedResidents!=null)return null;
@@ -3050,9 +3070,10 @@ public final class LiveItemEntities {
         var sound=residentSound(target,"minecraft:entity.mooshroom.shear",residentInteractionSoundSeeds);
         var feedback=ResidentInteractionFeedback.mooshroomShear(sound,at,cut.height());
         var staged=new BlockDrops(col,drops);
-        if(!mobs.convertMooshroom(cut,cow,staged::commit))throw new IOException("mooshroom conversion owner changed");
+        var converted=mobs.convertMooshroom(cut,cow,staged::commit);
+        if(converted==null)throw new IOException("mooshroom conversion owner changed");
         pendingTransfers=true;
-        return feedback;
+        return feedback.withMooshroom(new MooshroomPublication(this,target,drops.stream().map(this::view).toList(),converted));
     }
     ResidentSound shearSheep(LiveResidentMobs.Target target)throws IOException{
         return shearSheep(target,null);

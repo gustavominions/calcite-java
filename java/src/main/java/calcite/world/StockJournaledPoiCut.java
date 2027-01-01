@@ -102,6 +102,7 @@ final class StockJournaledPoiCut {
     }
 
     @FunctionalInterface interface Accepted {void accept(List<StockPoiUpdates.Plan> plans)throws IOException;}
+    @FunctionalInterface interface TerrainCheck {void verify(List<StockPoiUpdates.Plan> plans)throws IOException;}
     static final class Prepared implements AutoCloseable{
         private final Held held;
         private final Ready ready;
@@ -113,14 +114,21 @@ final class StockJournaledPoiCut {
         Ready ready(){return ready;}
         int publish(StockWorldRescue.OrdinarySpatialReceipt receipt,int timestamp,
                 SavedWorldStart.OrdinaryRegionFenceWitness witness,Accepted accepted)throws IOException{
+            return publish(receipt,timestamp,witness,accepted,null);
+        }
+        int publish(StockWorldRescue.OrdinarySpatialReceipt receipt,int timestamp,
+                SavedWorldStart.OrdinaryRegionFenceWitness witness,Accepted accepted,TerrainCheck terrain)throws IOException{
             if(used)throw new IOException("ordinary POI physical cut already used");
             used=true;receipt.require(ready);
             held.published=true;
             for(var region:held.regions){
                 if(region.rows.isEmpty())continue;
                 held.verifyParents();region.verifySources();
+                var plans=terrain==null?null:region.rows.stream().map(Source::plan).toList();
+                if(terrain!=null)terrain.verify(plans);
                 witness.observe(SavedWorldStart.OrdinaryRegionFencePhase.JOURNALED,region.file);
                 if(accepted!=null){held.verifyParents();region.verifySources();}
+                if(terrain!=null)terrain.verify(plans);
                 region.file.writePreflightBatch(region.bodies(),AnvilCompression.DEFLATE,timestamp);
                 witness.observe(SavedWorldStart.OrdinaryRegionFencePhase.WRITTEN,region.file);
                 region.file.force();
@@ -138,6 +146,7 @@ final class StockJournaledPoiCut {
                     }
                     region.close();held.verifyParents();region.identity.verify();
                     if(region.rows.stream().anyMatch(row->!row.unchanged()))throw new IOException("mixed POI live plan bytes changed");
+                    if(terrain!=null)terrain.verify(plans);
                     accepted.accept(region.rows.stream().map(Source::plan).toList());
                 }
             }
