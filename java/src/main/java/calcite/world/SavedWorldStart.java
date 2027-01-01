@@ -3793,19 +3793,57 @@ requireKnownSave();
                     }
                 });
             }
+            private boolean retainedSectionScope(StockWorldGeneration stock,ChunkPos at){
+                return dimension.equals(OVERWORLD)&&realm.type().equals(OVERWORLD)&&unkeyed&&rescue==null&&
+                        !savedStructures&&noiseGenerator&&expectedSettings.equals(stock.settings())&&
+                        !lock.isShared()&&!editableContinuity&&!declaredRegistryPresent&&declaredBlockStorage==null&&
+                        managedRuntime==null&&managedPlayerSource==null&&managedProviderQueue==null&&
+                        ticks.isStockOwner()&&feed.usesVanillaRegistries()&&
+                        dataPacks.enabled().equals(List.of("vanilla"))&&!dataPacks.hasWorldChanges()&&!pendingPois.containsKey(at);
+            }
             @Override public boolean proveRetainedSectionSource(StockWorldGeneration stock,
-                    StockWorldGeneration.DetachedRetained receipt)throws IOException{
+                    StockWorldGeneration.RetainedSource receipt)throws IOException{
                 var at=receipt.retainedPosition();
                 return ordinaryRegionRead(dimension,at,()->{
                     synchronized(SavedWorldStart.this){
                         check();
-                        if(!dimension.equals(OVERWORLD)||!realm.type().equals(OVERWORLD)||!unkeyed||rescue!=null||
-                                savedStructures||!noiseGenerator||!expectedSettings.equals(stock.settings())||
-                                lock.isShared()||editableContinuity||declaredRegistryPresent||declaredBlockStorage!=null||
-                                managedRuntime!=null||managedPlayerSource!=null||managedProviderQueue!=null||
-                                !ticks.isStockOwner()||!feed.usesVanillaRegistries()||
-                                !dataPacks.enabled().equals(List.of("vanilla"))||dataPacks.hasWorldChanges()||pendingPois.containsKey(at))return false;
-                        return receipt.matchesPhysical(readTerrain(at).orElse(null));
+                        return retainedSectionScope(stock,at)&&receipt.matchesPhysical(readTerrain(at).orElse(null));
+                    }
+                });
+            }
+            /** The single-retained source must actually be the only occupied
+             * terrain in the existing cold look radius. Presence is observed
+             * under the physical region span, not inferred from the supplied
+             * detached READ or the cached legacy-neighbor index. */
+            @Override public boolean proveRetainedStreamCut(StockWorldGeneration stock,
+                    StockWorldGeneration.RetainedStream stream)throws IOException{
+                var center=stream.center();var retained=stream.retainedPosition();
+                int limit=30_000_000>>4;
+                int x0=Math.max(-limit,center.x()-16),x1=Math.min(limit-1,center.x()+16);
+                int z0=Math.max(-limit,center.z()-16),z1=Math.min(limit-1,center.z()+16);
+                var scope=new StockRegionInbox.RegionSpan(dimension,x0>>5,x1>>5,z0>>5,z1>>5);
+                return ordinaryRegionRead(scope,()->{
+                    synchronized(SavedWorldStart.this){
+                        check();
+                        if(!retainedSectionScope(stock,retained)||!stream.belongsTo(stock)||
+                                retained.x()<x0||retained.x()>x1||retained.z()<z0||retained.z()>z1||
+                                center.equals(retained))return false;
+                        boolean found=false;
+                        for(int rx=x0>>5;rx<=x1>>5;rx++)for(int rz=z0>>5;rz<=z1>>5;rz++){
+                            awaitTerrainScope(new StockRegionInbox.Region(dimension,rx,rz));
+                            try(var file=AnvilRegionFile.openReadOnly(region,rx,rz)){
+                                if(!file.diagnostics().isEmpty())return false;
+                                var presence=file.presenceWords();
+                                for(int word=0;word<presence.length;word++)for(long bits=presence[word];bits!=0;bits&=bits-1){
+                                    int slot=(word<<6)+Long.numberOfTrailingZeros(bits);
+                                    int x=(rx<<5)+(slot&31),z=(rz<<5)+(slot>>>5);
+                                    if(x<x0||x>x1||z<z0||z>z1)continue;
+                                    if(found||x!=retained.x()||z!=retained.z()||!stream.matchesPhysical(file.read(retained).orElse(null)))return false;
+                                    found=true;
+                                }
+                            }catch(java.nio.file.NoSuchFileException absent){/* genuinely absent region */}
+                        }
+                        return found;
                     }
                 });
             }

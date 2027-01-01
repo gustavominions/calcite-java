@@ -303,11 +303,30 @@ public final class LiveChunkLighting {
     public static Optional<GeneratedSectionPlan> prepareGeneratedSections(LoadedChunk held,
             StockWorldGeneration.DetachedRetained receipt)throws java.io.IOException{
         if(held==null||!receipt.matchesSource(held.originalDocument()))return Optional.empty();
+        return prepareGeneratedSections(held,receipt.edits(),held.originalDocument(),0);
+    }
+    /** Subsequent actual Done.Decorated receipts may continue only the
+     * same caller-proved live document/version chain, or the exact original
+     * pending arrival. An intervening ordinary mutation is not this source. */
+    public static Optional<GeneratedSectionPlan> prepareGeneratedSections(LoadedChunk held,
+            StockWorldGeneration.RetainedStream stream,List<StockWorldGeneration.RetainedDecorationCompletion> completions,
+            ChunkNbtDocument expected,long version)throws java.io.IOException{
+        if(held==null||!held.position().equals(stream.retainedPosition())||expected==null||version<0||
+                version==0&&!stream.matchesSource(expected))return Optional.empty();
+        var turns=new ArrayList<StockWorldGeneration.RetainedDecorationSets>(completions.size());int previous=0;
+        for(var event:completions){
+            if(event.stream()!=stream||event.ordinal()<=previous)return Optional.empty();
+            previous=event.ordinal();turns.add(event.decoration());
+        }
+        return prepareGeneratedSections(held,turns,expected,version);
+    }
+    private static Optional<GeneratedSectionPlan> prepareGeneratedSections(LoadedChunk held,
+            List<StockWorldGeneration.RetainedDecorationSets> edits,ChunkNbtDocument expected,long version){
         var w=held.world();var facts=ChunkProperties.vanilla26_4_1();var lights=LightStates.vanilla26_4_1();
         var overlay=new HashMap<BlockPos,Integer>();
         var ordered=new ArrayList<StockWorldGeneration.RetainedSectionSet>();
-        if(w.minY()!=-64||w.sectionCount()!=24||w.blockVersion()!=0)return Optional.empty();
-        for(var turn:receipt.edits())for(var set:turn.sets()){
+        if(w.minY()!=-64||w.sectionCount()!=24||w.blockVersion()!=version||held.originalDocument()!=expected)return Optional.empty();
+        for(var turn:edits)for(var set:turn.sets()){
             var pos=new BlockPos(set.x(),set.y(),set.z());int state=set.state();
             if(!pos.chunk().equals(held.position())||pos.y()<w.minY()||pos.y()>=w.maxYExclusive()
                     ||state<0||state>=lights.stateCount()||held.entityPositions().contains(pos)||ordered.size()>=65536)

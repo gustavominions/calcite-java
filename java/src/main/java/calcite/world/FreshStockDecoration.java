@@ -124,6 +124,8 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private boolean liveNativeBiomeSchedule,liveNativeStarts;
     private Map<Integer,List<ChunkPos>> nativeBiomeRelease=Map.of();
     private final List<StockWorldGeneration.RetainedDecorationSets> retainedChanges=new ArrayList<>();
+    private boolean retainedStreaming;
+    private StockWorldGeneration.RetainedDecorationSets retainedCompleted;
     private Map<ChunkPos,RetainedStockWhole> retainedReads=Map.of();
     private final Map<ChunkPos,List<RuntimePalette>> readReady=new HashMap<>();
     private int nativeBiomeNext,nativeBiomeBlocks,nativeStartBlocks;
@@ -206,6 +208,19 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         cohort.liveNativeBiomeSchedule=true;
         cohort.skipEmptyNativeMarkers();
         return cohort;
+    }
+
+    void streamRetainedDecorations(){
+        if(retainedReads.isEmpty()||retainedStreaming||terrainNext!=0||!retainedChanges.isEmpty()||!readReady.isEmpty())
+            throw new IllegalStateException("retained streaming requires the untouched read schedule");
+        retainedStreaming=true;
+    }
+    StockWorldGeneration.RetainedDecorationSets takeRetainedDecorationCompletion(){
+        var complete=retainedCompleted;retainedCompleted=null;return complete;
+    }
+    Optional<Map<ChunkPos,Column>> takeStreamedRetainedColumns(){
+        if(!retainedStreaming||retainedCompleted!=null||!retainedChanges.isEmpty())return Optional.empty();
+        return take(false,null).map(columns->{readReady.clear();return columns;});
     }
 
     /** The caller already holds these physical FULL inputs, outside the final
@@ -868,6 +883,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     /** Execute one job. A failed job permanently closes this cohort because it may have written blocks. */
     public boolean advance() {
         if(failed||taken) return false;
+        if(retainedCompleted!=null)throw new IllegalStateException("unhanded retained decoration completion");
         try {
             if(roomRings!=null&&roomRings.pending()){roomRings.advance();return true;}
             var nativeJob=nextNativeBiomeJob();
@@ -1002,9 +1018,16 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 if(saved.isEmpty()&&!sharedFresh&&!positiveGap&&!strictFullHalo)
                     decorator.decorateFresh(region,pos.x(),pos.z(),seed,localQuarts,stepOwner);
                 else decorator.decorateRetained(region,pos.x(),pos.z(),seed,localQuarts,stepOwner);
-                if(gathered!=null&&!gathered.isEmpty())retainedChanges.add(new StockWorldGeneration.RetainedDecorationSets(pos,gathered));
                 decorationNext++;
                 if(nativeJob!=null)nativeBiomeStepDone();
+                if(gathered!=null&&(retainedStreaming||!gathered.isEmpty())){
+                    var done=new StockWorldGeneration.RetainedDecorationSets(pos,gathered);
+                    // The actual completed DECORATE, not nextDecoration()
+                    // or a terminal FINISH observation. Empty rows retain
+                    // their place in the native worker completion order.
+                    if(retainedStreaming)retainedCompleted=done;
+                    else if(!gathered.isEmpty())retainedChanges.add(done);
+                }
                 return true;
             }
             return false;
@@ -1047,7 +1070,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         return take(false,null);
     }
     Optional<StockWorldGeneration.DetachedRetained> takeRetained(){
-        if(retainedReads.isEmpty())return Optional.empty();
+        if(retainedReads.isEmpty()||retainedStreaming)return Optional.empty();
         return take(false,null).map(columns->{
             var source=retainedReads.values().iterator().next().doc;
             var result=new StockWorldGeneration.DetachedRetained(ordinarySource,source,columns,retainedChanges);

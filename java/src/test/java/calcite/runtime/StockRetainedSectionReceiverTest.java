@@ -49,8 +49,7 @@ public final class StockRetainedSectionReceiverTest {
     static String sha(byte[] b)throws Exception{
         return HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(b));
     }
-    // Exact native packet terrain/light projection, excluding the independent
-    // pre-existing chest/spawner wire ordering issue. No BE is changed here.
+    // Keep the independent exact terrain/light witness alongside full packet parity.
     static String sectionPacket(ChunkPacket p)throws Exception{
         return sha(new ChunkPacket(p.position(),p.heightmaps(),p.sections(),List.of(),p.light()).encode());
     }
@@ -114,6 +113,7 @@ public final class StockRetainedSectionReceiverTest {
             need(Arrays.equals(disk(root),original)&&Files.getLastModifiedTime(path).equals(beforeStamp),"eager physical neighbor write");
             var full=chunks.full(OLD).orElseThrow();
             need(sectionPacket(full.packet()).equals("41cd614c43d6ff8590161c7b0179668a90c729f2453366ef6adb64b75c0b9946"),"native live section/light packet differs");
+            need(sha(full.packet().encode()).equals("491dbf5616785e3693d600f2ffa62d589a6ad749838316a23093d179f5f49a6e"),"native complete live FULL packet differs");
             var originalPacket=SavedChunkFeed.decodeStock(ChunkNbtDocument.read(original),BOUNDS).packet();
             need(full.packet().blockEntities().equals(originalPacket.blockEntities()),"section-only receiver changed pre-existing BE projection");
             var worldChunk=chunks.editable(OLD).orElseThrow().world();
@@ -139,6 +139,7 @@ public final class StockRetainedSectionReceiverTest {
                 var cold=SavedChunkFeed.decodeStock(ChunkNbtDocument.read(disk(root)),BOUNDS);
                 for(var e:expected.entrySet())need(cold.world().block(e.getKey().x()&15,e.getKey().y(),e.getKey().z()&15)==e.getValue(),"cold section changed");
                 need(sectionPacket(cold.packet()).equals("0cd54b7830551c7cba7f780fbf8f0974056cb6cabab464af6e26fa0182daf282"),"native cold section/light packet differs");
+                need(sha(cold.packet().encode()).equals("502faeae3d76b01bc48e22013b8ea16b8af30859d239257cc21414191792a2bc"),"native complete cold FULL packet differs");
                 need(cold.packet().blockEntities().equals(originalPacket.blockEntities()),"cold BE projection changed");
                 need(new LongTag(42).equals(cold.originalDocument().tag().children().get("LastUpdate")),"ordinary save time");
                 long prior=((LongTag)old.tag().children().get("InhabitedTime")).value();
@@ -157,7 +158,7 @@ public final class StockRetainedSectionReceiverTest {
             owner(Files.createDirectory(dir.resolve("held")),src,first,original,false,false);
             var second=work(src,original);System.out.println("second worker ready");
             owner(Files.createDirectory(dir.resolve("pending")),src,second,original,true,true);
-            System.out.println("900 actual ordered cuts in both held and pending ticket owners, 881 positions, no eager write or client notice; ordinary later CAS, native exact 62144-byte cold Anvil; both live and cold native 52588-byte section/light packet projections");
+            System.out.println("900 actual ordered cuts in both held and pending ticket owners, 881 positions, no eager write or client notice; ordinary later CAS, native exact 62144-byte cold Anvil; both live and cold native 52767-byte complete packets");
         }finally{try(var files=Files.walk(dir)){for(var f:files.sorted(Comparator.reverseOrder()).toList())Files.delete(f);}}
     }
     private static final class Immediate extends AbstractExecutorService{

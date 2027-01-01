@@ -6,7 +6,7 @@ A held actual stock body is changed through `WorldChunk.setBlock`, the native le
 
 If the body has not arrived, a bounded position-keyed waiting receipt preserves its ordered edits without acquiring a ticket or loading the chunk. Receipt acceptance and actual body arrival both compare the physical input; just before promotion the installed body's exact current source is also proved. A stale arrival refuses the old effects, not the successor's blocks. Only the existing body and its initially captured light sources participate. Source/order authority is single-use; no detached data can stand in for an unrelated level's holder.
 
-The default scheduler is not yet routed here. The earlier retained worker currently delivers all nonempty decoration effects with its FINISH result rather than each actual asynchronous `Done.Decorated` owner barrier. Binding its interim completion/order and the corresponding generator read snapshot against a concurrently live holder, plus independent dungeon packet BE order, are still required before admitting that source to ordinary ticketed generation or replay. This patch does not claim full live generation/playability or broaden other source gates.
+The default scheduler is not yet routed here. The earlier retained worker currently delivers all nonempty decoration effects with its FINISH result rather than each actual asynchronous `Done.Decorated` owner barrier. Binding its interim completion/order and the corresponding generator read snapshot against a concurrently live holder are still required before admitting that source to ordinary ticketed generation or replay. This patch does not claim full live generation/playability or broaden other source gates.
 
 ## Actual native and physical comparison
 
@@ -21,9 +21,50 @@ The Java test uses the actual exclusive `SavedWorldStart` storage, `TicketedStoc
 | native ordered source writes applied in each receiver branch | 900 |
 | distinct positions, real changes in each branch | 881, 32 |
 | actual native later saved FULL vs Java ordinary inhabited CAS/cold reread | 62,144 bytes, SHA `bb4ec6fa71e269b7660cc5011fc057dcc31c8d27c51b76034cd2357fc9789d54` |
-| native pending live packet terrain + saved light (without independent BE rows), Java held and pending | 52,588 bytes, SHA `41cd614c43d6ff8590161c7b0179668a90c729f2453366ef6adb64b75c0b9946` |
-| original native saved reread/no-op packet terrain + light vs Java cold packet | 52,588 bytes, SHA `0cd54b7830551c7cba7f780fbf8f0974056cb6cabab464af6e26fa0182daf282` |
+| native complete positive live packet, Java held and pending | 52,767 bytes, SHA `491dbf5616785e3693d600f2ffa62d589a6ad749838316a23093d179f5f49a6e` |
+| original native saved reread/no-op complete packet vs Java cold packet | 52,767 bytes, SHA `502faeae3d76b01bc48e22013b8ea16b8af30859d239257cc21414191792a2bc` |
 
-The native witness's direct packet projection is 52,767 bytes; the Java full packet has exactly the same terrain sections, all heightmaps and light bytes, but the witness's independent dungeon BE projection orders spawner then chest, and orders two spawner tag fields differently (Java reads chest then spawner). The receiver intentionally preserves the existing Java BE rows; full raw packet parity is not claimed. Actual native later raw FULL including BE data matches exactly. Both Java receiver paths leave the old MCA bytes and modification time unchanged until an independent ordinary inhabited save; clean close with no further saveable mutation leaves it untouched. The test asserts the cold decoded 881 states, original block entity projection, ordinary clock and inhabited increment, duplicate refusal, and independent source light/heightmap/queue/BE/structure invariance.
+The native witness's complete packet projection now matches, including its independently ordered dungeon block entities. Actual native later raw FULL including the physical BE data remains exactly unchanged. Both Java receiver paths leave the old MCA bytes and modification time unchanged until an independent ordinary inhabited save; clean close with no further saveable mutation leaves it untouched. The test asserts the cold decoded 881 states, original block entity projection, ordinary clock and inhabited increment, duplicate refusal, and independent source light/heightmap/queue/BE/structure invariance.
 
 Run `calcite.runtime.StockRetainedSectionReceiverTest` with assertions and the verified `CALCITE_TEST_PLAY_ASSETS`; the source control is constructed from the checked-in native fixture and trace, not from a hand-authored expected state table. The native receiver witness takes official JAR, positive input NBT, uncompressed original E-row TSV, result FULL path and packet path. The existing generator witness can independently derive and compare the raw E rows again as documented in [the retained worker report](JAVA-NATIVE-RETAINED-WORKER.md). No full-protocol or real-client acceptance is implied.
+
+## Cold real-dungeon packet owner
+
+The current ordinary saved lit FULL reader reconstructs the native
+`block_entity_map` position order for complete canonical existing
+real dungeon chest/spawner rows. Unlike a fresh generated chunk, the saved
+source has no generator `map_order`: it fills a default JavaHashMap of
+positions in the physical save list's order, then walks that table into a
+fresh OpenHashMap. The existing `GeneratedBlockEntityOrder` types own both
+orders, including resize and collision behavior. Spawner `own_of` reads
+the physical tag into a default JavaHashMap and builds a *new* filtered
+JavaHashMap, retaining the existing data exactly but restoring native
+network field order. Never reorder the saved NBT or use a fixture's
+coordinates, row count or expected permutation.
+
+This is solely the ordinary stock client projection: all rows must be
+canonical current real dungeon source data, have distinct in-range
+positions and the matching actual stock block type; every row's prior
+client projection must have the same position, kind and exact tag values.
+Unknown, duplicate, packed/pending, mixed, omitted or caller-filtered rows
+keep their original route unchanged. No new block entity data or storage
+authority, no unowned structure/generator provenance, and no scheduler
+change. Fresh generator projection and other block entity families retain
+their preceding behavior.
+
+`SavedDungeonBlockEntityPacketTest` exercises the original retained
+physical MCA (complete 52,767-byte native packet) and two additional
+physical saved FULL fixtures, each with 60 canonical stock dungeon rows
+and a different actual source insertion order. A collation of twelve
+y/z pairs with the same native position hash across five x columns
+exercises pending hash-bin growth/tree ordering and OpenHashMap rehash.
+The pinned native `stock_saved_dungeon_be_packet.calx` uses the actual
+`block_entity_map`, `block_entity_infos` and `BlockEntityInfo.write` on
+each exact input and compares both 5,371-byte projected outputs, 120
+rows / 10,742 bytes total. SHA-256 `f3cbdc3f9c8509d518487b635315197203aae27c6e5422eb7a0fa4e4b222a0dd`
+and `f891a372dbfbd1510e2ab0a1c656bef651a3f6024f824290639a6ad80099807f`.
+Four physical negative projection controls (foreign row, duplicate row,
+omitted row and caller-supplied filtered value) retain the old projection;
+read-only MCA bytes are unchanged in every fixture. The actual retained
+section owner test now checks both complete native packet SHA values, as
+well as the existing independent section/light and physical CAS proof.

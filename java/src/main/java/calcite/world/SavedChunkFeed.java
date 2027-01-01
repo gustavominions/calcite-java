@@ -249,6 +249,12 @@ public final class SavedChunkFeed {
                 packetRows=SavedPendingBlockEntity.projectedRows(document,world);
             }
             var projected = entities(pos, packetRows, positions);
+            // Actual ordinary lit saved real dungeon rows reconstruct the
+            // native non-pending position map and filtered update order.
+            // Keep the original projection (including omissions, custom
+            // callbacks and pending rows) unless its complete values match.
+            if(usesVanillaRegistries()&&packetRows==root.get("block_entities")&&lightFlag instanceof ByteTag lit&&lit.value()!=0)
+                projected=SavedDungeonBlockEntityPacket.project(pos,world,packetRows,projected);
             return new LoadedChunk(pos, world, sky, block, projected, positions, document, sourceDigest);
         } catch (IllegalArgumentException malformed) {
             throw new IOException("invalid 26.4.1 chunk data", malformed);

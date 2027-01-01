@@ -794,7 +794,12 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     public record RetainedDecorationSets(ChunkPos decoration,List<RetainedSectionSet> sets){
         public RetainedDecorationSets{sets=List.copyOf(sets);}
     }
-    public static final class DetachedRetained{
+    public sealed interface RetainedSource permits DetachedRetained,RetainedStream{
+        ChunkPos retainedPosition();
+        boolean matchesSource(ChunkNbtDocument now)throws IOException;
+        boolean matchesPhysical(byte[] raw)throws IOException;
+    }
+    public static final class DetachedRetained implements RetainedSource{
         private final ChunkNbtDocument source;
         private final StockWorldGeneration owner;
         private boolean claimed;
@@ -822,15 +827,93 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
             return raw!=null&&java.util.Arrays.equals(source.bytes(),raw);
         }
     }
+    /** The exact original READ, shared immutably by all intermediate
+     * completions. The source owner itself is never transferred to a worker
+     * or caller by a packet or an arbitrary row list. */
+    public static final class RetainedStream implements RetainedSource{
+        private final StockWorldGeneration owner;
+        private final byte[] physicalSource;
+        private final ChunkPos center,retained;
+        private RetainedStream(StockWorldGeneration owner,ChunkPos center,ChunkNbtDocument source)throws IOException{
+            this.owner=owner;this.center=center;retained=source.position();
+            // A waiting receiver retains one exact immutable raw input,
+            // not the decoded terrain/worker nor another serialization per event.
+            physicalSource=source.bytes();
+        }
+        public ChunkPos center(){return center;}
+        public ChunkPos retainedPosition(){return retained;}
+        public boolean belongsTo(StockWorldGeneration stock){return owner==stock;}
+        public boolean matchesSource(ChunkNbtDocument now)throws IOException{
+            return now!=null&&retained.equals(now.position())&&matchesPhysical(now.bytes());
+        }
+        public boolean matchesPhysical(byte[] raw){return raw!=null&&java.util.Arrays.equals(physicalSource,raw);}
+    }
+    /** Immutable one-shot Done.Decorated event. A successful level claim
+     * and the subsequent worker acknowledgement are distinct barriers. */
+    public static final class RetainedDecorationCompletion{
+        private final RetainedStream stream;
+        private final int ordinal;
+        private final RetainedDecorationSets decoration;
+        private boolean claimed;
+        private RetainedDecorationCompletion(RetainedStream stream,int ordinal,RetainedDecorationSets decoration){
+            this.stream=stream;this.ordinal=ordinal;this.decoration=decoration;
+        }
+        public RetainedStream stream(){return stream;}
+        public int ordinal(){return ordinal;}
+        public RetainedDecorationSets decoration(){return decoration;}
+        public synchronized boolean claimFor(StockWorldGeneration stock){
+            if(!stream.belongsTo(stock)||claimed)return false;claimed=true;return true;
+        }
+        public synchronized boolean claimed(){return claimed;}
+    }
+    public static final class RetainedFinish{
+        private final RetainedStream stream;
+        private final int completedDecorations;
+        private final Map<ChunkPos,FreshStockDecoration.Column> columns;
+        private RetainedFinish(RetainedStream stream,int count,Map<ChunkPos,FreshStockDecoration.Column> columns){
+            this.stream=stream;completedDecorations=count;this.columns=Map.copyOf(columns);
+        }
+        public RetainedStream stream(){return stream;}
+        public int completedDecorations(){return completedDecorations;}
+        public Map<ChunkPos,FreshStockDecoration.Column> columns(){return columns;}
+    }
+
     /** A real, independently driven worker; neither a caller nor the generic
      * Cohort interface can take its FINISH without its pending level effects.
      * It uses only the supplied saved document, with no underlying world IO. */
     public static final class RetainedWorker{
         private final FreshStockDecoration body;
-        private RetainedWorker(FreshStockDecoration body){this.body=body;}
+        private final RetainedStream stream;
+        private RetainedDecorationCompletion pending;
+        private int issued;
+        private boolean canceled;
+        private RetainedWorker(FreshStockDecoration body,RetainedStream stream){this.body=body;this.stream=stream;}
         public ChunkPos nextDecoration(){return body.nextDecoration();}
-        public boolean advance(){return body.advance();}
-        public Optional<DetachedRetained> take(){return body.takeRetained();}
+        public boolean hasPendingStage(){return !canceled&&body.hasPendingStage();}
+        public RetainedStream stream(){return stream;}
+        public boolean advance(){
+            if(canceled)return false;
+            if(pending!=null)throw new IllegalStateException("retained worker awaiting decoration acknowledgement");
+            boolean more=body.advance();
+            if(stream!=null){
+                var completed=body.takeRetainedDecorationCompletion();
+                if(completed!=null)pending=new RetainedDecorationCompletion(stream,++issued,completed);
+            }
+            return more;
+        }
+        /** The worker can observe only its actual outstanding event. */
+        public Optional<RetainedDecorationCompletion> completion(){return Optional.ofNullable(pending);}
+        public void acknowledge(RetainedDecorationCompletion accepted){
+            if(canceled||pending!=accepted||accepted==null||!accepted.claimed())
+                throw new IllegalStateException("unaccepted or foreign retained decoration completion");
+            pending=null;
+        }
+        public void cancel(){canceled=true;pending=null;}
+        public Optional<DetachedRetained> take(){return stream==null&&!canceled?body.takeRetained():Optional.empty();}
+        public Optional<RetainedFinish> takeStreamed(){
+            if(stream==null||canceled||pending!=null)return Optional.empty();
+            return body.takeStreamedRetainedColumns().map(cols->new RetainedFinish(stream,issued,cols));
+        }
         FreshStockDecoration body(){return body;}
     }
 
@@ -838,13 +921,23 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
      * Returning the columns alone is disallowed; ticketed publication stays on
      * its existing path until the level owns these section changes. */
     public RetainedWorker beginDetachedRetained(ChunkPos pos,ChunkNbtDocument saved)throws IOException{
+        return retainedWorker(pos,saved,false);
+    }
+    /** Same exact source admission, emitting each actual native decoration
+     * at its intermediate level barrier rather than returning an edit bag. */
+    public RetainedWorker beginRetainedStream(ChunkPos pos,ChunkNbtDocument saved)throws IOException{
+        return retainedWorker(pos,saved,true);
+    }
+    private RetainedWorker retainedWorker(ChunkPos pos,ChunkNbtDocument saved,boolean streamed)throws IOException{
         var neighbors=List.of(Objects.requireNonNull(saved));
         if(!guardedPreTerrainOwner()||!source.stockNearestSource(noise))
             throw new UnsupportedOperationException("ordinary retained stock source required");
         var result=begin(pos,neighbors);
         if(!(result instanceof FreshStockDecoration fresh)||!fresh.scheduleRetainedWholes())
             throw new UnsupportedOperationException("retained source requires unsupported materialization");
-        return new RetainedWorker(fresh.ordinarySource(this));
+        var stream=streamed?new RetainedStream(this,pos,saved):null;
+        if(streamed)fresh.streamRetainedDecorations();
+        return new RetainedWorker(fresh.ordinarySource(this),stream);
     }
 
     @Override public Cohort begin(ChunkPos pos) throws IOException {

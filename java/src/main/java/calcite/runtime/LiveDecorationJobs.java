@@ -253,6 +253,138 @@ final class LiveDecorationJobs {
         return result;
     }
 
+    /** One actual in-flight decoration barrier. The queued completion is
+     * immutable and only the level owner can decide its source acceptance.
+     * A worker never calls the level and never blocks waiting for that turn. */
+    static final class RetainedJob{
+        private record Handoff(StockWorldGeneration.RetainedDecorationCompletion event,CompletableFuture<Boolean> answer){}
+        private volatile StockWorldGeneration.RetainedWorker worker;
+        private final StockWorldGeneration.RetainedStream stream;
+        private final AtomicBoolean permit,cancelObserved=new AtomicBoolean();
+        private final java.util.concurrent.atomic.AtomicReference<Handoff> pending=new java.util.concurrent.atomic.AtomicReference<>();
+        private final CompletableFuture<StockWorldGeneration.RetainedFinish> workerDone=new CompletableFuture<>();
+        private final CompletableFuture<StockWorldGeneration.RetainedFinish> finished=new CompletableFuture<>();
+        private RetainedJob(StockWorldGeneration.RetainedWorker worker,AtomicBoolean permit){
+            this.worker=worker;this.stream=worker.stream();this.permit=permit;
+        }
+        StockWorldGeneration.RetainedStream stream(){return stream;}
+        /** Worker output remains private until the owner validates its
+         * final source/order receipt, just like each preceding turn. */
+        CompletableFuture<StockWorldGeneration.RetainedFinish> workerDone(){return workerDone;}
+        CompletableFuture<StockWorldGeneration.RetainedFinish> finished(){return finished;}
+        void finishOnOwner(StockWorldGeneration.RetainedFinish result){
+            if(!workerDone.isDone()||workerDone.getNow(null)!=result)
+                throw new IllegalStateException("foreign retained FINISH result");
+            finished.complete(result);
+        }
+        void refuseFinish(Throwable failure){finished.completeExceptionally(failure);}
+        StockWorldGeneration.RetainedDecorationCompletion completion(){
+            var current=pending.get();return current==null?null:current.event;
+        }
+        void resolve(StockWorldGeneration.RetainedDecorationCompletion event,boolean accepted){
+            var current=pending.get();
+            if(current==null||current.event!=event||!pending.compareAndSet(current,null))
+                throw new IllegalStateException("foreign or repeated retained worker completion");
+            current.answer.complete(accepted);
+        }
+        void cancel(){
+            permit.set(false);var current=pending.getAndSet(null);
+            if(current!=null)current.answer.complete(false);
+            // Cancellation has no publication authority. Finish the public
+            // observation only after the issued worker/claim has returned.
+            if(cancelObserved.compareAndSet(false,true))workerDone.whenComplete((ignored,failure)->{
+                if(failure==null)finished.complete(null);else finished.completeExceptionally(failure);
+            });
+        }
+    }
+
+    RetainedJob startRetained(StockWorldGeneration.RetainedWorker worker,AtomicBoolean permit){
+        if(worker.stream()==null)throw new IllegalArgumentException("retained worker has no intermediate completion stream");
+        var job=new RetainedJob(worker,permit);
+        continueRetained(job,null);
+        return job;
+    }
+
+    private void continueRetained(RetainedJob job,StockWorldGeneration.RetainedDecorationCompletion accepted){
+        if(job.workerDone.isDone())return;
+        try{
+            workers.execute(()->{
+                try{
+                    if(job.workerDone.isDone())return;
+                    if(accepted!=null)job.worker.acknowledge(accepted);
+                    runRetained(job);
+                }catch(Throwable failure){
+                    failRetained(job,failure);
+                }
+            });
+        }catch(RuntimeException rejected){
+            failRetained(job,rejected);
+        }
+    }
+
+    private void failRetained(RetainedJob job,Throwable failure){
+        job.permit.set(false);job.worker=null;job.workerDone.completeExceptionally(failure);
+    }
+
+    private void finishRetainedCanceled(RetainedJob job){
+        var worker=job.worker;if(worker!=null)worker.cancel();
+        job.worker=null;job.workerDone.complete(null);
+    }
+
+    private void runRetained(RetainedJob job){
+        var cursor=job.worker;
+        while(job.permit.get()&&cursor.hasPendingStage()){
+            var pass=cursor.nextDecoration();
+            if(pass!=null){
+                var wait=claim(pass);
+                if(wait!=null){
+                    // No occupied worker or owned pass while waiting for an
+                    // overlapping ordinary generation turn.
+                    wait.whenComplete((unused,failure)->{
+                        if(failure!=null)failRetained(job,failure);
+                        else continueRetained(job,null);
+                    });
+                    return;
+                }
+            }
+            boolean handed=false;
+            long began=0;boolean metered=false;
+            try{
+                var room=cpuRoom;
+                if(room!=null)room.waitBeforeStage(job.permit);
+                if(!job.permit.get())break;
+                if(room!=null){began=room.stageStarted();metered=true;}
+                boolean advanced;
+                try{advanced=cursor.advance();}
+                finally{if(metered)room.stageFinished(began);}
+                if(!advanced)throw new IllegalStateException("retained worker did not complete next native cursor");
+                var complete=cursor.completion().orElse(null);
+                if(complete==null)continue;
+                if(pass==null||!pass.equals(complete.decoration().decoration()))
+                    throw new IllegalStateException("retained completion differs from claimed decoration");
+                var answer=new CompletableFuture<Boolean>();
+                var pending=new RetainedJob.Handoff(complete,answer);
+                if(!job.pending.compareAndSet(null,pending))throw new IllegalStateException("two outstanding retained completions");
+                handed=true;
+                // Keep the overlapping decoration claim until the owner accepts
+                // or refuses the actual completion. No CPU meter spans the wait.
+                answer.whenComplete((accepted,failure)->{
+                    release(pass);
+                    if(failure!=null)failRetained(job,failure);
+                    else if(!accepted){job.permit.set(false);finishRetainedCanceled(job);}
+                    else continueRetained(job,complete);
+                });
+                // Withdrawal racing event publication must also resolve the
+                // just-issued barrier and release the claimed region.
+                if(!job.permit.get()&&job.pending.compareAndSet(pending,null))answer.complete(false);
+                return;
+            }finally{if(pass!=null&&!handed)release(pass);}
+        }
+        if(!job.permit.get()){finishRetainedCanceled(job);return;}
+        var output=cursor.takeStreamed().orElseThrow(()->new IllegalStateException("retained finish before all acknowledgements"));
+        job.worker=null;job.workerDone.complete(output);
+    }
+
     private static CompletableFuture<Map<ChunkPos,FreshStockDecoration.Column>> take(
             StockWorldGeneration.Cohort cohort,AtomicBoolean permit){
         if(!permit.get())return CompletableFuture.completedFuture(null);

@@ -1,0 +1,27 @@
+// Pinned actual ordinary saved FULL packet BE projection. The physical source
+// contains only canonical typed dungeon rows; no pending/tag mutation.
+module test.stock_saved_dungeon_be_packet
+import world.block_entity_updates.{block_entity_map,block_entity_ids,block_entity_infos}
+import storage.world.{read_compressed}
+import nbt.tag.{Tag,Accounter}
+import protocol.wire.{Writer}
+import std.env.{args}
+import std.fs.{write}
+pub fn main(){
+    let a=args()
+    assert(a.len()==2,"exact physical NBT source and projected wire destination")
+    var quota=Accounter.with_quota(16777216)
+    let root=read_compressed(a[0].copy(),mut quota)!
+    let Tag.List(rows)=root["block_entities"] else panic("missing real saved block entity rows")
+    let map=block_entity_map(rows.copy())
+    assert(map.len()==rows.len(),"source places changed")
+    let infos=block_entity_infos(map,Set<i64>(),Map<i64,i32>(),block_entity_ids(),none,none)
+    assert(infos.len()==rows.len(),"source rows lost")
+    var w=Writer.new()
+    w.count(infos.len())
+    for row in infos{row.write(mut w)}
+    assert(w.problem()==none,"native block entity row wire")
+    let bytes=w.into_bytes()
+    println("{infos.len()} physical native block entity rows; {bytes.len()} wire bytes")
+    write(a[1].copy(),bytes)!
+}
