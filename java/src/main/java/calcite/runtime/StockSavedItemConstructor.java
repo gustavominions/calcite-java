@@ -42,7 +42,11 @@ final class StockSavedItemConstructor {
     static boolean canonical(CompoundTag row,Stack stack)throws IOException{return canonical(row,stack,false,false);}
     /** Existing ordinary item only, for an independently proved local
      * cold slime contact; never enables other canonical dry/lid paths. */
-    static boolean slimeCold(CompoundTag row,Stack stack)throws IOException{
+    static boolean slimeCold(CompoundTag row,Stack stack)throws IOException{return groundedContactCold(row,stack);}
+    /** The shelf lane uses the same ordinary row constraints, plus its
+     * own actual static held shape check in LiveItemPhysics. */
+    static boolean shelfCold(CompoundTag row,Stack stack)throws IOException{return groundedContactCold(row,stack);}
+    private static boolean groundedContactCold(CompoundTag row,Stack stack)throws IOException{
         var f=row.children();if(!(f.get("OnGround") instanceof ByteTag ground)||ground.value()!=0&&ground.value()!=1)return false;
         var data=new java.util.LinkedHashMap<>(f);data.put("OnGround",new ByteTag((byte)0));
         return canonical(new CompoundTag(data),stack,true,false);

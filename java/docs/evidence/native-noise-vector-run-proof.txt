@@ -1,0 +1,13 @@
+provider=true; 34 actual native volumes, 36854 f32 / 20311 active / 16543 poison; 36854 accumulated + 1225 exceptional/zero controls, 20 vector cases / 14 scalar; 218776/387418 actual active octave lanes vectorized (7980 run calls)
+provider=false; 34 actual native volumes, 36854 f32 / 20311 active / 16543 poison; 36854 accumulated + 1225 exceptional/zero controls, 0 vector cases / 34 scalar; 0/387418 actual active octave lanes vectorized (0 run calls)
+provider=false; 34 actual native volumes, 36854 f32 / 20311 active / 16543 poison; 36854 accumulated + 1225 exceptional/zero controls, 0 vector cases / 34 scalar; 0/387418 actual active octave lanes vectorized (0 run calls)
+amplified 0 0: 16204/21786 active octave lanes, 1281 vector-run calls
+amplified -1 -1: 15744/21096 active octave lanes, 1264 vector-run calls
+amplified -51 62: 14826/19656 active octave lanes, 1260 vector-run calls
+overworld 0 0: 10962/16632 active octave lanes, 1029 vector-run calls
+overworld -1 -1: 10962/16632 active octave lanes, 1029 vector-run calls
+overworld -25 48: 10603/16632 active octave lanes, 1099 vector-run calls
+same six actual stock cuts: 79301/112434 active octave lanes vectorized, 6962 run calls
+15996 independently native cave f32 (12 cases / 24 volumes), SHA-256 91c9656a5cc8e265e972766673d0ef5dd2deab19ebcc5cd36a2cd5b73f7fabc3; 2202 exact mixed active lanes (735 deep), 1797 poison masked lanes; all-inactive and bounded refusals
+native sky: 84 full frames, 7741440 states, 2656 marks, 690944 exact bytes; 24 native cuts, 32 admitted Java cuts, 1425408 raw negative/retained exact, 0 wrong, 891648 independent raw words
+83/83 actual native terrain frames exact, 1105852 binary blob bytes, every original sealed hash verified

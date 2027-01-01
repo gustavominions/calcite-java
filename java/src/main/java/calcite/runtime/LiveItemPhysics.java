@@ -81,6 +81,10 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     private boolean itemBounceIssued;
     private java.util.UUID itemSlimeGroundSource;
     private Vec3 itemSlimeGroundFeet;
+    private record ItemShelfContact(LiveItemEntities.Move move,Vec3 from,Vec3 wanted,BlockPos effect,int state,boolean bounced){}
+    private ItemShelfContact itemShelfContact;
+    private java.util.UUID itemShelfGroundSource;
+    private Vec3 itemShelfGroundFeet;
     private final java.util.ArrayDeque<BodyPost> bodyReceipts=new java.util.ArrayDeque<>();
     void nativeGroundPosts(java.util.function.Consumer<GroundLanding> sink){groundPost=Objects.requireNonNull(sink);}
     void nativeProjectilePosts(java.util.function.Consumer<ProjectileShoot> sink){projectilePost=Objects.requireNonNull(sink);}
@@ -664,6 +668,126 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         }
         return true;
     }
+    // Eight dry static shelf states in the pinned movement table all have
+    // top 11/16 and native .75 block restitution (nonliving factor .8).
+    private static final int SHELF_TYPE=VanillaWorldRegistries.v26_4_1().blockType(VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:shelf_mushroom")));
+    private boolean itemShelfState(int state){
+        return shapes.pinnedStock()&&state>=0&&state<shapes.stateCount()&&registry.blockType(state)==SHELF_TYPE
+                &&shapes.factors(SHELF_TYPE).equals(new MovementShapeCatalog.BlockFactors(.6F,1F,1F,.75F,.5F));
+    }
+    private BlockPos itemShelfBacking(BlockPos pos,int state){
+        String text=registry.commandText(state);
+        if(text.endsWith("facing=north]"))return pos.offset(0,0,1);
+        if(text.endsWith("facing=south]"))return pos.offset(0,0,-1);
+        if(text.endsWith("facing=west]"))return pos.offset(1,0,0);
+        if(text.endsWith("facing=east]"))return pos.offset(-1,0,0);
+        return null;
+    }
+    /** The ordinary partial shelf and its actual inert attachment are
+     * the only new geometry; do not treat its whole block as a collider. */
+    private boolean itemShelfShell(Vec3 from,Vec3 wanted,BlockPos shelf){
+        if(!shapes.pinnedStock()||!headlessFrameAudienceFree()||residentFluids==null||nativeRainActive.getAsBoolean()
+                ||grazingEdits==null||!grazingEdits.stablePassiveSupport()||!LiveItemEntities.boundedDryCarry(wanted))return false;
+        var col=ChunkPos.containing(from.x(),from.z());var cover=simpleDryCover(from,.25,.25,wanted);
+        if(cover==null||!level.blocksTicking(col)||!ChunkPos.containing(shelf.x(),shelf.z()).equals(col)
+                ||(cover.x0>>4)!=col.x()||(cover.x1>>4)!=col.x()||(cover.z0>>4)!=col.z()||(cover.z1>>4)!=col.z()
+                ||shelf.x()<cover.x0||shelf.x()>cover.x1||shelf.y()<cover.y0||shelf.y()>cover.y1||shelf.z()<cover.z0||shelf.z()>cover.z1)return false;
+        var entry=box(from).deflate(ShapeCollision.EPSILON);
+        try(var reads=new HeldCollisionReads(level)){
+            int state=reads.state(shelf).orElse(-1);if(!itemShelfState(state))return false;
+            var back=itemShelfBacking(shelf,state);
+            if(back==null||!ChunkPos.containing(back.x(),back.z()).equals(col)||!inertEscapeCube(reads.state(back).orElse(-1)))return false;
+            for(int y=cover.y0;y<=cover.y1;y++)for(int z=cover.z0;z<=cover.z1;z++)for(int x=cover.x0;x<=cover.x1;x++){
+                var pos=new BlockPos(x,y,z);int s=reads.state(pos).orElse(-1);
+                if(pos.equals(shelf)){
+                    if(s!=state||residentFluids.fluid(s).id()!=residentFluids.emptyFluid())return false;
+                    for(var shape:shapes.byState(s).boxes())if(entry.intersects(shape.move(x,y,z)))return false;
+                }else if(!climbExitAir(s)){if(!inertEscapeCube(s)||entry.intersects(new Aabb(x,y,z,x+1d,y+1d,z+1d)))return false;}
+            }
+        }
+        return true;
+    }
+    private BlockPos itemShelfSupport(Vec3 feet){
+        // A shelf is an in-cell partial shape. Inspect only actual
+        // incident footprint cells before any support geometry search;
+        // ordinary resting items on other blocks pay no new sweep.
+        int y=floor(feet.y()-.2F),x0=floor(feet.x()-.125),x1=floor(feet.x()+.125),z0=floor(feet.z()-.125),z1=floor(feet.z()+.125);
+        var col=ChunkPos.containing(feet.x(),feet.z());
+        if(!level.blocksTicking(col)||(x0>>4)!=col.x()||(x1>>4)!=col.x()||(z0>>4)!=col.z()||(z1>>4)!=col.z())return null;
+        boolean seen=false;
+        for(int z=z0;z<=z1;z++)for(int x=x0;x<=x1;x++)if(itemShelfState(level.block(new BlockPos(x,y,z)).orElse(-1)))seen=true;
+        if(!seen)return null;
+        try(var reads=new HeldCollisionReads(level)){
+            var support=BodyKinematics.support(probe->blocks(probe,false,reads),box(feet),feet,0,0,false).orElse(null);
+            if(support!=null)return feet.y()==support.y()+.6875d&&itemShelfState(reads.state(support).orElse(-1))?support:null;
+            // Body.collide_move keeps on_ground even if a clipped move
+            // did not update position (resolved squared <= 1e-7). A
+            // real cold/standing image may therefore be a tiny distance
+            // above this actual shape; require its exact lower support.
+            var effect=readBlock(feet,.2F);double top=effect.y()+.6875d,gap=feet.y()-top;
+            if(gap<0||gap*gap>1.0e-7||!itemShelfState(reads.state(effect).orElse(-1)))return null;
+            var at=new Vec3(feet.x(),top,feet.z());
+            return effect.equals(BodyKinematics.support(probe->blocks(probe,false,reads),box(at),at,0,0,false).orElse(null))?effect:null;
+        }
+    }
+    @Override public boolean nativeItemShelfCold(Vec3 feet,Vec3 velocity,boolean grounded){
+        if(!shapes.pinnedStock()||!headlessFrameAudienceFree()||residentFluids==null||nativeRainActive.getAsBoolean()
+                ||grazingEdits==null||!grazingEdits.stablePassiveSupport()||!LiveItemEntities.boundedDryCarry(velocity))return false;
+        if(grounded){var shelf=itemShelfSupport(feet);return shelf!=null&&itemShelfShell(feet,velocity,shelf)&&noSlimeReceivers(feet);}
+        var cover=simpleDryCover(feet,.25,.25,velocity);var col=ChunkPos.containing(feet.x(),feet.z());
+        if(cover==null||!level.blocksTicking(col)||(cover.x0>>4)!=col.x()||(cover.x1>>4)!=col.x()
+                ||(cover.z0>>4)!=col.z()||(cover.z1>>4)!=col.z())return false;
+        BlockPos shelf=null;
+        try(var reads=new HeldCollisionReads(level)){
+            for(int y=cover.y0;y<=cover.y1;y++)for(int z=cover.z0;z<=cover.z1;z++)for(int x=cover.x0;x<=cover.x1;x++){
+                var at=new BlockPos(x,y,z);
+                if(itemShelfState(reads.state(at).orElse(-1))){if(shelf!=null)return false;shelf=at;}
+            }
+        }
+        return shelf!=null&&itemShelfShell(feet,velocity,shelf)&&noSlimeReceivers(feet);
+    }
+    @Override public boolean nativeItemShelfContact(java.util.UUID source,Vec3 old,Vec3 asked,LiveItemEntities.Move moved,java.util.function.BooleanSupplier isolated){
+        if(source==null||groundPost==null)return false;
+        var feet=moved==null?old:moved.position();var contact=itemShelfContact;BlockPos effect;
+        boolean bounced=false;
+        if(moved==null)effect=itemShelfSupport(feet);
+        else{
+            if(contact==null||contact.move()!=moved||!contact.from().equals(old)||!contact.wanted().equals(asked)
+                    ||!moved.onGround()||moved.support()!=null&&!contact.effect().equals(moved.support())||level.block(contact.effect()).orElse(-1)!=contact.state())return false;
+            effect=contact.effect();bounced=contact.bounced();
+        }
+        if(effect==null||!effect.equals(itemShelfSupport(feet))||!itemShelfState(level.block(effect).orElse(-1))
+                ||!isolated.getAsBoolean()||!noSlimeReceivers(feet)||!itemShelfShell(old,asked,effect))return false;
+        var plan=residentReadPlan();
+        if(bounced){
+            // ItemEntity calls moved_acts with plays=false: BOUNCE
+            // is real, but never the living shelf_mushroom sound.
+            if(bouncePost==null)return false;
+            plan.load(effect);eventNowReads(plan,feet);plan.load(readBlock(feet,0));
+            plan.load(StockLanding.onBlock(level,feet,moved.support(),SMALL_BODY_BELOW));
+        }
+        plan.load(effect); // Body.step_on_block; no shelf motion multiplier
+        if(!level.acceptResidentReads(plan))return false;
+        if(bounced)bodyReceipts.addLast(new ItemBounce(source,feet));
+        itemShelfGroundSource=source;itemShelfGroundFeet=feet;
+        return true;
+    }
+    @Override public boolean nativeItemShelfRestFall(Vec3 from,Vec3 to,Vec3 asked,BlockPos support){
+        if(support==null||from.y()<=to.y()||to.y()-from.y()<asked.y()||to.y()!=support.y()+.6875d
+                ||!ChunkPos.containing(from.x(),from.z()).equals(ChunkPos.containing(to.x(),to.z()))
+                ||!itemShelfShell(from,asked,support)||!support.equals(itemShelfSupport(to)))return false;
+        var actual=box(from).sweep(to.x()-from.x(),to.y()-from.y(),to.z()-from.z()).deflate(ShapeCollision.EPSILON);
+        try(var reads=new HeldCollisionReads(level)){
+            for(int z=floor(actual.minZ());z<=floor(actual.maxZ());z++)for(int y=floor(actual.minY());y<=floor(actual.maxY());y++)for(int x=floor(actual.minX());x<=floor(actual.maxX());x++){
+                var pos=new BlockPos(x,y,z);int state=reads.state(pos).orElse(-1);
+                if(pos.equals(support)){
+                    if(!itemShelfState(state))return false;
+                    for(var shape:shapes.byState(state).boxes())if(actual.intersects(shape.move(x,y,z)))return false;
+                }else if(!climbExitAir(state))return false;
+            }
+        }
+        return true;
+    }
     @Override public void askNativeResidentDamage(java.util.UUID source,Vec3 feet){
         if(residentDamagePost==null||source==null||!headlessFrameAudienceFree()||!available(ChunkPos.containing(feet.x(),feet.z())))return;
         var plan=residentReadPlan();eventNowReads(plan,feet);
@@ -682,7 +806,8 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 &&bounce.source().equals(source)&&bounce.feet().equals(feet)
                 &&state==SLIME_FLOOR;
         boolean slimeStep=state==SLIME_FLOOR&&source.equals(itemSlimeGroundSource)&&feet.equals(itemSlimeGroundFeet);
-        if(state<0||!inertEscapeCube(state)&&registry.blockType(state)!=FARMLAND&&state!=HONEY&&!pairedBounce&&!slimeStep)return;
+        boolean shelf=itemShelfState(state)&&source.equals(itemShelfGroundSource)&&feet.equals(itemShelfGroundFeet);
+        if(state<0||!inertEscapeCube(state)&&registry.blockType(state)!=FARMLAND&&state!=HONEY&&!pairedBounce&&!slimeStep&&!shelf)return;
         var plan=residentReadPlan();
         plan.load(effect);
         if(support!=null)plan.load(support);
@@ -699,7 +824,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @Override public void finishNativeHitGround(){finishNativeGround(null,null);}
     @Override public void finishNativeItemGround(java.util.UUID source,calcite.wire.NbtCodec.CompoundTag stack){finishNativeGround(source,stack);}
     private void finishNativeGround(java.util.UUID item,calcite.wire.NbtCodec.CompoundTag stack){
-        if(item!=null){itemSlimeContact=null;itemBounceIssued=false;itemSlimeGroundSource=null;itemSlimeGroundFeet=null;}
+        if(item!=null){itemSlimeContact=null;itemBounceIssued=false;itemSlimeGroundSource=null;itemSlimeGroundFeet=null;itemShelfContact=null;itemShelfGroundSource=null;itemShelfGroundFeet=null;}
         // Native ItemEntity computes its current stack's vibration tag
         // before movement. Even a dampened post has already paid the
         // native cache/physics reads; only vibration acceptance is silent.
@@ -2039,7 +2164,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return moveBody(position,velocity,.25,.25,false,0,false);
     }
     @Override public LiveItemEntities.Move moveItem(Vec3 position,Vec3 velocity,boolean noGravity){
-        itemSlimeContact=null;itemBounceIssued=false;
+        itemSlimeContact=null;itemBounceIssued=false;itemShelfContact=null;
         return moveBody(position,velocity,.25,.25,true,noGravity?0:.04,true);
     }
     StockHoneyPistonCarry.Surface ordinaryHoneyPistonSurface(BlockPos source,ResidentPistonShape m){
@@ -3750,7 +3875,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             double requested=velocity.x()*velocity.x()+velocity.y()*velocity.y()+velocity.z()*velocity.z();
             boolean update=resolved>1.0e-7||requested-resolved<1.0e-7;
             var next=update?new Vec3(position.x()+moved.x(),position.y()+moved.y(),position.z()+moved.z()):position;
-            BlockPos support=null,slimeEffect=null;boolean slimeBounced=false;
+            BlockPos support=null,slimeEffect=null,shelfEffect=null;boolean slimeBounced=false,shelfBounced=false;int shelfState=-1;
             if(captureResidentReads&&ground&&!item){
                 var at=update?body.move(moved.x(),moved.y(),moved.z()):body;
                 support=calcite.game.BodyKinematics.support(probe->blocks(probe,missingSolid,reads),at,next,moved.x(),moved.z(),false).orElse(null);
@@ -3767,6 +3892,10 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                     restitution=(state<0?MovementShapeCatalog.BlockFactors.DEFAULT:shapes.factors(registry.blockType(state))).bounceRestitution()*.8F;
                 }
                 if(width==.25&&height==.25&&support!=null&&state==SLIME_FLOOR){slimeEffect=effect;slimeBounced=restitution>0;}
+                if(width==.25&&height==.25&&itemShelfState(state)&&(effect.equals(support)
+                        ||support==null&&!update&&position.y()+moved.y()==effect.y()+.6875d)){
+                    shelfEffect=effect;shelfState=state;shelfBounced=restitution>0;
+                }
                 // Body.restitute: nonliving block bounce, with the fraction of the tick travelled.
                 // A plain floor stops vertical velocity before ItemEntity's own 0.98 drag.
                 double portion=restitution>0?moved.y()/velocity.y():0;
@@ -3776,6 +3905,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             }
             var result=tracedMove(new LiveItemEntities.Move(next,new Vec3(vx,vy,vz),ground,support,(item||captureResidentReads)&&ground,hitX||hitZ),plan);
             if(slimeEffect!=null)itemSlimeContact=new ItemSlimeContact(result,position,velocity,slimeEffect,slimeBounced);
+            if(shelfEffect!=null)itemShelfContact=new ItemShelfContact(result,position,velocity,shelfEffect,shelfState,shelfBounced);
             return result;
         }
     }

@@ -71,7 +71,13 @@ final class NoiseLattice {
     record CellCounts(long columnRuns,long rectangleRuns,long groupedOctaves){
         long omittedPermutations(){return 12*(columnRuns-rectangleRuns);}
     }
+    record VectorCounts(long active,long vector,long calls){}
     static final class VolumeScratch{
+        private final boolean stockVectorOwner;
+        private long activeLanes,vectorLanes,vectorCalls;
+        VolumeScratch(){this(false);}
+        VolumeScratch(boolean stockVectorOwner){this.stockVectorOwner=stockVectorOwner;}
+        VectorCounts vectors(){return new VectorCounts(activeLanes,vectorLanes,vectorCalls);}
         int[] yCells=new int[0],runEnd=new int[0],x0=new int[0],x1=new int[0],zCell=new int[0];
         float[] yr=new float[0],ay=new float[0],xr=new float[0],ax=new float[0],zr=new float[0],az=new float[0];
         // Private per-layer shape, reset from prepared axes every call.
@@ -101,6 +107,16 @@ final class NoiseLattice {
     void addVolume(TerrainNoise.Volume v,double xz,double ys,float amplitude,boolean smeared,double fudge,
                    float[] out,byte[] mask,VolumeScratch s){
         s.prepare(v);int nx=v.width(),ny=v.height(),nz=v.depth();
+        // The optional module is a pure lane evaluator for this
+        // existing admitted finite stock volume, not a point/noise
+        // constructor, permutation or cell-cache replacement. Do not
+        // combine the independent rejected rectangle reference.
+        NoiseVolumeVectors.Kernel vectors=s.stockVectorOwner&&!CELL_RECTANGLES&&!smeared&&nx<=5&&nz<=5&&ny<=49
+                &&Math.abs(xz)<=64&&Math.abs(ys)<=64&&Math.abs(amplitude)<=1e6f
+                &&v.y()>=-64&&(long)v.y()+(ny-1L)*v.stepY()<=320
+                &&v.x()>=-30_000_000&&(long)v.x()+(nx-1L)*v.stepX()<=30_000_000
+                &&v.z()>=-30_000_000&&(long)v.z()+(nz-1L)*v.stepZ()<=30_000_000
+                ?NoiseVolumeVectors.KERNEL:null;
         // The source 5x5 corner kernel owns this bounded ordinary
         // normal lattice. Other shapes/smeared/foreign numeric cases
         // keep the exact former Y-run path.
@@ -160,7 +176,19 @@ final class NoiseLattice {
                             d011=GX[g011]*rx+GZ[g011]*rz1,d111=GX[g111]*rx1+GZ[g111]*rz1;
                     float y000=GY[g000],y100=GY[g100],y010=GY[g010],y110=GY[g110],
                             y001=GY[g001],y101=GY[g101],y011=GY[g011],y111=GY[g111];
-                    for(int y=start;y<end;y++)if(mask==null||mask[off+y]!=0){
+                    int scalarStart=start;
+                    if(vectors!=null&&end-start>=NoiseVolumeVectors.LANES){
+                        scalarStart=vectors.addRun(out,mask,off,s.yr,s.ay,start,end,amplitude,ax,az,
+                                d000,d100,d010,d110,d001,d101,d011,d111,
+                                y000,y100,y010,y110,y001,y101,y011,y111);
+                        if(NoiseVolumeVectors.COUNT&&scalarStart>start)s.vectorCalls++;
+                    }
+                    if(NoiseVolumeVectors.COUNT&&s.stockVectorOwner){
+                        for(int y=start;y<end;y++)if(mask==null||mask[off+y]!=0){
+                            s.activeLanes++;if(y<scalarStart)s.vectorLanes++;
+                        }
+                    }
+                    for(int y=scalarStart;y<end;y++)if(mask==null||mask[off+y]!=0){
                         float ry=s.yr[y],ry1=ry-1f,ay=s.ay[y];
                         float value=lerp(az,lerp(ay,lerp(ax,d000+y000*ry,d100+y100*ry),lerp(ax,d010+y010*ry1,d110+y110*ry1)),
                                 lerp(ay,lerp(ax,d001+y001*ry,d101+y101*ry),lerp(ax,d011+y011*ry1,d111+y111*ry1)));

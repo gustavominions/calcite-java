@@ -14,7 +14,7 @@ public final class NativeCellRectangleTest {
     private static void check(boolean ok,String detail){if(!ok)throw new AssertionError(detail);}
     private static float f(Map<?,?> m,String k){return Float.parseFloat(SurfaceAssets.text(m.get(k)));}
     private static double d(Map<?,?> m,String k){return Double.parseDouble(SurfaceAssets.text(m.get(k)));}
-    private static TerrainNoise make(Map<?,?> input){
+    static TerrainNoise make(Map<?,?> input){
         var random=TerrainNoise.RandomKind.valueOf(SurfaceAssets.text(input.get("random")).toUpperCase(Locale.ROOT));
         long seed=Long.parseLong(SurfaceAssets.text(input.get("seed")));
         var noise=SurfaceAssets.map(input.get("noise"));String type=SurfaceAssets.text(noise.get("type"));
@@ -37,7 +37,7 @@ public final class NativeCellRectangleTest {
         };
     }
     private static int bits(float f){return Float.floatToRawIntBits(f);}
-    private static String sha(float[] v)throws Exception{
+    static String sha(float[] v)throws Exception{
         var b=ByteBuffer.allocate(v.length*4);for(float f:v)b.putInt(bits(f));
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(b.array()));
     }

@@ -60,6 +60,9 @@ public final class ClimateRouter {
         NoiseLattice.CellCounts caveCellCounts(){
             return caveVolumeScratch==null?new NoiseLattice.CellCounts(0,0,0):caveVolumeScratch.noise.cellCounts();
         }
+        NoiseLattice.VectorCounts caveVectorCounts(){
+            return caveVolumeScratch==null?new NoiseLattice.VectorCounts(0,0,0):caveVolumeScratch.noise.vectors();
+        }
         private BlendAccess blendAccess;
         private int epoch;
         private final StockFindTop.Source findTopNodes=this::call;

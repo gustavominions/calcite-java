@@ -53,7 +53,7 @@ final class StockCaveDensity {
                 first=new float[LIMIT],output=new float[LIMIT];
         final float[] bottomAlpha=new float[49],topAlpha=new float[49];
         final byte[] active=new byte[LIMIT],deep=new byte[LIMIT],selected=new byte[LIMIT],choices=new byte[LIMIT];
-        final NoiseLattice.VolumeScratch noise=new NoiseLattice.VolumeScratch();
+        final NoiseLattice.VolumeScratch noise=new NoiseLattice.VolumeScratch(true);
         float[] boundThickness;
         byte[] boundNeeded;
         int boundActive,boundShallow,boundOmitted;
