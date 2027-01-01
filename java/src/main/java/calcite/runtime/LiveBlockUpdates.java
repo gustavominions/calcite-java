@@ -343,6 +343,18 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         }
         return false;
     }
+    /** Native unpack_loot notifies after each placed slot. Collapse only
+     * a fully known quiet ordinary neighborhood, never an unknown or
+     * actual comparator (including one behind a conductor). */
+    boolean quietStockChestLoot(BlockPos pos){
+        for(var d:HORIZONTAL){
+            var beside=d.move(pos);var next=state(beside);if(next.isEmpty()||is(next.getAsInt(),"comparator"))return false;
+            if(conductor(next.getAsInt(),beside)){
+                var far=state(d.move(beside));if(far.isEmpty()||is(far.getAsInt(),"comparator"))return false;
+            }
+        }
+        return true;
+    }
     private static final Direction[] SHAPE_ORDER={Direction.WEST,Direction.EAST,Direction.NORTH,Direction.SOUTH,Direction.DOWN,Direction.UP};
     void lidChanged(BlockPos pos,int state){
         for(var d:SHAPE_ORDER)neighbors.shape(d.move(pos),d.opposite(),state,3,512);

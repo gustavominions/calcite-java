@@ -297,6 +297,19 @@ public final class StockAdvancementCatalog {
     boolean waterEntryPlan(Map<?,?> conditions){return waterEntryPlans.contains(conditions);}
     List<Listener> recipeCandidates(String id){return recipes.getOrDefault(id,List.of());}
     List<Listener> triggeredBy(String trigger){return triggers.getOrDefault(trigger,List.of());}
+    /** No omitted GENERATE_LOOT award on the fixed chest subset. The
+     * pinned catalogue is complete; refuse unknown holder-set encodings,
+     * including tags, rather than assuming they name no chest. */
+    boolean quietSeededStockChests(){
+        if(!verifiedBundle)return false;
+        for(var row:triggeredBy("minecraft:player_generates_container_loot")){
+            if(!(row.criterion().conditions().get("loot_tables") instanceof String id)||id.startsWith("#"))return false;
+            String full=id.indexOf(':')<0?"minecraft:"+id:id;
+            for(var table:StockBlockLoot.AuthoredEnchantedTable.values())
+                if(table.key.startsWith("chests/")&&full.equals("minecraft:"+table.key))return false;
+        }
+        return true;
+    }
     private static int integer(Object value,int fallback){
         if(value instanceof NumberToken n)try{return Integer.parseInt(n.text());}catch(NumberFormatException ignored){}
         return fallback;

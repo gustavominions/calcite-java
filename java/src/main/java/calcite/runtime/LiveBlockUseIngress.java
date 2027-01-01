@@ -794,6 +794,20 @@ public final class LiveBlockUseIngress {
                     && blockValid(pos,current);
         },output);
     }
+    private StockBlockLoot seededPendingChestLoot;
+    void withStockPendingChestLoot(StockBlockLoot loot){
+        check();if(seededPendingChestLoot!=null)throw new IllegalStateException("pending chest loot already bound");
+        seededPendingChestLoot=Objects.requireNonNull(loot);
+    }
+    private boolean fillPendingChest(BlockPos pos,int state)throws IOException{
+        var m=motion.get();
+        if(seededPendingChestLoot==null||playerEntity<0||items==null||m.profile().mode()==calcite.game.AuthoritativeMovement.Mode.SPECTATOR||
+                !blockValid(pos,state)||!visible(pos)||protectedAt.test(pos)||!border.test(pos)||!world.stablePassiveSupport())return false;
+        var above=world.state(pos.offset(0,1,0));
+        if(above.isEmpty()||blocks.conductor(above.getAsInt(),pos.offset(0,1,0))||
+                !blocks.quietStockChestLoot(pos)||!items.stockChestCatClear(pos))return false;
+        return world.fillStockPendingChest(pos,state,seededPendingChestLoot);
+    }
     private boolean openStorage(BlockPos pos,int state)throws ProtocolException {
         var registry=VanillaWorldRegistries.v26_4_1();
         String text=registry.commandText(state);
@@ -844,6 +858,8 @@ public final class LiveBlockUseIngress {
         }
         var expected=List.copyOf(states);
         var positions=List.copyOf(parts);
+        StockPlayInventoryOwner.PendingChestFill fill=seededPendingChestLoot!=null&&kind==StockStorageMenu.Kind.CHEST&&
+                block.equals("minecraft:chest")&&property(text,"type").equals("single")?()->fillPendingChest(pos,state):null;
         return inventory.openStorage(world,positions,kind,()->{
             var m=motion.get();var body=m.profile().body();
             if(!m.loaded()||m.awaitingTeleport()||!body.alive()
@@ -860,7 +876,7 @@ public final class LiveBlockUseIngress {
             var m=motion.get();
             return m.loaded()&&!m.awaitingTeleport()&&m.profile().body().alive()?calcite.game.PlayerPose.STANDING.box(m.position(),1):
                     new Aabb(Double.POSITIVE_INFINITY,0,0,Double.POSITIVE_INFINITY,0,0);
-        },output);
+        },output,fill);
     }
     private static boolean air(int state) {
         String text = VanillaWorldRegistries.v26_4_1().commandText(state);

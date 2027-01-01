@@ -23,6 +23,13 @@ final class StockPendingChestPreparation {
     private static final Set<String> FIELDS=Set.of("id","x","y","z","LootTable","LootTableSeed","components","keepPacked");
     private StockPendingChestPreparation(){}
     static Optional<Result> prepare(StockBlockLoot loot,SavedChunkFeed.StoredColumn held,BlockPos at)throws ProtocolException{
+        return prepare(loot,held,at,false);
+    }
+    /** The live caller must still prove and publish the held source. */
+    static Optional<Result> prepareLive(StockBlockLoot loot,SavedChunkFeed.StoredColumn held,BlockPos at)throws ProtocolException{
+        return prepare(loot,held,at,true);
+    }
+    private static Optional<Result> prepare(StockBlockLoot loot,SavedChunkFeed.StoredColumn held,BlockPos at,boolean live)throws ProtocolException{
         var doc=held.document();
         if(!doc.position().equals(at.chunk())||!doc.status().orElse("").equals("minecraft:full")||
                 !new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(doc.tag().children().get("DataVersion"))||
@@ -46,8 +53,15 @@ final class StockPendingChestPreparation {
         for(var table:StockBlockLoot.AuthoredEnchantedTable.values())
             if(table.key.startsWith("chests/")&&authored.value().equals("minecraft:"+table.key)){selected=table;break;}
         if(selected==null)return Optional.empty();
-        var rng=new Random(seed.value());
-        var fill=StockContainerLootFill.fill(loot.authoredRoll(selected).apply(rng),new boolean[27],rng);
+        StockContainerLootFill.Result fill;
+        if(live){
+            try{fill=loot.seededStockChest(selected,seed.value());}
+            catch(StockBlockLoot.UnsupportedLoot unavailable){return Optional.empty();}
+            if(fill.overflow())return Optional.empty(); // only complete quiet fills
+        }else{
+            var rng=new Random(seed.value());
+            fill=StockContainerLootFill.fill(loot.authoredRoll(selected).apply(rng),new boolean[27],rng);
+        }
         // Native writes physical slots in ascending order when the entity is saved.
         var placed=new ArrayList<>(fill.placed());
         placed.sort(Comparator.comparingInt(StockContainerLootFill.Placement::slot));
@@ -55,7 +69,16 @@ final class StockPendingChestPreparation {
         for(var placement:placed){
             var slotted=new LinkedHashMap<>(StockItemData.toSavedPlay(placement.stack()).children());
             slotted.put("Slot",new ByteTag((byte)placement.slot()));
-            items.add(new CompoundTag(slotted));
+            var item=new CompoundTag(slotted);
+            if(live){
+                var decoded=StockItemData.fromOwnedStockPlay(item);
+                if(decoded.status()!=StockItemData.Read.DecodedStatus.OK||decoded.stack()==null||decoded.partial()||
+                        !StockItemData.toSavedPlay(decoded.stack()).equals(StockItemData.toSavedPlay(placement.stack())))return Optional.empty();
+                // The actual ordinary storage screen uses this stock codec.
+                // Check every generated stack before consuming the pending row.
+                calcite.wire.ScalarItemStacks.builtin().stockMapCodec().write(new calcite.wire.PacketWriter(),decoded.stack());
+            }
+            items.add(item);
         }
         var fields=new LinkedHashMap<>(m);
         fields.remove("LootTable");fields.remove("LootTableSeed");fields.put("Items",new ListTag(items.isEmpty()?0:10,items));

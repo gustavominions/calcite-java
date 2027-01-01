@@ -2939,9 +2939,40 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(!(prior>0)||!Double.isFinite(prior)||feet.y()!=Math.floor(feet.y())||body.minY()!=feet.y())return null;
         return stillContact(body,feet,width,height,prior,true);
     }
-    private LiveItemEntities.LivingFall stillContact(Aabb body,Vec3 feet,float width,float height,double prior,boolean grounded){
+    boolean stillOwnerTerrainAvailable(){
+        return residentFluids instanceof LiveFluidCurrents current&&grazingEdits!=null&&current.ownedBy(grazingEdits);
+    }
+    private long stillOwnerTerrainUses;
+    long stillOwnerTerrainUses(){return stillOwnerTerrainUses;}
+
+    /** Capture a native dry still-body terrain view on the existing actual
+     * coordinator. It is consumed synchronously before any later callback or
+     * cache acceptance; a fallback world cannot manufacture this cut. */
+    ResidentFallContact.StillTerrain prepareStillOwnerTerrain(Aabb body,Vec3 feet,float width,float height,double prior,boolean grounded){
+        if(!stillOwnerTerrainAvailable()||grounded&&(!(prior>0)||!Double.isFinite(prior)
+                ||feet.y()!=Math.floor(feet.y())||body.minY()!=feet.y()))return null;
         var b=simpleDryCover(feet,width,height,new Vec3(0,0,0));
         if(b==null)return null;
+        var cells=new ResidentFallContact.StillCells(feet,width,height);
+        if(!qualifyStillContact(body,feet,b,grounded,cells))return null;
+        return cells.seal(feet,width,height,prior,grounded);
+    }
+    LiveItemEntities.LivingFall consumeStillOwnerTerrain(ResidentFallContact.StillTerrain cut){
+        if(cut==null)return null;
+        var result=cut.contact();
+        if(result!=null)stillOwnerTerrainUses++;
+        return result;
+    }
+    private LiveItemEntities.LivingFall stillContact(Aabb body,Vec3 feet,float width,float height,double prior,boolean grounded){
+        var b=simpleDryCover(feet,width,height,new Vec3(0,0,0));
+        if(b==null||!qualifyStillContact(body,feet,b,grounded,null))return null;
+        var contact=ResidentFallContact.afterStillLivingEffects(residentFluids,body,feet,width,height,prior);
+        // This projection intentionally does not pass onGround to the fall
+        // helper. A contact, not merely landing, must have erased fall.
+        if(grounded&&contact.fall().pendingDistance()!=0)return null;
+        return contact;
+    }
+    private boolean qualifyStillContact(Aabb body,Vec3 feet,ColliderBounds b,boolean grounded,ResidentFallContact.StillCells cells){
         // No collision-travel request is invented. Body.finish_moves on
         // a stationary body still visits its deflated endpoint cells;
         // certify every covered stock state and refuse waterlogged or
@@ -2949,15 +2980,16 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         try(var reads=new HeldCollisionReads(level)){
             for(int z=b.z0;z<=b.z1;z++)for(int y=b.y0;y<=b.y1;y++)for(int x=b.x0;x<=b.x1;x++){
                 var state=reads.state(new BlockPos(x,y,z));
-                if(state.isEmpty())return null;
+                if(state.isEmpty())return false;
                 int id=state.getAsInt();
-                if(id<0||id>=shapes.stateCount())return null;
+                if(id<0||id>=shapes.stateCount())return false;
+                if(cells!=null)cells.observe(x,y,z,id);
                 // stepOn and on_pos must resolve to an inert full cube. Require
                 // support under the entire footprint, not a stale onGround bit.
                 boolean support=grounded&&y+1==feet.y()&&x+1.0>body.minX()&&x<body.maxX()
                         &&z+1.0>body.minZ()&&z<body.maxZ();
-                if(id==0){if(support)return null;continue;}
-                if(residentFluids.fluid(id).id()!=residentFluids.emptyFluid())return null;
+                if(id==0){if(support)return false;continue;}
+                if(residentFluids.fluid(id).id()!=residentFluids.emptyFluid())return false;
                 String name=registry.commandText(id);
                 if(!support){
                     if((name.equals("minecraft:air")||name.equals("minecraft:cave_air")||name.equals("minecraft:void_air"))
@@ -2969,15 +3001,10 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 boolean neutral=name.equals("minecraft:stone")||name.equals("minecraft:dirt")||name.equals("minecraft:bedrock")
                         ||name.equals("minecraft:grass_block[snowy=false]");
                 if(!neutral||!ResidentSpawnPosition.fullCollision(id)
-                        ||body.intersects(new Aabb(x,y,z,x+1.0,y+1.0,z+1.0)))return null;
+                        ||body.intersects(new Aabb(x,y,z,x+1.0,y+1.0,z+1.0)))return false;
             }
         }
-        var contact=ResidentFallContact.afterStillLivingEffects(residentFluids,body,feet,width,height,prior);
-        // This projection intentionally does not pass onGround to the fall
-        // helper. A *contact*, not the mere fact of landing, must have erased
-        // fall. Otherwise native damage, sounds and block callbacks are due.
-        if(grounded&&contact.fall().pendingDistance()!=0)return null;
-        return contact;
+        return true;
     }
     @Override public LiveItemEntities.Move simpleDryClimbExit(Vec3 feet,double width,double height,Vec3 wanted){
         return unblockedDryClimb(feet,width,height,wanted,false);

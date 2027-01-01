@@ -322,6 +322,31 @@ public final class LivePlayWorld {
         level.save(at,new FreshStockLighting.Full(done,full.ticks(),doc.withTag(new CompoundTag(root))));
         return true;
     }
+    /** The quiet ordinary player-open source, not a generic loot or BE
+     * mutation. Check the current holder and consume the exact pending
+     * record in its existing durable column writer before the menu. */
+    boolean fillStockPendingChest(BlockPos pos,int expectedState,StockBlockLoot loot)throws IOException{
+        check();if(!stablePassiveSupport()||level.block(pos).orElse(-1)!=expectedState)return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);var held=level.editable(at).orElse(null);
+        var full=level.full(at).orElse(null);
+        if(held==null||full==null||full.document()==null||!stablePassiveSupport())return false;
+        var source=blockEntity(pos).orElse(null);
+        if(source==null||!uniqueBlockEntity(pos,source))return false;
+        var worldAt=position(pos);
+        var stored=new calcite.world.SavedChunkFeed.StoredColumn(held.world(),held.sky(),held.block(),full.document());
+        var prepared=StockPendingChestPreparation.prepareLive(loot,stored,worldAt).orElse(null);
+        if(prepared==null||prepared.before()!=full.document()||level.full(at).orElse(null)!=full||
+                !stablePassiveSupport()||level.block(pos).orElse(-1)!=expectedState||!uniqueBlockEntity(pos,source))return false;
+        // Chest contents and the removed seed/table are not an update tag.
+        // Keep the existing packet row and its native position in the map.
+        var updated=prepared.after().stockBlockEntityAt(pos).orElse(null);
+        var prior=FreshStockLighting.project(at,source).orElse(null);
+        if(updated==null||prior==null||prior.data()!=null||!prior.equals(FreshStockLighting.project(at,updated).orElse(null))||
+                full.packet().blockEntities().stream().filter(e->e.x()==(pos.x()&15)&&e.y()==pos.y()&&e.z()==(pos.z()&15)).count()!=1||
+                !full.packet().blockEntities().contains(prior))return false;
+        level.save(at,new FreshStockLighting.Full(full.packet(),full.ticks(),prepared.after()));
+        return true;
+    }
     /** Update an existing block entity without changing its position or block state. */
     public boolean blockEntityField(BlockPos pos, String field, Tag value) throws IOException {
         return blockEntityFields(pos,Map.of(field,value));

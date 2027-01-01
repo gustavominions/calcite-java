@@ -2233,10 +2233,11 @@ final class LiveResidentMobs {
                 }
                 inside=world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),still,still,m.fallDistance,m.ground);
             }
-            if(honey==null&&inside==null&&(!m.ground||m.fallDistance>0)&&simpleStillLivingBody(m,owner,still)){
-                inside=m.ground
-                        ?world.stillDrySupportedReset(m.box(),m.pos,(float)m.width(),(float)m.height(),m.fallDistance)
-                        :world.stillDryResidentContact(m.box(),m.pos,(float)m.width(),(float)m.height(),m.fallDistance);
+            if(honey==null&&inside==null&&(!m.ground||m.fallDistance>0)){
+                // At the actual NoAI continuation: earlier damage, ambient,
+                // receiver and RNG callbacks have already completed. Use the
+                // current owner read cut, not a turn-wide stale copy.
+                inside=stillOwnerContact(turn,still);
             }
             // Preserve the previously admitted vertical witness on
             // worlds/owners that cannot certify the expanded still cut.
@@ -4078,7 +4079,7 @@ final class LiveResidentMobs {
         var tag=m.original.children().get("variant");
         return tag==null||tag instanceof StringTag&&m.appearance.variant().equals(Appearance.key(tag,""));
     }
-    private boolean simpleStillLivingBody(Mob m,LiveItemEntities owner,Vec3 still){
+    private boolean stillBodySource(Mob m,LiveItemEntities owner){
         // Native ordinary active body inside effects also run with NoAI
         // after its disabled travel, even for the chicken/zombie/blaze.
         if(owner==null||m.baby()||m.jockey||m.wards!=null||m.impulse!=null||!m.equipment.isEmpty()
@@ -4086,8 +4087,70 @@ final class LiveResidentMobs {
                 ||m.panicTicks!=0||!Double.isFinite(m.fallDistance)||m.fallDistance<0)return false;
         if(m.growth!=null&&(m.growth.age()!=0||m.growth.inLove()!=0))return false;
         if(m.name.equals("minecraft:chicken")&&(m.chickenEgg==null||!stockEggVariant(m)))return false;
-        return knownCarryPeer(m)&&plainLifecycle(m.original.children())&&isolatedDryCarry(m,still)
-                &&owner.simpleCarryResidents(m.box(),still);
+        return knownCarryPeer(m)&&plainLifecycle(m.original.children());
+    }
+    private boolean simpleStillLivingBody(Mob m,LiveItemEntities owner,Vec3 still){
+        return stillBodySource(m,owner)&&isolatedDryCarry(m,still)&&owner.simpleCarryResidents(m.box(),still);
+    }
+    private record StillPeers(Aabb shell,List<Aabb> bodies,List<Aabb> followers){
+        StillPeers{bodies=List.copyOf(bodies);followers=List.copyOf(followers);}
+        boolean isolated(){
+            for(var box:bodies)if(shell.intersects(box))return false;
+            for(var box:followers)if(shell.intersects(box))return false;
+            return true;
+        }
+    }
+    /** The actual local region's stationary candidate geometry and follower
+     * boxes. A deliberately bounded cut declines large candidate rosters to
+     * the established coordinator path instead of guessing an empty query. */
+    private StillPeers captureStillPeers(Mob m,Aabb shell){
+        if(mobs.size()==1&&nearbyPlayers.isEmpty())return new StillPeers(shell,List.of(),List.of());
+        if(uncertainCarryPeers!=0)return null;
+        ArrayList<Aabb> bodies=null;
+        long home=byId.owner(m.id);
+        int x0=kinSection(shell.minX()),x1=kinSection(shell.maxX());
+        int y0=kinSection(shell.minY()),y1=kinSection(shell.maxY());
+        int z0=kinSection(shell.minZ()),z1=kinSection(shell.maxZ());
+        for(int x=x0;x<=x1;x++)for(int z=z0;z<=z1;z++)for(int y=y0;y<=y1;y++){
+            var row=carrySections.get(kinKey(x,y,z));
+            if(row==null)continue;
+            for(var other:row)if(other!=m){
+                if(byId.owner(other.id)!=home)return null;
+                if(bodies==null)bodies=new ArrayList<>(2);
+                if(bodies.size()==256)return null;
+                bodies.add(other.box());
+            }
+        }
+        if(nearbyPlayers.size()>256)return null;
+        var nearby=bodies==null?List.<Aabb>of():bodies;
+        if(nearbyPlayers.isEmpty())return new StillPeers(shell,nearby,List.of());
+        var followers=new ArrayList<Aabb>(nearbyPlayers.size());
+        for(var player:nearbyPlayers.values())followers.add(player.box());
+        return new StillPeers(shell,nearby,followers);
+    }
+    private LiveItemEntities.LivingFall stillOwnerContact(PreparedMobTurn turn,Vec3 still){
+        turn.require(BodyStage.TRAVEL);
+        var m=turn.body;var owner=turn.phase.owner;
+        if(!stillBodySource(m,owner))return null;
+        var body=m.box();
+        var shell=LiveItemEntities.dryCarryShell(body.sweep(still.x(),still.y(),still.z())).inflate(0,1,0);
+        if(world instanceof LiveItemPhysics physics&&physics.stillOwnerTerrainAvailable()
+                &&owner.localStillRead(byId.owner(m.id),shell)){
+            var peers=captureStillPeers(m,shell);
+            if(peers!=null){
+                // Consume the immutable candidate geometry, then keep the
+                // original complete held/opaque-roster check before terrain.
+                if(!peers.isolated()||!owner.simpleCarryResidents(body,still))return null;
+                var terrain=physics.prepareStillOwnerTerrain(body,m.pos,(float)m.width(),(float)m.height(),m.fallDistance,m.ground);
+                return physics.consumeStillOwnerTerrain(terrain);
+            }
+        }
+        // Existing unsupported, custom and across-owner coordinator reads.
+        // No new REGION, FULL, peer, or still-contact admission.
+        if(!isolatedDryCarry(m,still)||!owner.simpleCarryResidents(body,still))return null;
+        return m.ground
+                ?world.stillDrySupportedReset(body,m.pos,(float)m.width(),(float)m.height(),m.fallDistance)
+                :world.stillDryResidentContact(body,m.pos,(float)m.width(),(float)m.height(),m.fallDistance);
     }
     private static boolean simpleVerticalBody(Mob m,LiveItemEntities owner,ChunkPos from){
         // Detached fixtures have no held resident cut; refuse this witness.

@@ -1574,9 +1574,24 @@ public final class StockPlayInventoryOwner {
     }
     boolean openStorage(LivePlayWorld world,List<calcite.game.BlockPos> parts,StockStorageMenu.Kind kind,
                         BooleanSupplier valid,java.util.function.Supplier<calcite.game.Aabb> viewer,Consumer<byte[]> send)throws ProtocolException{
+        return openStorage(world,parts,kind,valid,viewer,send,null);
+    }
+    @FunctionalInterface interface PendingChestFill {boolean fill()throws IOException;}
+    boolean openStorage(LivePlayWorld world,List<calcite.game.BlockPos> parts,StockStorageMenu.Kind kind,
+                        BooleanSupplier valid,java.util.function.Supplier<calcite.game.Aabb> viewer,Consumer<byte[]> send,
+                        PendingChestFill fill)throws ProtocolException{
         check();
         if(table!=null||storage!=null||station!=null||cursor!=null||!ready.getAsBoolean()||!valid.getAsBoolean())return false;
         for(int n=0;n<=4;n++)if(inventory.menuSlot(n)!=null)return false;
+        // All existing window/cursor/readiness gates ran first. Only the
+        // ordinary actual use-on-block caller can supply this seeded
+        // source, never the command, spectator, or direct menu surfaces.
+        if(fill!=null&&kind==StockStorageMenu.Kind.CHEST&&parts.size()==1&&world.blockEntity(parts.getFirst())
+                .filter(e->e.children().containsKey("LootTable")).isPresent()){
+            if(spectatorMode())return false;
+            try{if(!fill.fill())return false;}
+            catch(IOException unavailable){throw new UncheckedIOException(unavailable);}
+        }
         StockStorageMenu contents;
         try { contents=new StockStorageMenu(world,parts,kind,held()); }
         catch(ProtocolException unavailable) { return false; }

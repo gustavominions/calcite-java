@@ -2461,6 +2461,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
             use.withCommittedPlacement(listensCommittedPlacement,committedPlacement);
         if(vitals!=null)use.withCakeVitals(()->vitals);
         ticketWorld.blockLoot().ifPresent(loot->use.withCakeLoot(loot,()->ticketWorld.stockGameRules().flag("block_drops")));
+        if(finalized.get()!=null&&replayTape==null&&world.dataPacks().enabled().equals(List.of("vanilla"))&&!world.dataPacks().hasWorldChanges()&&
+                realm.type().equals(dimension)&&realm.ceiling()==dimension.equals("minecraft:the_nether")&&
+                (dimension.equals("minecraft:overworld")||dimension.equals("minecraft:the_nether")||dimension.equals("minecraft:the_end"))&&
+                ticketWorld.advancements().filter(StockAdvancementCatalog::quietSeededStockChests).isPresent())
+            ticketWorld.blockLoot().ifPresent(use::withStockPendingChestLoot);
         use.withBedUse(click->useBed(dimension,hooks,click.hit().pos()));
         use.withAnchorUse(click->useAnchor(dimension,hooks,click));
         return use;

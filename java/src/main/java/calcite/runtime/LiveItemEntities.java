@@ -2582,6 +2582,18 @@ public final class LiveItemEntities {
         }
         return java.util.OptionalLong.of(count);
     }
+    /** The ordinary chest obstruction may include a seated cat's body
+     * above its lid, including a body overlapping a column edge. Cats
+     * aren't active in this bounded stock roster; any opaque matching,
+     * nested or unknown root or missing physical cut refuses the fill. */
+    boolean stockChestCatClear(BlockPos at){
+        check();if(LiveResidentMobs.type("minecraft:cat")!=null)return false;
+        var accessible=new LinkedHashSet<ChunkPos>();
+        for(int x=(at.x()-1)>>4;x<=(at.x()+1)>>4;x++)for(int z=(at.z()-1)>>4;z<=(at.z()+1)>>4;z++){
+            var p=new ChunkPos(x,z);if(!world.available(p))return false;accessible.add(p);
+        }
+        return completeSelectorCut(accessible,"cat");
+    }
     private boolean completeSelectorCut(Set<ChunkPos> accessible,String family){
         return completeSelectorCut(accessible,family,null);
     }
@@ -4760,6 +4772,16 @@ public final class LiveItemEntities {
     static boolean boundedDryCarry(Vec3 wanted){
         return Double.isFinite(wanted.x())&&Double.isFinite(wanted.y())&&Double.isFinite(wanted.z())
                 &&Math.abs(wanted.x())<=10&&Math.abs(wanted.y())<=10&&Math.abs(wanted.z())<=10;
+    }
+    /** The current published source owner must cover the complete isolated
+     * read shell. This is only a choice of read implementation, not a body,
+     * holder or foreign publication authorization. Whole mode stays whole. */
+    boolean localStillRead(long home,Aabb shell){
+        check();
+        var layout=residentReadLayout;if(layout==null)return true;
+        var lo=ChunkPos.containing(shell.minX(),shell.minZ());
+        var hi=ChunkPos.containing(shell.maxX(),shell.maxZ());
+        return home!=ResidentOwnerStore.UNPARTITIONED&&layout.ownsChunkBox(residentReadDimension,home,lo.x(),lo.z(),hi.x(),hi.z());
     }
     boolean simpleCarryResidents(Aabb body,Vec3 wanted){
         check();

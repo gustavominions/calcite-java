@@ -56,6 +56,65 @@ final class ResidentFallContact {
     }
     // Native SweetBerryBushBlock hurts only where Body.moved_across.
     // The actual held NoAI stationary witness proves there is no move.
+    /** Immutable endpoint cells of an already-qualified dry stationary
+     * body. The enclosing held shell is validated by its actual owner.
+     * No WorldChunk, fluid delegate, or holder survives this cut. */
+    static final class StillTerrain {
+        private final int x0,y0,z0,nx,ny,nz;
+        private final int[] states;
+        private final Vec3 feet;
+        private final float width,height;
+        private final double prior;
+        private final boolean grounded;
+        private StillTerrain(StillCells cells,int[] states,Vec3 feet,float width,float height,double prior,boolean grounded){
+            this.x0=cells.x0;this.y0=cells.y0;this.z0=cells.z0;this.nx=cells.nx;this.ny=cells.ny;this.nz=cells.nz;
+            this.states=states;this.feet=feet;this.width=width;this.height=height;this.prior=prior;this.grounded=grounded;
+        }
+        int state(BlockPos at){
+            int x=at.x()-x0,y=at.y()-y0,z=at.z()-z0;
+            if(x<0||x>=nx||y<0||y>=ny||z<0||z>=nz)
+                throw new IllegalStateException("stationary resident read escaped its prepared terrain");
+            return states[(z*ny+y)*nx+x];
+        }
+        LiveItemEntities.LivingFall contact(){
+            // The real enclosing dry proof included every cell of both
+            // the fluid body's inner box and the stationary inside walk.
+            // Even a fluid elsewhere in a neighboring section has no
+            // effect on this body. No further live-fluid query is needed.
+            var still=new Vec3(0,0,0);
+            var walk=new Walk(this);
+            livingWalk(walk,feet,width,height,still,still);
+            var fall=BodyKinematics.fall(walk.resetFall?0:prior,0,false,false,false);
+            if(grounded&&fall.pendingDistance()!=0)return null;
+            return new LiveItemEntities.LivingFall(fall,walk.unsupportedStick?LiveItemEntities.ResidentStuck.NONE:walk.stuck);
+        }
+    }
+    /** Native stationary walk endpoint, captured in the same owner traversal
+     * which qualifies the complete neutral shell. The array is transferred
+     * once and never exposed, and the consumer uses its own source order. */
+    static final class StillCells {
+        final int x0,y0,z0,nx,ny,nz;
+        private int[] states;
+        private int recorded;
+        StillCells(Vec3 feet,float width,float height){
+            var box=boxAt(feet,width,height).deflate(INNER);
+            x0=floor(box.minX());y0=floor(box.minY());z0=floor(box.minZ());
+            nx=floor(box.maxX())-x0+1;ny=floor(box.maxY())-y0+1;nz=floor(box.maxZ())-z0+1;
+            if(nx<1||ny<1||nz<1||(long)nx*ny*nz>64)
+                throw new IllegalArgumentException("unbounded stationary resident endpoint");
+            states=new int[nx*ny*nz];
+        }
+        void observe(int x,int y,int z,int state){
+            x-=x0;y-=y0;z-=z0;
+            if(x>=0&&x<nx&&y>=0&&y<ny&&z>=0&&z<nz){
+                states[(z*ny+y)*nx+x]=state;recorded++;
+            }
+        }
+        StillTerrain seal(Vec3 feet,float width,float height,double prior,boolean grounded){
+            if(states==null||recorded!=states.length)throw new IllegalStateException("incomplete stationary resident endpoint");
+            var cut=new StillTerrain(this,states,feet,width,height,prior,grounded);states=null;return cut;
+        }
+    }
     static LiveItemEntities.LivingFall afterStillLivingEffects(FluidCurrents.Blocks cells,Aabb body,Vec3 feet,float width,float height,double prior){
         var still=new Vec3(0,0,0);
         return afterLivingEffects(cells,body,feet,width,height,still,still,prior,false,true);
@@ -165,6 +224,7 @@ final class ResidentFallContact {
     }
     private static final class Walk {
         final FluidCurrents.Blocks cells;
+        final StillTerrain stillTerrain;
         final HashSet<BlockPos> visited=new HashSet<>();
         int left=16;
         final WalkMode mode;
@@ -176,7 +236,8 @@ final class ResidentFallContact {
         LiveItemEntities.ResidentStuck stuck=LiveItemEntities.ResidentStuck.NONE;
         Walk(FluidCurrents.Blocks cells){this(cells,WalkMode.WATER);}
         Walk(FluidCurrents.Blocks cells,WalkMode mode){this(cells,mode,false);}
-        Walk(FluidCurrents.Blocks cells,WalkMode mode,boolean stillBerry){this.cells=cells;this.mode=mode;this.stillBerry=stillBerry;}
+        Walk(FluidCurrents.Blocks cells,WalkMode mode,boolean stillBerry){this.cells=cells;this.mode=mode;this.stillBerry=stillBerry;this.stillTerrain=null;}
+        Walk(StillTerrain stillTerrain){this.stillTerrain=stillTerrain;cells=null;mode=WalkMode.LIVING;stillBerry=true;}
         boolean leg(Aabb start,int axis,double delta){return leg(start,shift(start,axis,delta),null,axis,delta);}
         boolean leg(Aabb start,Aabb target,Vec3 feet,int axis,double delta){
             this.feet=feet;
@@ -244,7 +305,7 @@ final class ResidentFallContact {
             var p=new BlockPos(x,y,z);
             if(seen!=null&&!seen.add(p))return false;
             if(mode==WalkMode.READS){reads.accept(p);return false;}
-            int state=cells.state(p);
+            int state=stillTerrain==null?cells.state(p):stillTerrain.state(p);
             if(mode!=WalkMode.WATER){
                 if(state<=0||state>=REG.blockStates().size())return false;
                 int type=REG.blockType(state);

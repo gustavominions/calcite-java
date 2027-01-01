@@ -648,8 +648,32 @@ public final class StockBlockLoot {
     java.util.function.Function<RandomGenerator,List<Stack>> authoredRoll(AuthoredEnchantedTable id){
         if(stockPredicateSource==null||itemFunctions==null||selectedLenses!=null||sequences!=null)
             throw bad("authenticated detached stock roll required");
+        return authoredPlan(id);
+    }
+    private java.util.function.Function<RandomGenerator,List<Stack>> authoredPlan(AuthoredEnchantedTable id){
         var compiled=compileTable(id.key,map(documents.get(id.key)),new HashSet<>(),false,true);
         return rng->stacks(compiled.generate(new Context(-1,null,rng,DETACHED)));
+    }
+    /** Only the six exact verified stock chest resources have this
+     * context-free source shape. A nonzero physical chest seed makes
+     * its own legacy stream, even when this gameplay table also owns
+     * a live sequence supplier. Never call/lend the supplier. */
+    StockContainerLootFill.Result seededStockChest(AuthoredEnchantedTable id,long seed){
+        if(seed==0||!id.key.startsWith("chests/")||stockPredicateSource==null||itemFunctions==null||
+                selectedLenses!=null||selectedModifiers!=null||!storageBlockTables.isEmpty()||!rejectedStorageBlocks.isEmpty()||
+                !contextFreeChest(map(documents.get(id.key))))throw bad("authenticated seeded stock chest roll required");
+        var random=new java.util.Random(seed);
+        return StockContainerLootFill.fill(authoredPlan(id).apply(random),new boolean[27],random);
+    }
+    private static final Set<String> SEEDED_CHEST_CONTEXT=Set.of("minecraft:chest","minecraft:item","minecraft:empty","minecraft:uniform",
+            "minecraft:set_count","minecraft:enchant_with_levels","minecraft:enchant_randomly","minecraft:set_damage");
+    private static boolean contextFreeChest(Object row){
+        if(row instanceof Map<?,?> fields){
+            if(fields.containsKey("condition")||fields.containsKey("conditions")||fields.containsKey("quality")||fields.containsKey("bonus_rolls"))return false;
+            if(fields.get("type") instanceof String type&&!SEEDED_CHEST_CONTEXT.contains(type))return false;
+            for(var value:fields.values())if(!contextFreeChest(value))return false;
+        }else if(row instanceof List<?> list){for(var value:list)if(!contextFreeChest(value))return false;}
+        return true;
     }
 
     /** Roll a named stock table using the context supplied by a loot command. */

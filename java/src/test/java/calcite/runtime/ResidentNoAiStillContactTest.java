@@ -86,7 +86,9 @@ public final class ResidentNoAiStillContactTest {
             var expected=new Vec3(bits(f[4]),bits(f[5]),bits(f[6]));
             if(expected.equals(ZERO))eq(receipt.stuck(),LiveItemEntities.ResidentStuck.NONE,label+" no sticky");
             else eq(receipt.stuck().scale(ONES),expected,label+" native sticky multiplier");
+            long before=p.stillOwnerTerrainUses();
             o.tick(List.of(COL),1,2);o.flush(1,()->{});verify(o,disk,feet,fall,false,label+" contact");
+            eq(p.stillOwnerTerrainUses(),before+1,label+" actual immutable cut consumed");
             blocks.setBlock(8,y,8,0);
             o.tick(List.of(COL),2,2);o.flush(2,()->{});verify(o,disk,feet,fall,false,label+" after block gone");
             if(kind==14||kind==0){
@@ -124,7 +126,9 @@ public final class ResidentNoAiStillContactTest {
                 if(expected.equals(ZERO))eq(r.stuck(),LiveItemEntities.ResidentStuck.NONE,label+" native no stick");
                 else eq(r.stuck().scale(ONES),expected,label+" native sticky multiplier");
             }else if(!control.equals("opaque"))eq(r,null,label+" refused terrain receipt");
+            long before=p.stillOwnerTerrainUses();
             o.tick(List.of(COL),1,2);o.flush(1,()->{});verify(o,disk,feet,good?0:7.5,true,label+" actual owner");
+            eq(p.stillOwnerTerrainUses(),before+(good?1:0),label+" immutable cut admission");
             if(good){
                 o.unload(COL);blocks.setBlock(8,64,8,0);
                 var cold=open(p,new ItemEntityAnvil(path));cold.tick(List.of(COL),2,2);cold.flush(2,()->{});
@@ -142,9 +146,97 @@ public final class ResidentNoAiStillContactTest {
             if(Set.of("wet","powder","stone").contains(kind)){
                 eq(p.stillDryResidentContact(target(o).box(),feet,WIDTH[0],HEIGHT[0],7.5),null,kind+" geometry refusal");
             }
+            long before=p.stillOwnerTerrainUses();
             o.tick(List.of(COL),1,2);o.flush(1,()->{});
             verify(o,disk,feet,7.5,kind.equals("ground"),kind+" existing conservative owner");
+            eq(p.stillOwnerTerrainUses(),before,kind+" no new cut");
         }finally{blocks.setBlock(8,64,8,0);}
+    }
+    private static void frozenTerrain(TicketedStockLevel level,LiveItemPhysics p,Path root)throws Exception{
+        var feet=feet(0,0);var col=level.editable(COL).orElseThrow().world();
+        var disk=new ItemEntityAnvil(root);disk.initializeIfAbsent(COL,List.of(row(0,feet,true,false)),0,()->{});
+        var owner=open(p,disk);var body=target(owner).box();
+        col.setBlock(8,64,8,state("cobweb"));
+        try{
+            var cut=p.prepareStillOwnerTerrain(body,feet,WIDTH[0],HEIGHT[0],7.5,false);
+            eq(cut!=null,true,"real held endpoint snapshot");
+            var contact=cut.contact();raw(contact.fall().pendingDistance(),0,"frozen contact");
+            eq(contact.stuck(),LiveItemEntities.ResidentStuck.WEB,"frozen web");
+            // No stale receipt is ever applied to the live body. A new
+            // ordinary production turn obtains the new physical terrain.
+            col.setBlock(8,64,8,0);
+            eq(cut.contact(),contact,"old immutable endpoint");
+            var fresh=p.prepareStillOwnerTerrain(body,feet,WIDTH[0],HEIGHT[0],7.5,false);
+            raw(fresh.contact().fall().pendingDistance(),7.5,"new empty endpoint");
+            long before=p.stillOwnerTerrainUses();
+            owner.tick(List.of(COL),1,2);owner.flush(1,()->{});
+            eq(p.stillOwnerTerrainUses(),before+1,"production used fresh read");
+            verify(owner,disk,feet,7.5,false,"new physical terrain not old frozen web");
+        }finally{col.setBlock(8,64,8,0);}
+    }
+    private static CompoundTag resident(Vec3 at,UUID id){
+        var fields=new LinkedHashMap<>(row(0,at,true,false).children());
+        fields.put("UUID",LiveItemEntities.uuidTag(id));return new CompoundTag(fields);
+    }
+    private static void observe(LiveItemEntities owner,Vec3 at){
+        var zero=new Vec3(0,0,0);
+        var body=new AuthoritativeMovement.Body(PlayerPose.STANDING,1,.6F,false,false,false,false,0,.08,true);
+        var profile=new AuthoritativeMovement.Profile(AuthoritativeMovement.Mode.SURVIVAL,AuthoritativeMovement.Abilities.SURVIVAL,
+                new AuthoritativeMovement.Posture(false,false,false,false,false),body);
+        var motion=new AuthoritativeMovement.Snapshot(new AuthoritativeMovement.Physics(at,zero,true,false,false,false,null,false),
+                new AuthoritativeMovement.Angles(0,0),profile,at,at,zero,0,0,0,false,0,true,false);
+        owner.followSnowballs(new UUID(3242,99),999,motion,-1,-1,ResidentHostileSight.PLAIN,null,"still-test",true);
+    }
+    private static void regionalPeers(Path root)throws Exception{
+        var left=new ChunkPos(-10,0);var right=new ChunkPos(10,0);
+        var ids=List.of(new UUID(3242,100),new UUID(3242,101),new UUID(3242,102),new UUID(3242,103));
+        var bodies=List.of(new Vec3(-151.5,64.2,8.5),new Vec3(-156.5,64.2,8.5),new Vec3(168.5,64.2,8.5),new Vec3(173.5,64.2,8.5));
+        try(var level=ResidentWaterFallTest.level(0)){
+            level.restoreTickets(List.of(new TicketSavedData.Restored(left,new ChunkTickets.Ticket(ChunkTickets.Type.FORCED,31)),
+                    new TicketSavedData.Restored(right,new ChunkTickets.Ticket(ChunkTickets.Type.FORCED,31))));
+            for(var at:level.fullDemand())TicketedStockReadinessTest.install(level,at);
+            level.promoteWaitingBodies();level.settleBetweenTicks();
+            var placement=level.regionPlacement(0);var layout=new RegionLayout();layout.update(placement.players(),placement.tickets());
+            var cut=layout.snapshot();eq(cut.regionsIn(0).size(),2,"two real ticket owners");
+            var p=physics(level);var disk=new ItemEntityAnvil(root.resolve("entities"));
+            var l=level.editable(left).orElseThrow().world();var r=level.editable(right).orElseThrow().world();
+            for(int i=0;i<4;i++){
+                var v=bodies.get(i);(i<2?l:r).setBlock(((int)Math.floor(v.x()))&15,64,8,state("cobweb"));
+            }
+            disk.initializeIfAbsent(left,List.of(resident(bodies.get(0),ids.get(0)),resident(bodies.get(1),ids.get(1))),0,()->{});
+            disk.initializeIfAbsent(right,List.of(resident(bodies.get(2),ids.get(2)),resident(bodies.get(3),ids.get(3))),0,()->{});
+            var owner=new LiveItemEntities(p,disk,new StockEntityIds(),UUID::randomUUID);
+            owner.bindBodySeeds(new RegionCounters.Seeds(3242L,0),()->0L);
+            owner.publishSpawnRegionCut(cut,0);
+            for(var at:List.of(left,right))owner.activate(at);
+            var holders=owner.loadedColumns();var demand=Set.copyOf(level.fullDemand());
+            // The other cow is present in each actual packed section,
+            // outside the captured body's isolation shell. The first
+            // follower intersects one current body and must fence it.
+            observe(owner,bodies.getFirst());
+            long before=p.stillOwnerTerrainUses();owner.tick(List.of(left,right),1,2);owner.flush(1,()->{});
+            eq(p.stillOwnerTerrainUses(),before+3,"three positive owner cuts, one follower refusal");
+            // That refused read-cut candidate may still use its pre-existing
+            // isolated vertical/contact fallback; it must not count as a
+            // captured owner turn nor lose the existing physical reset.
+            var stored=new HashMap<UUID,CompoundTag>();
+            for(var at:List.of(left,right))for(var row:disk.read(at).entities())stored.put(LiveItemEntities.uuid(row.children().get("UUID")),row);
+            for(int i=0;i<4;i++)raw(((DoubleTag)stored.get(ids.get(i)).children().get("fall_distance")).value(),0,"existing coordinator fallback or owner cut "+i);
+            observe(owner,new Vec3(0,64.2,8.5));owner.tick(List.of(left,right),2,2);owner.flush(2,()->{});
+            eq(p.stillOwnerTerrainUses(),before+7,"all four new owner cuts after follower withdrawal");
+            for(var at:List.of(left,right))for(var row:disk.read(at).entities())raw(((DoubleTag)row.children().get("fall_distance")).value(),0,"fresh physical zero");
+            eq(owner.loadedColumns(),holders,"no new holder");eq(Set.copyOf(level.fullDemand()),demand,"no new FULL demand");
+            for(var at:holders)owner.unload(at);
+            var coldDisk=new ItemEntityAnvil(root.resolve("entities"));
+            var cold=new LiveItemEntities(p,coldDisk,new StockEntityIds(),UUID::randomUUID);
+            cold.bindBodySeeds(new RegionCounters.Seeds(3242L,0),()->0L);
+            cold.publishSpawnRegionCut(cut,0);for(var at:List.of(left,right))cold.activate(at);
+            eq(cold.mobViews().size(),4,"four physical cold residents");
+            cold.tick(List.of(left,right),3,2);cold.flush(3,()->{});
+            eq(p.stillOwnerTerrainUses(),before+11,"four current cold owner cuts");
+            for(var at:List.of(left,right))for(var row:coldDisk.read(at).entities())raw(((DoubleTag)row.children().get("fall_distance")).value(),0,"cold physical zero");
+            eq(cold.loadedColumns(),holders,"same owner columns after cold");eq(Set.copyOf(level.fullDemand()),demand,"cold unchanged FULL demand");
+        }
     }
     public static void main(String[] args)throws Exception{
         List<String[]> rows;
@@ -174,10 +266,13 @@ public final class ResidentNoAiStillContactTest {
                 var f=rows.get(i);eq(Integer.parseInt(f[0]),s,"species");eq(Integer.parseInt(f[1]),k,"state");eq(Integer.parseInt(f[2]),g,"geometry");
                 scene(level,p,root.resolve("scene-"+(i++)),s,k,g,f);
             }
+            frozenTerrain(level,p,root.resolve("frozen"));
+            regionalPeers(root.resolve("regional"));
             for(var kind:List.of("wet","powder","stone","opaque","ground"))refused(level,p,root.resolve(kind),kind);
             for(int sp=0;sp<7;sp++)for(int k=0;k<6;k++)supported(level,p,root.resolve("ground-"+sp+"-"+k),sp,k,"",rows);
             for(String control:List.of("no floor","floating","ledge","magma","air","wet","powder","opaque"))
                 supported(level,p,root.resolve("ground-"+control),0,0,control,rows);
+            System.out.println("immutable owner cut: frozen web/new air, four real residents in two forced regions, actual follower refusal then fresh cuts and cold re-admission");
             System.out.println("grounded: 42 real reset-before-fallOn scenes, 42 Anvil restarts, 8 refusal controls");
             System.out.println("ResidentNoAiStillContactTest: 420 native held stationary contact projections, 840 actual body turns, 56 physical Anvil restarts, seven stock species, nine climbables/web/four berry ages, 5 conservative controls");
         }finally{try(var p=Files.walk(root)){for(var f:p.sorted(Comparator.reverseOrder()).toList())Files.delete(f);}}
