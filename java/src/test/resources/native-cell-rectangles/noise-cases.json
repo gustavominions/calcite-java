@@ -1,0 +1,1168 @@
+[
+  {
+    "id": "perlin-legacy-cells-0",
+    "input": {
+      "random": "legacy",
+      "seed": "-8958375584564445353",
+      "noise": {
+        "type": "perlin"
+      },
+      "fn": "volume",
+      "volume": [
+        5,
+        49,
+        5,
+        18101632,
+        -64,
+        -16651808,
+        4,
+        8,
+        4
+      ],
+      "xz_scale": "0.25",
+      "y_scale": "0",
+      "amplitude": "1"
+    },
+    "bytes": 4900,
+    "sha256": "ab1a0e3a0ac1426630757297f5afabb8f87436ab5506c53efdc7d2cb794e016e",
+    "golden": "51ab8ea5062df2e629a54bbbc598e2bffb138d6d6321774b56d1881727640222"
+  },
+  {
+    "id": "perlin-legacy-cells-1",
+    "input": {
+      "random": "legacy",
+      "seed": "12345",
+      "noise": {
+        "type": "perlin"
+      },
+      "fn": "volume",
+      "volume": [
+        5,
+        49,
+        5,
+        23289568,
+        -64,
+        24130144,
+        4,
+        8,
+        4
+      ],
+      "xz_scale": "1",
+      "y_scale": "1",
+      "amplitude": "1"
+    },
+    "bytes": 4900,
+    "sha256": "6f8a4849a03f91d7661f2ec811b5aea8fbc866c50fc8a9e214f8f8816f37d65b",
+    "golden": "7cf2649835b7f340f09a4a409be851267a1d4ffccf11792c7cfee98f7601e2a3"
+  },
+  {
+    "id": "perlin-legacy-cells-2",
+    "input": {
+      "random": "legacy",
+      "seed": "-4680880236174305739",
+      "noise": {
+        "type": "perlin"
+      },
+      "fn": "volume",
+      "volume": [
+        5,
+        49,
+        5,
+        -6823360,
+        -64,
+        -24262048,
+        4,
+        8,
+        4
+      ],
+      "xz_scale": "0.015625",
+      "y_scale": "0.0078125",
+      "amplitude": "1"
+    },
+    "bytes": 4900,
+    "sha256": "eff6d2f6c902007e93147ea26db7a7309a2bf2e5de084349ff1df9af66030de4",
+    "golden": "65d679fa1d133855bd0257d62ec36b0275e7f3233ed5b6fa8de51638c5804045"
+  },
+  {
+    "id": "perlin-legacy-random-0",
+    "input": {
+      "random": "legacy",
+      "seed": "-9223372036854775808",
+      "noise": {
+        "type": "perlin"
+      },
+      "fn": "volume",
+      "volume": [
+        3,
+        25,
+        3,
+        -15617101,
+        -1246,
+        10789739,
+        3,
+        3,
+        7
+      ],
+      "xz_scale": "1.0989501661582015",
+      "y_scale": "1.4670393614376998",
+      "amplitude": "1.5920748950848607"
+    },
+    "bytes": 900,
+    "sha256": "bfec7fe60f9f573429eab832510a5e5c82acf8d80873e0b0fca1b91d55f2cbc5",
+    "golden": "280a04b8ef3a0ac48dbb2ba387dab091df08daed9c4d2ca9f98b7fe1196b5908"
+  },
+  {
+    "id": "perlin-legacy-random-1",
+    "input": {
+      "random": "legacy",
+      "seed": "-1878275032234650510",
+      "noise": {
+        "type": "perlin"
+      },
+      "fn": "volume",
+      "volume": [
+        3,
+        9,
+        5,
+        -25624613,
+        -665,
+        -4925179,
+        4,
+        6,
+        5
+      ],
+      "xz_scale": "1.729081591149967",
+      "y_scale": "1.9172966329199865",
+      "amplitude": "-0.10094086566729032"
+    },
+    "bytes": 540,
+    "sha256": "4fbdf256e9caf597f0ca6b82c2093a2128bd7da27d5778244705dfd3029c7227",
+    "golden": "a5fd14acf6b432f20edb2a4ff501266a9cae02e64a29ea5da57da4b599ea3301"
+  },
+  {
+    "id": "perlin-xoroshiro-cells-0",
+    "input": {
+      "random": "xoroshiro",
+      "seed": "3158136598858418189",
+      "noise": {
+        "type": "perlin"
+      },
+      "fn": "volume",
+      "volume": [
+        5,
+        49,
+        5,
+        -8673280,
+        -64,
+        8874304,
+        4,
+        8,
+        4
+      ],
+      "xz_scale": "0.25",
+      "y_scale": "0",
+      "amplitude": "1"
+    },
+    "bytes": 4900,
+    "sha256": "8bd7b21e1ff0cab97164f11ba39b9c224548666aac7df7e740fc3b0ace16d085",
+    "golden": "fda7e83cc78b30be2fa53b6a2ccbb9fd177a560029353789261d553e02ef0252"
+  },
+  {
+    "id": "perlin-xoroshiro-cells-1",
+    "input": {
+      "random": "xoroshiro",
+      "seed": "-503855531452752760",
+      "noise": {
+        "type": "perlin"
+      },
+      "fn": "volume",
+      "volume": [
+        5,
+        49,
+        5,
+        22949088,
+        -64,
+        8336160,
+        4,
+        8,
+        4
+      ],
+      "xz_scale": "1",
+      "y_scale": "1",
+      "amplitude": "1"
+    },
+    "bytes": 4900,
+    "sha256": "bd60ebe34a9847f36e4f7e0d72b5a6baa5cc7f4f31bc2820a6eb213c132bb55d",
+    "golden": "82e144ee995f9d2354bf68734e35162c207838e0f06cfe3b7c53cd27c960603d"
+  },
+  {
+    "id": "perlin-xoroshiro-cells-2",
+    "input": {
+      "random": "xoroshiro",
+      "seed": "4211832891478783765",
+      "noise": {
+        "type": "perlin"
+      },
+      "fn": "volume",
+      "volume": [
+        5,
+        49,
+        5,
+        -1107520,
+        -64,
+        -22605376,
+        4,
+        8,
+        4
+      ],
+      "xz_scale": "0.015625",
+      "y_scale": "0.0078125",
+      "amplitude": "1"
+    },
+    "bytes": 4900,
+    "sha256": "f02736709fa4e6494a542b0d756ce8b659245aa457645ae31b370e9dbf82c223",
+    "golden": "77b4c447b49d07f7c1c5634084cd4d3ae91542da3f4925174d83be9f46379f1d"
+  },
+  {
+    "id": "perlin-xoroshiro-random-0",
+    "input": {
+      "random": "xoroshiro",
+      "seed": "-193649704641330454",
+      "noise": {
+        "type": "perlin"
+      },
+      "fn": "volume",
+      "volume": [
+        3,
+        16,
+        4,
+        -21343329,
+        331,
+        -16006982,
+        9,
+        8,
+        8
+      ],
+      "xz_scale": "0.8325744304345533",
+      "y_scale": "1.136190021502398",
+      "amplitude": "-0.20223105707605749"
+    },
+    "bytes": 768,
+    "sha256": "de136d47e9fedbd46869ba0c2217a29b0e5057ca627135f83f13dd99dcbe03e1",
+    "golden": "40cad3d12824f7fafb7bca2a4015e9e3493211d98c7d5b9caa3eb86414d2cf4a"
+  },
+  {
+    "id": "normal-temperature-legacy-cells-0",
+    "input": {
+      "random": "legacy",
+      "seed": "5485579359874047911",
+      "noise": {
+        "type": "normal",
+        "parameters": {
+          "amplitude_modifiers": [
+            1.5,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "base_amplitude": 1.2453007926713473,
+          "base_octave": -10,
+          "octave_count": 6
+        }
+      },
+      "fn": "volume",
+      "volume": [
+        5,
+        49,
+        5,
+        -18045904,
+        -64,
+        9538736,
+        4,
+        8,
+        4
+      ],
+      "xz_scale": "0.25",
+      "y_scale": "0",
+      "amplitude": "1"
+    },
+    "bytes": 4900,
+    "sha256": "f115ab9cafa30bbfb383812f2308b111017e39308cdb9cfbfbcad7c91655bdc5",
+    "golden": "5d3ccd5a4f08daabf950c553ce22a4ee4d6fed699a60d736cc0ea8c72cf2e4ca"
+  },
+  {
+    "id": "normal-temperature-legacy-cells-1",
+    "input": {
+      "random": "legacy",
+      "seed": "-8361809595904152438",
+      "noise": {
+        "type": "normal",
+        "parameters": {
+          "amplitude_modifiers": [
+            1.5,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "base_amplitude": 1.2453007926713473,
+          "base_octave": -10,
+          "octave_count": 6
+        }
+      },
+      "fn": "volume",
+      "volume": [
+        5,
+        49,
+        5,
+        -26247376,
+        -64,
+        22217216,
+        4,
+        8,
+        4
+      ],
+      "xz_scale": "1",
+      "y_scale": "1",
+      "amplitude": "1"
+    },
+    "bytes": 4900,
+    "sha256": "4fd3723092a434bb3c48a4f95f2dc5a554736fff12e7daeb8fb990e62730bd0c",
+    "golden": "002c525c617ea0f80eeca08601f54a2371cd2ec75ff4800ddbb94ca978755026"
+  },
+  {
+    "id": "normal-temperature-legacy-random-1",
+    "input": {
+      "random": "legacy",
+      "seed": "6338311562649588371",
+      "noise": {
+        "type": "normal",
+        "parameters": {
+          "amplitude_modifiers": [
+            1.5,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "base_amplitude": 1.2453007926713473,
+          "base_octave": -10,
+          "octave_count": 6
+        }
+      },
+      "fn": "volume",
+      "volume": [
+        2,
+        31,
+        1,
+        -5265703,
+        -1877,
+        10516701,
+        2,
+        6,
+        5
+      ],
+      "xz_scale": "1.328734999175567",
+      "y_scale": "1.021265249376315",
+      "amplitude": "-1.3139355853332022"
+    },
+    "bytes": 248,
+    "sha256": "a1b92c9a619e2d6898c800dc923c83a3f2d73f0fd63ac3f11338ed44d75d2539",
+    "golden": "55e83593f9fd53cd4fa7059a35380980bc9330b533ea3d70cdd2ee4abfe11205"
+  },
+  {
+    "id": "normal-temperature-xoroshiro-cells-0",
+    "input": {
+      "random": "xoroshiro",
+      "seed": "-6793920281087863450",
+      "noise": {
+        "type": "normal",
+        "parameters": {
+          "amplitude_modifiers": [
+            1.5,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "base_amplitude": 1.2453007926713473,
+          "base_octave": -10,
+          "octave_count": 6
+        }
+      },
+      "fn": "volume",
+      "volume": [
+        5,
+        49,
+        5,
+        -29947744,
+        -64,
+        -9468656,
+        4,
+        8,
+        4
+      ],
+      "xz_scale": "0.25",
+      "y_scale": "0",
+      "amplitude": "1"
+    },
+    "bytes": 4900,
+    "sha256": "84c4ee4d684b29757dd95e403750b381c2f904f0f86c661de8f61e08e1773e6d",
+    "golden": "2b2a5a4d4710e5ef42b6b244aa6e22fce1cac8e63b21495ff046dca4a9f40e3b"
+  },
+  {
+    "id": "normal-temperature-xoroshiro-cells-1",
+    "input": {
+      "random": "xoroshiro",
+      "seed": "-6752102807715623756",
+      "noise": {
+        "type": "normal",
+        "parameters": {
+          "amplitude_modifiers": [
+            1.5,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "base_amplitude": 1.2453007926713473,
+          "base_octave": -10,
+          "octave_count": 6
+        }
+      },
+      "fn": "volume",
+      "volume": [
+        5,
+        49,
+        5,
+        -23513008,
+        -64,
+        -13069568,
+        4,
+        8,
+        4
+      ],
+      "xz_scale": "1",
+      "y_scale": "1",
+      "amplitude": "1"
+    },
+    "bytes": 4900,
+    "sha256": "a642178770110797312a71c226bb359ea25e403fb434edf28852fb2f2c6f06e6",
+    "golden": "7eea088c227d4f970f1b5ac61e69feefd1494db745154152a156956ad8c09abb"
+  },
+  {
+    "id": "normal-continentalness-legacy-cells-0",
+    "input": {
+      "random": "legacy",
+      "seed": "-1",
+      "noise": {
+        "type": "normal",
+        "parameters": {
+          "amplitude_modifiers": [
+            1.0,
+            1.0,
+            2.0,
+            2.0,
+            2.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "base_amplitude": 0.8880832896205223,
+          "base_octave": -9,
+          "octave_count": 9
+        }
+      },
+      "fn": "volume",
+      "volume": [
+        5,
+        49,
+        5,
+        -17007232,
+        -64,
+        -11766608,
+        4,
+        8,
+        4
+      ],
+      "xz_scale": "0.25",
+      "y_scale": "0",
+      "amplitude": "1"
+    },
+    "bytes": 4900,
+    "sha256": "fdcef37ab6be55bdab7f0e0c436c44441f80714221ff4f7b0fddaae5c2eea511",
+    "golden": "faea03451ab04598763dd6a92dc2ec82c055e0b75e04bcdc14b4289d16057140"
+  },
+  {
+    "id": "normal-continentalness-legacy-cells-1",
+    "input": {
+      "random": "legacy",
+      "seed": "6356573285758362881",
+      "noise": {
+        "type": "normal",
+        "parameters": {
+          "amplitude_modifiers": [
+            1.0,
+            1.0,
+            2.0,
+            2.0,
+            2.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "base_amplitude": 0.8880832896205223,
+          "base_octave": -9,
+          "octave_count": 9
+        }
+      },
+      "fn": "volume",
+      "volume": [
+        5,
+        49,
+        5,
+        21278112,
+        -64,
+        -7378496,
+        4,
+        8,
+        4
+      ],
+      "xz_scale": "1",
+      "y_scale": "1",
+      "amplitude": "1"
+    },
+    "bytes": 4900,
+    "sha256": "b292d162d37128c9a3268229c9f01772b4e6abcabd1a4341a05f4a0ad239a89c",
+    "golden": "fb2ba1675e140c11d7364347323fffe3dd7eb92d6942ca70a949a05a4803975d"
+  },
+  {
+    "id": "normal-continentalness-legacy-random-1",
+    "input": {
+      "random": "legacy",
+      "seed": "9223372036854775807",
+      "noise": {
+        "type": "normal",
+        "parameters": {
+          "amplitude_modifiers": [
+            1.0,
+            1.0,
+            2.0,
+            2.0,
+            2.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "base_amplitude": 0.8880832896205223,
+          "base_octave": -9,
+          "octave_count": 9
+        }
+      },
+      "fn": "volume",
+      "volume": [
+        1,
+        4,
+        2,
+        12379287,
+        109,
+        12813450,
+        6,
+        9,
+        2
+      ],
+      "xz_scale": "0.31743068196670077",
+      "y_scale": "1.7134724679965854",
+      "amplitude": "0.7663387447806258"
+    },
+    "bytes": 32,
+    "sha256": "ff393638283ff07e96ce31275dcd8f891dd7b0bd07712d9dc09bc8af249cc153",
+    "golden": "1da2c73d748c289aaf14128153bec3b1905b7cf62aa4dd6b1d5561831cd2e7da"
+  },
+  {
+    "id": "normal-continentalness-xoroshiro-cells-0",
+    "input": {
+      "random": "xoroshiro",
+      "seed": "12345",
+      "noise": {
+        "type": "normal",
+        "parameters": {
+          "amplitude_modifiers": [
+            1.0,
+            1.0,
+            2.0,
+            2.0,
+            2.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "base_amplitude": 0.8880832896205223,
+          "base_octave": -9,
+          "octave_count": 9
+        }
+      },
+      "fn": "volume",
+      "volume": [
+        5,
+        49,
+        5,
+        -7080928,
+        -64,
+        -28129120,
+        4,
+        8,
+        4
+      ],
+      "xz_scale": "0.25",
+      "y_scale": "0",
+      "amplitude": "1"
+    },
+    "bytes": 4900,
+    "sha256": "23501632a65b3a111f5c9562d6070a709625e9484d95d14daa2564d0dd9b4ce0",
+    "golden": "ba84a703e88b5c9b63c8f9d08db648ca34a3783a61d30228ee92fc27f66890b3"
+  },
+  {
+    "id": "normal-continentalness-xoroshiro-cells-1",
+    "input": {
+      "random": "xoroshiro",
+      "seed": "-8390184790769630376",
+      "noise": {
+        "type": "normal",
+        "parameters": {
+          "amplitude_modifiers": [
+            1.0,
+            1.0,
+            2.0,
+            2.0,
+            2.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "base_amplitude": 0.8880832896205223,
+          "base_octave": -9,
+          "octave_count": 9
+        }
+      },
+      "fn": "volume",
+      "volume": [
+        5,
+        49,
+        5,
+        4122240,
+        -64,
+        -24834784,
+        4,
+        8,
+        4
+      ],
+      "xz_scale": "1",
+      "y_scale": "1",
+      "amplitude": "1"
+    },
+    "bytes": 4900,
+    "sha256": "fc13d3de52a65d99480b235683e32687d6c753972a5bdc5a420a1e1f5cfd7a0c",
+    "golden": "db55a0b1dddcd79cc9dc5710c864ebba842a82f11a20b531bef9910d648bc21e"
+  },
+  {
+    "id": "normal-spaghetti_3d_1-legacy-cells-0",
+    "input": {
+      "random": "legacy",
+      "seed": "-1",
+      "noise": {
+        "type": "normal",
+        "parameters": {
+          "base_amplitude": 0.955388882960065,
+          "base_octave": -7
+        }
+      },
+      "fn": "volume",
+      "volume": [
+        5,
+        49,
+        5,
+        -14341968,
+        -64,
+        -25975888,
+        4,
+        8,
+        4
+      ],
+      "xz_scale": "0.25",
+      "y_scale": "0",
+      "amplitude": "1"
+    },
+    "bytes": 4900,
+    "sha256": "bbdef205367eeb23fc0e2c8ffaf53f3ace942524ee5e2bfdd68ee2e05189e145",
+    "golden": "be92febe15267340cb89e668b1ccfbcb3ba4ffd4a054e561211468792833b447"
+  },
+  {
+    "id": "normal-spaghetti_3d_1-legacy-cells-1",
+    "input": {
+      "random": "legacy",
+      "seed": "4103281081837761323",
+      "noise": {
+        "type": "normal",
+        "parameters": {
+          "base_amplitude": 0.955388882960065,
+          "base_octave": -7
+        }
+      },
+      "fn": "volume",
+      "volume": [
+        5,
+        49,
+        5,
+        8066896,
+        -64,
+        -13471696,
+        4,
+        8,
+        4
+      ],
+      "xz_scale": "1",
+      "y_scale": "1",
+      "amplitude": "1"
+    },
+    "bytes": 4900,
+    "sha256": "90394f28be29aaa7385895211f0c2a84e8f56396ddb535d143151966d0903a38",
+    "golden": "90b338a6563f5745ddbd146b4d496f5c6421fecc7d8a15f2d8f103c14da4dd01"
+  },
+  {
+    "id": "normal-spaghetti_3d_1-xoroshiro-cells-0",
+    "input": {
+      "random": "xoroshiro",
+      "seed": "-8416297524384578651",
+      "noise": {
+        "type": "normal",
+        "parameters": {
+          "base_amplitude": 0.955388882960065,
+          "base_octave": -7
+        }
+      },
+      "fn": "volume",
+      "volume": [
+        5,
+        49,
+        5,
+        -18237920,
+        -64,
+        28353456,
+        4,
+        8,
+        4
+      ],
+      "xz_scale": "0.25",
+      "y_scale": "0",
+      "amplitude": "1"
+    },
+    "bytes": 4900,
+    "sha256": "523e6ae3091c43e27dc0fff2534065adbd424499f3650441da385794f130e92e",
+    "golden": "db7cd9a3dc591ca50306ed25ba851e1a86e2f1c8862543179ba574064c412065"
+  },
+  {
+    "id": "normal-spaghetti_3d_1-xoroshiro-cells-1",
+    "input": {
+      "random": "xoroshiro",
+      "seed": "-5990574489979294700",
+      "noise": {
+        "type": "normal",
+        "parameters": {
+          "base_amplitude": 0.955388882960065,
+          "base_octave": -7
+        }
+      },
+      "fn": "volume",
+      "volume": [
+        5,
+        49,
+        5,
+        -12591264,
+        -64,
+        14980080,
+        4,
+        8,
+        4
+      ],
+      "xz_scale": "1",
+      "y_scale": "1",
+      "amplitude": "1"
+    },
+    "bytes": 4900,
+    "sha256": "8d9fdac9b132bd9748f89cd3355b3e30326e244464275828e9d9e1093ce971e0",
+    "golden": "539453a1fca94463ce02294beb1b36182b9d7e803ada74b0eb51b840300a674d"
+  },
+  {
+    "id": "normal-aquifer_barrier-legacy-cells-0",
+    "input": {
+      "random": "legacy",
+      "seed": "-9223372036854775808",
+      "noise": {
+        "type": "normal",
+        "parameters": {
+          "base_amplitude": 0.955388882960065,
+          "base_octave": -3
+        }
+      },
+      "fn": "volume",
+      "volume": [
+        5,
+        49,
+        5,
+        -17754160,
+        -64,
+        -24713536,
+        4,
+        8,
+        4
+      ],
+      "xz_scale": "0.25",
+      "y_scale": "0",
+      "amplitude": "1"
+    },
+    "bytes": 4900,
+    "sha256": "40920316f28f49f674db674f36cb758123b7242c89b5731db26565321dc65bdd",
+    "golden": "67305f1015a5ebb38eff4fbb9efb0b1ce6a7cb3c8f39a49627375612888ff7d4"
+  },
+  {
+    "id": "normal-aquifer_barrier-legacy-cells-1",
+    "input": {
+      "random": "legacy",
+      "seed": "1",
+      "noise": {
+        "type": "normal",
+        "parameters": {
+          "base_amplitude": 0.955388882960065,
+          "base_octave": -3
+        }
+      },
+      "fn": "volume",
+      "volume": [
+        5,
+        49,
+        5,
+        -28183008,
+        -64,
+        -1767152,
+        4,
+        8,
+        4
+      ],
+      "xz_scale": "1",
+      "y_scale": "1",
+      "amplitude": "1"
+    },
+    "bytes": 4900,
+    "sha256": "28c7d41f753be3997ccd8ca57436c4f1007a7eb41b4d4d6fb5bc87122c661649",
+    "golden": "c3d8f62dd27a3213604c66b9356e8b67e19f8418408792620f1fcb07efecdcd0"
+  },
+  {
+    "id": "normal-aquifer_barrier-xoroshiro-cells-0",
+    "input": {
+      "random": "xoroshiro",
+      "seed": "0",
+      "noise": {
+        "type": "normal",
+        "parameters": {
+          "base_amplitude": 0.955388882960065,
+          "base_octave": -3
+        }
+      },
+      "fn": "volume",
+      "volume": [
+        5,
+        49,
+        5,
+        -24648000,
+        -64,
+        26934400,
+        4,
+        8,
+        4
+      ],
+      "xz_scale": "0.25",
+      "y_scale": "0",
+      "amplitude": "1"
+    },
+    "bytes": 4900,
+    "sha256": "1c1bd5ada531e51fccdc88f72a68ab27c14e98bd77ab11ef465df724ecc0c73f",
+    "golden": "639e1e81247526edc4368e4f87ad4ede81a2a36613d7c6775e97038430dc0a43"
+  },
+  {
+    "id": "normal-aquifer_barrier-xoroshiro-cells-1",
+    "input": {
+      "random": "xoroshiro",
+      "seed": "1459074304512354940",
+      "noise": {
+        "type": "normal",
+        "parameters": {
+          "base_amplitude": 0.955388882960065,
+          "base_octave": -3
+        }
+      },
+      "fn": "volume",
+      "volume": [
+        5,
+        49,
+        5,
+        -19167776,
+        -64,
+        18955744,
+        4,
+        8,
+        4
+      ],
+      "xz_scale": "1",
+      "y_scale": "1",
+      "amplitude": "1"
+    },
+    "bytes": 4900,
+    "sha256": "be5f400c1ecd990bf17164d89450a2d95da22198cd7ed8642ee2ebcdf7f57c86",
+    "golden": "95ca4b1834c57ce6c702a40b4790b180bb5445a84cc1800e2e7beaa264371217"
+  },
+  {
+    "id": "legacy-nether-0-legacy-cells-0",
+    "input": {
+      "random": "legacy",
+      "seed": "-1",
+      "noise": {
+        "type": "legacy_nether",
+        "parameters": {
+          "base_amplitude": 0.9494731054427981,
+          "base_octave": -7,
+          "octave_count": 2
+        }
+      },
+      "fn": "volume",
+      "volume": [
+        5,
+        49,
+        5,
+        3082544,
+        -64,
+        -11917184,
+        4,
+        8,
+        4
+      ],
+      "xz_scale": "0.25",
+      "y_scale": "0",
+      "amplitude": "1"
+    },
+    "bytes": 4900,
+    "sha256": "278ad8b2b285d2f9a5b51d30b4119fb493b9f4157cca74a5a1818570b6ee0d58",
+    "golden": "b79a0cd810761927cd5a4f3c8d9053299060f8bf3d069c9323aebde62b30276d"
+  },
+  {
+    "id": "legacy-nether-0-legacy-random-1",
+    "input": {
+      "random": "legacy",
+      "seed": "1",
+      "noise": {
+        "type": "legacy_nether",
+        "parameters": {
+          "base_amplitude": 0.9494731054427981,
+          "base_octave": -7,
+          "octave_count": 2
+        }
+      },
+      "fn": "volume",
+      "volume": [
+        1,
+        5,
+        2,
+        24625534,
+        24,
+        -8033787,
+        5,
+        1,
+        4
+      ],
+      "xz_scale": "0.11662799169218196",
+      "y_scale": "1.0359544051444989",
+      "amplitude": "0.5906165700935633"
+    },
+    "bytes": 40,
+    "sha256": "07913fa3cfd86f87d8b9435038d5c7bb346f6f28c7514c83010135d10410d0c7",
+    "golden": "9452f548900ea2b3608de70beb44b1bf96a5889d4150d26b44122e99429f9749"
+  },
+  {
+    "id": "legacy-nether-0-xoroshiro-cells-0",
+    "input": {
+      "random": "xoroshiro",
+      "seed": "-9223372036854775808",
+      "noise": {
+        "type": "legacy_nether",
+        "parameters": {
+          "base_amplitude": 0.9494731054427981,
+          "base_octave": -7,
+          "octave_count": 2
+        }
+      },
+      "fn": "volume",
+      "volume": [
+        5,
+        49,
+        5,
+        -23134272,
+        -64,
+        -12845984,
+        4,
+        8,
+        4
+      ],
+      "xz_scale": "0.25",
+      "y_scale": "0",
+      "amplitude": "1"
+    },
+    "bytes": 4900,
+    "sha256": "de4f37459b015697379a0a19f1b5520d6917046cb3b4a4c08f743670032f9d12",
+    "golden": "8265e4feffe262a2fb6d30d11c351c90ebab0e2687beb24e08b62bd69da0ee47"
+  },
+  {
+    "id": "legacy-nether-0-xoroshiro-random-1",
+    "input": {
+      "random": "xoroshiro",
+      "seed": "0",
+      "noise": {
+        "type": "legacy_nether",
+        "parameters": {
+          "base_amplitude": 0.9494731054427981,
+          "base_octave": -7,
+          "octave_count": 2
+        }
+      },
+      "fn": "volume",
+      "volume": [
+        3,
+        23,
+        4,
+        27164802,
+        1527,
+        -13564455,
+        5,
+        3,
+        3
+      ],
+      "xz_scale": "1.283120793114956",
+      "y_scale": "1.0683325555534737",
+      "amplitude": "-1.1873184313562613"
+    },
+    "bytes": 1104,
+    "sha256": "b8bcd3dd2448fdba4702c68d9ea50c4875e2816052e4be1e0b2e92a521bc9e5e",
+    "golden": "1169c8ef6d83bab8b4d4540f6abcb1b378c139639e8e347acbc1409dbb2ddf01"
+  },
+  {
+    "id": "smeared-0-legacy-cells-0",
+    "input": {
+      "random": "legacy",
+      "seed": "1",
+      "noise": {
+        "type": "smeared",
+        "fudge_y_scale": "684.412"
+      },
+      "fn": "volume",
+      "volume": [
+        5,
+        49,
+        5,
+        -29260224,
+        -64,
+        -19499616,
+        4,
+        8,
+        4
+      ],
+      "xz_scale": "171.103",
+      "y_scale": "85.5515",
+      "amplitude": "1"
+    },
+    "bytes": 4900,
+    "sha256": "e6ea9865b9e181a9c8caf63f4c8c5ad2d0dea339ce960236e3fbff13ede46715",
+    "golden": "9c20762ec1a4e1d3b921efa09ac5b78b582aa0565f60f7a7e9bf5404782156f9"
+  },
+  {
+    "id": "normal-temperature-legacy-section-0",
+    "input": {
+      "random": "legacy",
+      "seed": "9223372036854775807",
+      "noise": {
+        "type": "normal",
+        "parameters": {
+          "amplitude_modifiers": [
+            1.5,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "base_amplitude": 1.2453007926713473,
+          "base_octave": -10,
+          "octave_count": 6
+        }
+      },
+      "fn": "volume",
+      "volume": [
+        16,
+        16,
+        16,
+        -18045904,
+        160,
+        9538736,
+        1,
+        1,
+        1
+      ],
+      "xz_scale": "0.25",
+      "y_scale": "0",
+      "amplitude": "1"
+    },
+    "bytes": 16384,
+    "sha256": "8d39b6a74b220b8577d67e06dba9539287857a88e8bdb51f3cf56deda4514429",
+    "golden": "ccd3b5e8ab19e108b3b6730cf43e80b45ca7fd92f6f28b48c773f4d1af77d16b"
+  },
+  {
+    "id": "fbm-0-legacy-cells-0",
+    "input": {
+      "random": "legacy",
+      "seed": "0",
+      "noise": {
+        "type": "fbm",
+        "first_octave": -15,
+        "smear_scale_y": "684.412",
+        "value_factor": "0.9999847412109375"
+      },
+      "fn": "volume",
+      "volume": [
+        5,
+        49,
+        5,
+        -6702496,
+        -64,
+        -7162000,
+        4,
+        8,
+        4
+      ],
+      "xz_scale": "171.103",
+      "y_scale": "85.5515",
+      "amplitude": "1"
+    },
+    "bytes": 4900,
+    "sha256": "a3a5a39b0f97d38007adaaca45350308c139ddc765d6b1f42d1e31bb5bfbfafe",
+    "golden": "b780f7cfc44230c1631cb8a62451202c6fef22e6642035d4cbd2fddf20ec2765"
+  }
+]

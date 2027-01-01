@@ -57,6 +57,9 @@ public final class ClimateRouter {
         StockCaveDensity.ShallowCounts caveShallowCounts(){
             return caveVolumeScratch==null?new StockCaveDensity.ShallowCounts(0,0,0):caveVolumeScratch.shallowCounts();
         }
+        NoiseLattice.CellCounts caveCellCounts(){
+            return caveVolumeScratch==null?new NoiseLattice.CellCounts(0,0,0):caveVolumeScratch.noise.cellCounts();
+        }
         private BlendAccess blendAccess;
         private int epoch;
         private final StockFindTop.Source findTopNodes=this::call;

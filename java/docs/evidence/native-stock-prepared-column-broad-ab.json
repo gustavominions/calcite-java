@@ -1,0 +1,495 @@
+{
+  "base": "80012a2f2414adc3d150f315c119185f11245480",
+  "native": "0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0",
+  "cpu": 8,
+  "order": "ABBAAB",
+  "writer": true,
+  "material_prefix": true,
+  "shallow": false,
+  "compact": false,
+  "prepared_column_property": "calcite.referencePreparedStockColumn",
+  "warm_batches": 30,
+  "measured_batches": 7,
+  "columns_per_batch": 392,
+  "exact_batches": 234,
+  "exact_columns": 91728,
+  "native_frames": 28,
+  "native_bytes": 478464,
+  "native_sha256": "12111dd605c9049b0e7a63f3d57a7f4e88c80cd7239e17acba26013520481ed4",
+  "input_sha256": "c90ebf8312da9220a8d66afba7a1102cf4683cb55a1c985881284635aa87cf22",
+  "warm": [
+    {
+      "fork": 1,
+      "variant": "A",
+      "batches": 30,
+      "wall_ns": 4118998212,
+      "process_ns": 4100000000
+    },
+    {
+      "fork": 2,
+      "variant": "B",
+      "batches": 30,
+      "wall_ns": 4132116345,
+      "process_ns": 4120000000
+    },
+    {
+      "fork": 3,
+      "variant": "B",
+      "batches": 30,
+      "wall_ns": 4182484094,
+      "process_ns": 4170000000
+    },
+    {
+      "fork": 4,
+      "variant": "A",
+      "batches": 30,
+      "wall_ns": 4060954091,
+      "process_ns": 4050000000
+    },
+    {
+      "fork": 5,
+      "variant": "A",
+      "batches": 30,
+      "wall_ns": 4112384501,
+      "process_ns": 4100000000
+    },
+    {
+      "fork": 6,
+      "variant": "B",
+      "batches": 30,
+      "wall_ns": 4071275544,
+      "process_ns": 4060000000
+    }
+  ],
+  "runs": [
+    {
+      "fork": 1,
+      "variant": "A",
+      "sample": 1,
+      "wall_ns": 107289713,
+      "main_ns": 96766774,
+      "process_ns": 100000000,
+      "allocated": 17404664
+    },
+    {
+      "fork": 1,
+      "variant": "A",
+      "sample": 2,
+      "wall_ns": 95802708,
+      "main_ns": 95611853,
+      "process_ns": 90000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 1,
+      "variant": "A",
+      "sample": 3,
+      "wall_ns": 96041872,
+      "main_ns": 95977928,
+      "process_ns": 100000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 1,
+      "variant": "A",
+      "sample": 4,
+      "wall_ns": 95988122,
+      "main_ns": 95960450,
+      "process_ns": 90000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 1,
+      "variant": "A",
+      "sample": 5,
+      "wall_ns": 96358661,
+      "main_ns": 96315238,
+      "process_ns": 90000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 1,
+      "variant": "A",
+      "sample": 6,
+      "wall_ns": 95894664,
+      "main_ns": 95846953,
+      "process_ns": 100000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 1,
+      "variant": "A",
+      "sample": 7,
+      "wall_ns": 96878269,
+      "main_ns": 96119395,
+      "process_ns": 100000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 2,
+      "variant": "B",
+      "sample": 1,
+      "wall_ns": 124218709,
+      "main_ns": 106465057,
+      "process_ns": 130000000,
+      "allocated": 17236992
+    },
+    {
+      "fork": 2,
+      "variant": "B",
+      "sample": 2,
+      "wall_ns": 102901381,
+      "main_ns": 102845948,
+      "process_ns": 100000000,
+      "allocated": 17236840
+    },
+    {
+      "fork": 2,
+      "variant": "B",
+      "sample": 3,
+      "wall_ns": 104399797,
+      "main_ns": 104368587,
+      "process_ns": 110000000,
+      "allocated": 17236840
+    },
+    {
+      "fork": 2,
+      "variant": "B",
+      "sample": 4,
+      "wall_ns": 103346329,
+      "main_ns": 103287463,
+      "process_ns": 100000000,
+      "allocated": 17236840
+    },
+    {
+      "fork": 2,
+      "variant": "B",
+      "sample": 5,
+      "wall_ns": 102710037,
+      "main_ns": 102681064,
+      "process_ns": 100000000,
+      "allocated": 17236840
+    },
+    {
+      "fork": 2,
+      "variant": "B",
+      "sample": 6,
+      "wall_ns": 102079285,
+      "main_ns": 102047963,
+      "process_ns": 110000000,
+      "allocated": 17236840
+    },
+    {
+      "fork": 2,
+      "variant": "B",
+      "sample": 7,
+      "wall_ns": 110293457,
+      "main_ns": 110257355,
+      "process_ns": 110000000,
+      "allocated": 17236840
+    },
+    {
+      "fork": 3,
+      "variant": "B",
+      "sample": 1,
+      "wall_ns": 111925071,
+      "main_ns": 101437707,
+      "process_ns": 110000000,
+      "allocated": 17252672
+    },
+    {
+      "fork": 3,
+      "variant": "B",
+      "sample": 2,
+      "wall_ns": 98682488,
+      "main_ns": 98073777,
+      "process_ns": 90000000,
+      "allocated": 17252520
+    },
+    {
+      "fork": 3,
+      "variant": "B",
+      "sample": 3,
+      "wall_ns": 98194436,
+      "main_ns": 98147506,
+      "process_ns": 100000000,
+      "allocated": 17252520
+    },
+    {
+      "fork": 3,
+      "variant": "B",
+      "sample": 4,
+      "wall_ns": 98065106,
+      "main_ns": 98016441,
+      "process_ns": 100000000,
+      "allocated": 17252520
+    },
+    {
+      "fork": 3,
+      "variant": "B",
+      "sample": 5,
+      "wall_ns": 98090112,
+      "main_ns": 98063071,
+      "process_ns": 100000000,
+      "allocated": 17252520
+    },
+    {
+      "fork": 3,
+      "variant": "B",
+      "sample": 6,
+      "wall_ns": 98040609,
+      "main_ns": 97951556,
+      "process_ns": 100000000,
+      "allocated": 17252520
+    },
+    {
+      "fork": 3,
+      "variant": "B",
+      "sample": 7,
+      "wall_ns": 105923161,
+      "main_ns": 105871748,
+      "process_ns": 110000000,
+      "allocated": 17252520
+    },
+    {
+      "fork": 4,
+      "variant": "A",
+      "sample": 1,
+      "wall_ns": 118227875,
+      "main_ns": 99190484,
+      "process_ns": 120000000,
+      "allocated": 17404664
+    },
+    {
+      "fork": 4,
+      "variant": "A",
+      "sample": 2,
+      "wall_ns": 97148068,
+      "main_ns": 97122896,
+      "process_ns": 100000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 4,
+      "variant": "A",
+      "sample": 3,
+      "wall_ns": 97386712,
+      "main_ns": 97345226,
+      "process_ns": 100000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 4,
+      "variant": "A",
+      "sample": 4,
+      "wall_ns": 97325580,
+      "main_ns": 97284095,
+      "process_ns": 90000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 4,
+      "variant": "A",
+      "sample": 5,
+      "wall_ns": 97487120,
+      "main_ns": 97434596,
+      "process_ns": 100000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 4,
+      "variant": "A",
+      "sample": 6,
+      "wall_ns": 97215889,
+      "main_ns": 97186469,
+      "process_ns": 100000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 4,
+      "variant": "A",
+      "sample": 7,
+      "wall_ns": 97446650,
+      "main_ns": 97412986,
+      "process_ns": 100000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 5,
+      "variant": "A",
+      "sample": 1,
+      "wall_ns": 125702815,
+      "main_ns": 99949941,
+      "process_ns": 120000000,
+      "allocated": 17404664
+    },
+    {
+      "fork": 5,
+      "variant": "A",
+      "sample": 2,
+      "wall_ns": 98716539,
+      "main_ns": 98677594,
+      "process_ns": 100000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 5,
+      "variant": "A",
+      "sample": 3,
+      "wall_ns": 98340943,
+      "main_ns": 98293462,
+      "process_ns": 100000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 5,
+      "variant": "A",
+      "sample": 4,
+      "wall_ns": 98936534,
+      "main_ns": 98903137,
+      "process_ns": 100000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 5,
+      "variant": "A",
+      "sample": 5,
+      "wall_ns": 98660246,
+      "main_ns": 98634989,
+      "process_ns": 100000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 5,
+      "variant": "A",
+      "sample": 6,
+      "wall_ns": 99422554,
+      "main_ns": 99368788,
+      "process_ns": 90000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 5,
+      "variant": "A",
+      "sample": 7,
+      "wall_ns": 100249096,
+      "main_ns": 100220582,
+      "process_ns": 100000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 6,
+      "variant": "B",
+      "sample": 1,
+      "wall_ns": 117112415,
+      "main_ns": 100070970,
+      "process_ns": 120000000,
+      "allocated": 17236992
+    },
+    {
+      "fork": 6,
+      "variant": "B",
+      "sample": 2,
+      "wall_ns": 97321415,
+      "main_ns": 97285418,
+      "process_ns": 100000000,
+      "allocated": 17236840
+    },
+    {
+      "fork": 6,
+      "variant": "B",
+      "sample": 3,
+      "wall_ns": 97207236,
+      "main_ns": 97178577,
+      "process_ns": 100000000,
+      "allocated": 17236840
+    },
+    {
+      "fork": 6,
+      "variant": "B",
+      "sample": 4,
+      "wall_ns": 98402164,
+      "main_ns": 98328945,
+      "process_ns": 100000000,
+      "allocated": 17236840
+    },
+    {
+      "fork": 6,
+      "variant": "B",
+      "sample": 5,
+      "wall_ns": 97012789,
+      "main_ns": 96981966,
+      "process_ns": 90000000,
+      "allocated": 17236840
+    },
+    {
+      "fork": 6,
+      "variant": "B",
+      "sample": 6,
+      "wall_ns": 97353382,
+      "main_ns": 97302602,
+      "process_ns": 90000000,
+      "allocated": 17236840
+    },
+    {
+      "fork": 6,
+      "variant": "B",
+      "sample": 7,
+      "wall_ns": 97674898,
+      "main_ns": 97636878,
+      "process_ns": 90000000,
+      "allocated": 17236840
+    }
+  ],
+  "summary": {
+    "A": {
+      "wall_ns": {
+        "p50": 97446650,
+        "p95": 118227875
+      },
+      "main_ns": {
+        "p50": 97345226,
+        "p95": 99949941
+      },
+      "process_ns": {
+        "p50": 100000000,
+        "p95": 120000000
+      },
+      "allocated": {
+        "p50": 17404512,
+        "p95": 17404664
+      }
+    },
+    "B": {
+      "wall_ns": {
+        "p50": 98682488,
+        "p95": 117112415
+      },
+      "main_ns": {
+        "p50": 98328945,
+        "p95": 106465057
+      },
+      "process_ns": {
+        "p50": 100000000,
+        "p95": 120000000
+      },
+      "allocated": {
+        "p50": 17236840,
+        "p95": 17252520
+      }
+    }
+  },
+  "classpath_sha256": "c6cf6133e5df90a40ac06fad2490417deb0c54252b490dbab695bd5008b1c3d5",
+  "native_binary_sha256": "563b285fe6f16610276dcaa3ee4611f5108a5b4f60f8444bb73c74d87da1a51d",
+  "compiler": "ff3db0faa92327a95489169732761d34c24ce9a7",
+  "java_version": "openjdk version \"21.0.13.1\" 2026-11-17\nOpenJDK Runtime Environment (build 21.0.13.1+2-1-deb13u1-Debian)\nOpenJDK 64-Bit Server VM (build 21.0.13.1+2-1-deb13u1-Debian, mixed mode, sharing)",
+  "scope": "actual ordinary reused-model material column calculation only; not whole server TPS",
+  "decision": "retain optional default false; no robust wall/main/process gain despite small allocation decrease",
+  "source_report_sha256": "5c448f987765138ba23becfe62cc819273ca9d1612c9d833cd56dc25b5a03298",
+  "replay_driver_sha256": "6625bf951feda980f156321e842ca79a668de7002f87583dabaea2cba2a6d282",
+  "definitions": {
+    "A": "calcite.referencePreparedStockColumn=false",
+    "B": "calcite.referencePreparedStockColumn=true",
+    "other_flags": "writer/material-prefix true; shallow/compact false; cell rectangle absent in base"
+  }
+}

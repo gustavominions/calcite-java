@@ -66,9 +66,21 @@ final class NoiseLattice {
 
     /** Native lattice volume's per-axis work and contiguous Y-cell
      * runs. One bounded loan is reused across the stack's octaves. */
+    private static final boolean CELL_RECTANGLES=Boolean.getBoolean("calcite.referenceNativeCellRectangles");
+    private static final boolean COUNT_CELL_RECTANGLES=Boolean.getBoolean("calcite.countNativeCellRectangles");
+    record CellCounts(long columnRuns,long rectangleRuns,long groupedOctaves){
+        long omittedPermutations(){return 12*(columnRuns-rectangleRuns);}
+    }
     static final class VolumeScratch{
         int[] yCells=new int[0],runEnd=new int[0],x0=new int[0],x1=new int[0],zCell=new int[0];
         float[] yr=new float[0],ay=new float[0],xr=new float[0],ax=new float[0],zr=new float[0],az=new float[0];
+        // Private per-layer shape, reset from prepared axes every call.
+        int[] xCells,xEnds,zEnds;
+        long countedColumns,countedRectangles,countedOctaves;
+        void prepareRectangles(){
+            if(xCells==null){xCells=new int[5];xEnds=new int[5];zEnds=new int[5];}
+        }
+        CellCounts cellCounts(){return new CellCounts(countedColumns,countedRectangles,countedOctaves);}
         void prepare(TerrainNoise.Volume v){
             if(yCells.length<v.height()){
                 int n=v.height();yCells=new int[n];runEnd=new int[n];yr=new float[n];ay=new float[n];
@@ -89,6 +101,12 @@ final class NoiseLattice {
     void addVolume(TerrainNoise.Volume v,double xz,double ys,float amplitude,boolean smeared,double fudge,
                    float[] out,byte[] mask,VolumeScratch s){
         s.prepare(v);int nx=v.width(),ny=v.height(),nz=v.depth();
+        // The source 5x5 corner kernel owns this bounded ordinary
+        // normal lattice. Other shapes/smeared/foreign numeric cases
+        // keep the exact former Y-run path.
+        boolean rectangles=CELL_RECTANGLES&&!smeared&&nx<=5&&nz<=5&&ny<=49&&nx*nz>1
+                &&Double.isFinite(xz)&&Double.isFinite(ys)&&Float.isFinite(amplitude);
+        if(rectangles)s.prepareRectangles();
         for(int y=0;y<ny;y++){
             double original=(v.y()+y*v.stepY())*ys,py=wrap(original)+dy;
             int fy=floor(py);double fraction=py-fy;
@@ -107,11 +125,19 @@ final class NoiseLattice {
             double px=wrap((v.x()+x*v.stepX())*xz)+dx;
             int fx=floor(px);float rx=(float)(px-fx);
             s.x0[x]=p(fx);s.x1[x]=p(fx+1);s.xr[x]=rx;s.ax[x]=smooth(rx);
+            if(rectangles)s.xCells[x]=fx;
         }
         for(int z=0;z<nz;z++){
             double pz=wrap((v.z()+z*v.stepZ())*xz)+dz;
             int fz=floor(pz);float rz=(float)(pz-fz);
             s.zCell[z]=fz;s.zr[z]=rz;s.az[z]=smooth(rz);
+        }
+        if(rectangles){
+            int xRuns=axisRuns(s.xCells,s.xEnds,nx),zRuns=axisRuns(s.zCell,s.zEnds,nz);
+            if(xRuns<nx||zRuns<nz){
+                addCellRectangles(nx,ny,nz,amplitude,out,mask,s);
+                return;
+            }
         }
         // Public Java volume order is X/Z/Y. Axis values and each Y
         // run's prepared gradient terms belong to only this lattice.
@@ -143,6 +169,74 @@ final class NoiseLattice {
                     start=end;
                 }
             }
+        }
+    }
+
+    private static int axisRuns(int[] cells,int[] ends,int n){
+        int runs=0;
+        for(int i=0;i<n;){
+            int end=i+1;while(end<n&&cells[end]==cells[i])end++;
+            ends[i]=end;runs++;i=end;
+        }
+        return runs;
+    }
+
+    /** Native stack_vol_3d_5x5_core's same_x/same_z cell:
+     * one set of permutation/gradient indices over a whole incident
+     * XZ rectangle and Y-cell run. Split at actual axis cell boundaries,
+     * e.g. a wrap or signed seam; no result from another lattice, layer,
+     * volume or mask is retained. Every live lane still evaluates its
+     * own f32 XZ partial, Y contribution and original lerp order. */
+    private void addCellRectangles(int nx,int ny,int nz,float amplitude,float[] out,byte[] mask,VolumeScratch s){
+        if(COUNT_CELL_RECTANGLES)s.countedOctaves++;
+        for(int xs=0;xs<nx;){
+            int xe=s.xEnds[xs],x0=s.x0[xs],x1=s.x1[xs];
+            for(int zs=0;zs<nz;){
+                int ze=s.zEnds[zs],fz=s.zCell[zs];
+                for(int start=0;start<ny;){
+                    int end=s.runEnd[start];
+                    // The bounded XZ tile has at most 25 incident
+                    // columns. A run with no active point does not
+                    // read any gradient or output data.
+                    int live=(1<<((xe-xs)*(ze-zs)))-1;
+                    if(mask!=null){
+                        live=0;int bit=0;
+                        for(int x=xs;x<xe;x++)for(int z=zs;z<ze;z++,bit++){
+                            int off=(x*nz+z)*ny,y=start;
+                            while(y<end&&mask[off+y]==0)y++;
+                            if(y!=end)live|=1<<bit;
+                        }
+                    }
+                    if(live==0){start=end;continue;}
+                    if(COUNT_CELL_RECTANGLES){s.countedColumns+=Integer.bitCount(live);s.countedRectangles++;}
+                    int fy=s.yCells[start],xy00=p(x0+fy),xy01=p(x0+fy+1),xy10=p(x1+fy),xy11=p(x1+fy+1);
+                    int g000=p(xy00+fz)&15,g100=p(xy10+fz)&15,g010=p(xy01+fz)&15,g110=p(xy11+fz)&15,
+                            g001=p(xy00+fz+1)&15,g101=p(xy10+fz+1)&15,g011=p(xy01+fz+1)&15,g111=p(xy11+fz+1)&15;
+                    float y000=GY[g000],y100=GY[g100],y010=GY[g010],y110=GY[g110],
+                            y001=GY[g001],y101=GY[g101],y011=GY[g011],y111=GY[g111];
+                    int bit=0;
+                    for(int x=xs;x<xe;x++){
+                        float rx=s.xr[x],rx1=rx-1f,ax=s.ax[x];
+                        for(int z=zs;z<ze;z++,bit++){
+                            if((live&(1<<bit))==0)continue;
+                            int off=(x*nz+z)*ny;float rz=s.zr[z],rz1=rz-1f,az=s.az[z];
+                            float d000=GX[g000]*rx+GZ[g000]*rz,d100=GX[g100]*rx1+GZ[g100]*rz,
+                                    d010=GX[g010]*rx+GZ[g010]*rz,d110=GX[g110]*rx1+GZ[g110]*rz,
+                                    d001=GX[g001]*rx+GZ[g001]*rz1,d101=GX[g101]*rx1+GZ[g101]*rz1,
+                                    d011=GX[g011]*rx+GZ[g011]*rz1,d111=GX[g111]*rx1+GZ[g111]*rz1;
+                            for(int y=start;y<end;y++)if(mask==null||mask[off+y]!=0){
+                                float ry=s.yr[y],ry1=ry-1f,ay=s.ay[y];
+                                float value=lerp(az,lerp(ay,lerp(ax,d000+y000*ry,d100+y100*ry),lerp(ax,d010+y010*ry1,d110+y110*ry1)),
+                                        lerp(ay,lerp(ax,d001+y001*ry,d101+y101*ry),lerp(ax,d011+y011*ry1,d111+y111*ry1)));
+                                out[off+y]+=amplitude*value;
+                            }
+                        }
+                    }
+                    start=end;
+                }
+                zs=ze;
+            }
+            xs=xe;
         }
     }
 

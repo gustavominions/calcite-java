@@ -1,0 +1,11 @@
+34 actual native noise volumes, 36854 raw f32, 20311 active and 16543 poison lanes; 24 shared cases / 10 fallback, 242880 avoided permutation probes (28380→8140 cell groups)
+amplified 0 0: 44 grouped octaves, 2439→338 live cell groups, 25212 avoided permutations
+amplified -1 -1: 44 grouped octaves, 2404→250 live cell groups, 25848 avoided permutations
+amplified -51 62: 44 grouped octaves, 2226→212 live cell groups, 24168 avoided permutations
+overworld 0 0: 44 grouped octaves, 2247→332 live cell groups, 22980 avoided permutations
+overworld -1 -1: 44 grouped octaves, 2247→330 live cell groups, 23004 avoided permutations
+overworld -25 48: 50 grouped octaves, 2410→357 live cell groups, 24636 avoided permutations
+same six benchmark fills: 270 grouped octaves, 13973→1819 live cell groups; 145848 fewer permutation probes
+15996 independently native cave f32 (12 cases / 24 volumes), SHA-256 91c9656a5cc8e265e972766673d0ef5dd2deab19ebcc5cd36a2cd5b73f7fabc3; 2202 exact mixed active lanes (735 deep), 1797 poison masked lanes; all-inactive and bounded refusals
+native sky: 84 full frames, 7741440 states, 2656 marks, 690944 exact bytes; 24 native cuts, 32 admitted Java cuts, 1425408 raw negative/retained exact, 0 wrong, 891648 independent raw words
+83/83 actual native terrain frames exact, 1105852 binary blob bytes, every original sealed hash verified

@@ -13,6 +13,7 @@ final class StockFiveGrid {
     record Plan(int root,int main,int trigger,int gap,int a,int b,float min,float max,float inside,float gain) {}
     @FunctionalInterface interface Corner { float sample(int node,int x,int y,int z); }
     @FunctionalInterface interface MainVolume { void fill(int node,TerrainNoise.Volume v,float[] values,boolean[] present); }
+    private static final boolean PREPARED_COLUMN=Boolean.getBoolean("calcite.referencePreparedStockColumn");
     private StockFiveGrid() {}
 
     static Plan plan(List<?> nodes,int root) {
@@ -295,6 +296,13 @@ final class StockFiveGrid {
         if(out.length!=0)sampleColumn(plan,v,sample,out,out.length);
     }
     private static void sampleColumn(Plan plan,TerrainNoise.Volume v,Corner sample,float[] out,int height){
+        if(PREPARED_COLUMN&&columnEligible(v))sampleColumnPrepared(plan,v,sample,out,height);
+        else sampleColumnScalar(plan,v,sample,out,height);
+    }
+
+    // Keep the scalar reference independently executable for the ordered
+    // Corner tape and raw-bit proof. No change to chunk or generic density.
+    static void sampleColumnScalar(Plan plan,TerrainNoise.Volume v,Corner sample,float[] out,int height){
         var main=new ColumnLattice(v,plan.main(),sample);
         var trigger=new ColumnLattice(v,plan.trigger(),sample);
         var gap=new ColumnLattice(v,plan.gap(),sample);
@@ -317,6 +325,95 @@ final class StockFiveGrid {
                         b0=b.plane(p);bs=(b.plane(p+1)-b0)*0.125f;
                         branch=true;
                     }
+                    float peak=Math.max(Math.abs(a0+as*dy),Math.abs(b0+bs*dy));
+                    noodle=(g0+gs*dy)+(peak==0f?0f:peak*plan.gain());
+                }
+                out[at++]=Math.min(solid,noodle)+0f;
+            }
+        }
+    }
+
+    /** One original whole-column lattice; the five native grid roles are
+     * contiguous and only selected gap/a/b planes become present. The
+     * mask records the original range decisions, not a density approximation. */
+    private record PreparedColumn(int planes,float[] values,byte[] outside){}
+
+    static void sampleColumnPrepared(Plan plan,TerrainNoise.Volume v,Corner sample,float[] out,int height){
+        if(!columnEligible(v)||height<0||height>v.height()||(height&7)!=0||out.length<height)
+            throw new IllegalArgumentException("invalid prepared stock column");
+        if(height!=0)writePreparedColumn(plan,prepareColumn(plan,v,sample,height),out);
+    }
+
+    private static PreparedColumn prepareColumn(Plan plan,TerrainNoise.Volume v,Corner sample,int height){
+        int planes=(v.height()>>3)+1;
+        var values=new float[5*planes];
+        var outside=new byte[height>>3];
+        var ready=new long[5]; // bounded by columnEligible: at most 49 planes
+        int[] nodes={plan.main(),plan.trigger(),plan.gap(),plan.a(),plan.b()};
+        int dx=Math.floorMod(v.x(),4),dz=Math.floorMod(v.z(),4);
+        int x0=v.x()-dx,z0=v.z()-dz;
+        float u=dx*0.25f,w=dz*0.25f;
+        for(int p=0;p<outside.length;p++){
+            // Exactly the old main p,p+1; trigger p,p+1; and, only for
+            // an outside decision, gap/a/b p,p+1 first-touch tape.
+            for(int lane=0;lane<5;lane++){
+                if(lane==2){
+                    float t0=values[planes+p],ts=(values[planes+p+1]-t0)*0.125f;
+                    int mask=0;
+                    for(int dy=0;dy<8;dy++)if(!DensitySelector.inRange(t0+ts*dy,plan.min(),plan.max()))mask|=1<<dy;
+                    outside[p]=(byte)mask;
+                    if(mask==0)break;
+                }
+                int node=nodes[lane],base=lane*planes;
+                for(int plane=p;plane<=p+1;plane++){
+                    long bit=1L<<plane;
+                    if((ready[lane]&bit)==0){
+                        values[base+plane]=columnPlane(sample,node,x0,v.y()+8*plane,z0,u,w);
+                        ready[lane]|=bit;
+                    }
+                }
+            }
+        }
+        return new PreparedColumn(planes,values,outside);
+    }
+
+    /** At most four native X/Z corners with one callback callsite. This
+     * is the original x interpolation *then* z interpolation, with
+     * aligned axes selecting the value directly instead of weighting zero. */
+    private static float columnPlane(Corner sample,int node,int x0,int y,int z0,float u,float w){
+        int nx=u==0f?1:2,nz=w==0f?1:2;
+        float result=0f;
+        for(int iz=0;iz<nz;iz++){
+            float row=0f;
+            for(int ix=0;ix<nx;ix++){
+                float value=sample.sample(node,x0+4*ix,y,z0+4*iz);
+                row=ix==0?value:(1f-u)*row+u*value;
+            }
+            result=iz==0?row:(1f-w)*result+w*row;
+        }
+        return result;
+    }
+
+    /** No Corner callback or context reads in this output loop. All
+     * subtraction, multiplication, addition, squeeze and endpoint
+     * decisions retain their original f32 order and lazy branch values. */
+    private static void writePreparedColumn(Plan plan,PreparedColumn prepared,float[] out){
+        int planes=prepared.planes(),at=0;
+        float[] values=prepared.values();byte[] outside=prepared.outside();
+        for(int p=0;p<outside.length;p++){
+            float m0=values[p],ms=(values[p+1]-m0)*0.125f;
+            int mask=outside[p]&255;
+            float g0=0f,gs=0f,a0=0f,as=0f,b0=0f,bs=0f;
+            if(mask!=0){
+                int q=2*planes+p;
+                g0=values[q];gs=(values[q+1]-g0)*0.125f;
+                q+=planes;a0=values[q];as=(values[q+1]-a0)*0.125f;
+                q+=planes;b0=values[q];bs=(values[q+1]-b0)*0.125f;
+            }
+            for(int dy=0;dy<8;dy++){
+                float solid=DensityUnary.SQUEEZE.sample(m0+ms*dy);
+                float noodle=plan.inside();
+                if((mask&(1<<dy))!=0){
                     float peak=Math.max(Math.abs(a0+as*dy),Math.abs(b0+bs*dy));
                     noodle=(g0+gs*dy)+(peak==0f?0f:peak*plan.gain());
                 }
