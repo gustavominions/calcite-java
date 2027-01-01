@@ -559,6 +559,18 @@ public final class TicketedStockLevel implements AutoCloseable {
     void bindPregenRoster(java.util.function.BooleanSupplier empty){check();chunks.bindPregenRoster(empty);}
     boolean hasRegisteredPlayers(){check();return !players.isEmpty();}
 
+    // A pending relative teleport can put the body and its ticket in
+    // different columns. No exact weather load is asserted across that cut.
+    Optional<Map<ChunkPos,Long>> weatherPlayerCounts(){
+        check();var counts=new HashMap<ChunkPos,Long>();
+        for(var p:players.values()){
+            var at=ChunkPos.containing(p.location().x(),p.location().z());
+            if(!at.equals(p.position()))return Optional.empty();
+            counts.merge(at,1L,Long::sum);
+        }
+        return Optional.of(Map.copyOf(counts));
+    }
+
     /** Capture the ticket owner's current player and non-player simulation anchors. */
     RegionScheduler.Placement regionPlacement(int dimension) {
         check();

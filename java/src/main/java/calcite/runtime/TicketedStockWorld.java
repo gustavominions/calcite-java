@@ -1532,6 +1532,16 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         check();return timeline.time(registry,dimension);
     }
     public TicketedStockSimulation simulation() { check(); return simulation; }
+    private final WeatherWorkCuts weatherCuts=new WeatherWorkCuts();
+    void collectWeatherLoads(RegionLayout.Snapshot layout,int dimension,Map<Long,Long> loads){
+        WeatherWorkCuts.collectLoads(layout,dimension,level,simulation,items,loads);
+    }
+    @Override public void publishWeatherWorkCut(RegionLayout.Snapshot layout,long tick){
+        check();
+        simulation.publishWeatherWorkCut(weatherCuts.barrier(layout,tick,()->{
+            var loads=new java.util.HashMap<Long,Long>();collectWeatherLoads(layout,0,loads);return loads;
+        }));
+    }
     @Override public void publishRegionCut(RegionLayout.Snapshot layout){check();publishDimensionRegionCut(layout,0);}
     private void publishDimensionRegionCut(RegionLayout.Snapshot layout,int dimension){
         level.publishRegionCut(layout,dimension);
@@ -1932,6 +1942,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         private final Thread owner=Thread.currentThread();
         private final Timeline timeline;
         private final Map<String,TicketedStockWorld> dimensions=new LinkedHashMap<>();
+        private final WeatherWorkCuts weatherCuts=new WeatherWorkCuts();
         private final List<TicketedStockWorld> shutdownOwners;
         private final SavedWorldStart save;
         private final Map<String,ManagedHeadless> managed=new LinkedHashMap<>();
@@ -3224,6 +3235,15 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             check();var result=dimensions.get(Objects.requireNonNull(dimension));
             if(result==null)throw new IllegalArgumentException("dimension is not open: "+dimension);
             return result;
+        }
+        @Override public void publishWeatherWorkCut(RegionLayout.Snapshot layout,long tick){
+            check();
+            var cut=weatherCuts.barrier(layout,tick,()->{
+                var loads=new java.util.HashMap<Long,Long>();int dimension=0;
+                for(var world:dimensions.values())world.collectWeatherLoads(layout,dimension++,loads);
+                return loads;
+            });
+            for(var world:dimensions.values())world.simulation.publishWeatherWorkCut(cut);
         }
         @Override public void publishRegionCut(RegionLayout.Snapshot layout){
             check();int dimension=0;

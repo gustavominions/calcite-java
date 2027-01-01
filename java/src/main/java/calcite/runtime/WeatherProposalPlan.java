@@ -30,14 +30,14 @@ final class WeatherProposalPlan {
      * overflowing flip cut. The previous immutable plan remains readable. */
     static final class Kept {
         private WeatherProposalPlan previous;
-        private RegionLayout.Snapshot previousLayout;
+        private RegionLayout.WeatherOwnership previousLayout;
         private TicketedStockLevel previousLevel;
         private int previousDimension;
         void clear(TicketedStockLevel level){
             if(previousLevel==level)level.clearWeatherReadiness(this);
             previous=null;previousLayout=null;previousLevel=null;
         }
-        WeatherProposalPlan capture(RegionLayout.Snapshot layout,int dim,List<ChunkPos> columns,TicketedStockLevel level){
+        WeatherProposalPlan capture(RegionLayout.WeatherOwnership layout,int dim,List<ChunkPos> columns,TicketedStockLevel level){
             var flips=level.takeWeatherReadiness(this,columns.size());
             var old=previousLevel==level&&previousDimension==dim&&flips.complete()?previous:null;
             previous=build(layout,dim,columns,level,old,old!=null&&previousLayout==layout,flips.changes());
@@ -46,11 +46,11 @@ final class WeatherProposalPlan {
         }
     }
 
-    static WeatherProposalPlan capture(RegionLayout.Snapshot layout,int dim,List<ChunkPos> columns,TicketedStockLevel level){
+    static WeatherProposalPlan capture(RegionLayout.WeatherOwnership layout,int dim,List<ChunkPos> columns,TicketedStockLevel level){
         return build(layout,dim,columns,level,null,false,Set.of());
     }
 
-    private static WeatherProposalPlan build(RegionLayout.Snapshot layout,int dim,List<ChunkPos> columns,
+    private static WeatherProposalPlan build(RegionLayout.WeatherOwnership layout,int dim,List<ChunkPos> columns,
             TicketedStockLevel level,WeatherProposalPlan old,boolean sameOwners,Set<Long> flips){
         if(old!=null&&sameOwners&&flips.isEmpty()&&old.ordered.size()==columns.size()){
             boolean same=true;

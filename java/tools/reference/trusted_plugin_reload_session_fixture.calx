@@ -1,0 +1,54 @@
+module trusted_plugin_reload_session_fixture
+import plugin.loader.{Notice,PluginHost,ReloadAsked,Settings}
+import server.saving.{Saving}
+import storage.players.{PlayerFiles}
+import std.env.{args}
+import std.fs.{make_dir_all,read}
+import std.net.{Net}
+import std.thread.{sleep}
+import std.time.{Instant}
+
+fn lines(host:mut PluginHost) {
+    for n in host.take_notices() {
+        if let Notice.Log(_,_,line) = n { println(line) }
+        if let Notice.Faulted(f) = n { panic("fault {f.plugin} {f.kind.name()}") }
+    }
+}
+fn reload(host:mut PluginHost) {
+    let ReloadAsked.Readying(_) = host.ask_reload(some([String("records")]),false) else panic("reload refused")
+    let begin=unsafe {Instant.now()}
+    var done=false
+    while host.reloading() {
+        assert(unsafe {Instant.now()}.secs_since(begin)<60.0)
+        unsafe {sleep(5000000)}
+        if host.finish_reloads(){done=true}
+    }
+    assert(done)
+    lines(mut host)
+}
+pub fn main(){
+    let argv=args()
+    let root=argv[0].copy()
+    let cold=argv.len()>1
+    make_dir_all("{root}/world/players/data")!
+    var settings=Settings {dir:"{root}/plugins",cache:"{root}/cache",reports:"{root}/reports",universe:root.copy(),trusted:["records"],fault_limit:1}
+    settings.budgets.tick_ms=500
+    let net=Net.new()!
+    var saving=Saving.start(PlayerFiles {folder:"{root}/world/players/data"},"{root}/world",net.waker()!,false)
+    var host=PluginHost.start(settings.copy(),[])
+    assert(host.load_order==[String("records")])
+    lines(mut host)
+    if not cold {
+        reload(mut host)
+        reload(mut host)
+    }
+    host.prepare_unload()
+    host.settle_service_writes()
+    host.flush_services(mut saving)
+    saving.wait()
+    lines(mut host)
+    host.shutdown()
+    let bytes=read("{root}/plugins-data/records/global.dat")!
+    assert(bytes.len()>0)
+    println("physical {bytes.len()}")
+}

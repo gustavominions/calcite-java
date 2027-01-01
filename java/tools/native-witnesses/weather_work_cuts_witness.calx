@@ -1,0 +1,58 @@
+import server.layout.{Layout, Placed, TicketAnchor}
+import server.hot_cuts.{HotCuts, HotLimits}
+fn emit(cuts: HotCuts, name: String) {
+    println("{name}: {cuts.cuts.len()}")
+    for c in cuts.cuts {
+        println("cut {c.region} {c.dim} {c.cells.len()}")
+        for cell in c.cells {
+            println("cell {cell.id} {cell.gx} {cell.gz} {cell.rects.len()}")
+            for r in cell.rects {
+                println("rect {r.x0} {r.z0} {r.x1} {r.z1}")
+            }
+        }
+    }
+}
+fn main() {
+    var placed: List<Placed> = [
+        Placed {player:1,dim:0,x:13,z:13,simulation:2},
+        Placed {player:2,dim:0,x:18,z:13,simulation:2},
+        Placed {player:3,dim:0,x:13,z:18,simulation:2},
+        Placed {player:4,dim:0,x:18,z:18,simulation:2},
+        Placed {player:5,dim:0,x:1000,z:0,simulation:2},
+        Placed {player:6,dim:1,x:-16,z:-16,simulation:5},
+        Placed {player:7,dim:1,x:32,z:32,simulation:2},
+    ]
+    let tickets: List<TicketAnchor> = [
+        TicketAnchor {dim:0,x:15,z:15,radius:3},
+        TicketAnchor {dim:1,x:-13,z:-13,radius:4},
+    ]
+    var l = Layout.new()
+    _ = l.update_with_tickets(placed.copy(), tickets.copy())
+    let crowd = l.regions[l.region_of(1)!].id
+    let negative = l.regions[l.region_of(6)!].id
+    var cuts = HotCuts { limits: HotLimits { split: 100, keep: 50 } }
+    cuts.weigh([(crowd,0,100u64),(negative,1,101u64)])
+    _ = cuts.cut(l,placed)
+    emit(cuts,"threshold")
+    cuts.weigh([(crowd,0,101u64),(negative,1,50u64)])
+    _ = cuts.cut(l,placed)
+    emit(cuts,"heat")
+    placed[3].x=30
+    _ = l.update_with_tickets(placed.copy(),tickets.copy())
+    _ = cuts.cut(l,placed)
+    emit(cuts,"walk")
+    placed[5].x=-31
+    _ = l.update_with_tickets(placed.copy(),tickets.copy())
+    // Native lay_out first adopts moved cells using the previous hot marks.
+    _ = cuts.cut(l,placed)
+    cuts.weigh([(crowd,0,49u64),(negative,1,49u64)])
+    _ = cuts.cut(l,placed)
+    emit(cuts,"cool")
+    cuts.weigh([(crowd,0,101u64),(negative,1,101u64)])
+    _ = cuts.cut(l,placed)
+    emit(cuts,"reheat")
+    _ = placed.remove(4)
+    _ = l.update_with_tickets(placed.copy(),tickets.copy())
+    _ = cuts.cut(l,placed)
+    emit(cuts,"join")
+}

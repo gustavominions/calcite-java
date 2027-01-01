@@ -1,0 +1,24 @@
+import calcite.{GlobalCtx,DATA_OWNER_GLOBAL,LIFETIME_SESSION,LIFETIME_SAVED,LOG_LEVEL_INFO}
+
+fn count(ctx: GlobalCtx, life: u32) -> i32 {
+    let b = ctx.data_read(DATA_OWNER_GLOBAL, 0, life, "count")!
+    if b.is_empty() { return 0 }
+    assert(b.len() == 10 and b[0] == 10 and b[8] > 0)
+    return i32(b[8])
+}
+
+fn cut(token: u64, label: str, add: i32) -> i32 {
+    let ctx = GlobalCtx { token: token }
+    let transient = count(ctx, LIFETIME_SESSION)
+    let saved = count(ctx, LIFETIME_SAVED)
+    ctx.log(LOG_LEVEL_INFO, "{label} {transient} {saved}")!
+    ctx.data_write(DATA_OWNER_GLOBAL, 0, LIFETIME_SESSION, "count", [10u8,3,0,1,110,0,0,0,u8.wrap(transient+add),0])!
+    ctx.data_write(DATA_OWNER_GLOBAL, 0, LIFETIME_SAVED, "count", [10u8,3,0,1,110,0,0,0,u8.wrap(saved+add),0])!
+    return 0
+}
+@export_c("calcite_v1_on_load")
+fn load(token: u64) -> i32 { return cut(token, "load", 1) }
+@export_c("calcite_v1_on_unload")
+fn unload(token: u64) -> i32 { return cut(token, "unload", 10) }
+@export_c("calcite_v1_on_call")
+fn call(_token:u64,_kind:u32,_target:u64,_len:u32) -> i32 { return 0 }

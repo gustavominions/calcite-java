@@ -118,7 +118,13 @@ public final class RegionLayout {
 
     static final Ownership ALL = new Snapshot(List.of(), Map.of(), true);
 
-    public static final class Snapshot implements Ownership {
+    interface WeatherOwnership {
+        long owner(int dim,int x,int z);
+        List<Long> splitWorkRegions(int dim);
+        boolean ownsChunkBox(int dim,long actor,int x0,int z0,int x1,int z1);
+    }
+
+    public static final class Snapshot implements Ownership,WeatherOwnership {
         private final boolean whole;
         private final List<Region> regions;
         private final Map<Integer,List<Long>> byDim;
@@ -161,6 +167,11 @@ public final class RegionLayout {
             }
         }
         public List<Region> regions() {return regions;}
+        List<WeatherWorkCuts.Rect> weatherFootprints(long region){
+            var actor=actors.get(region);if(actor==null)return List.of();
+            return actor.rects.stream().map(r->new WeatherWorkCuts.Rect(Math.toIntExact(r.x0),Math.toIntExact(r.z0),
+                    Math.toIntExact(r.x1-1),Math.toIntExact(r.z1-1))).toList();
+        }
         /** D2616: ticket-only regions do not qualify a dimension for regional chunk work. */
         public boolean playersApart(int dim){return apartDimensions.contains(dim);}
         /** Number of dimensions with players in at least two of their regions in this layout. */

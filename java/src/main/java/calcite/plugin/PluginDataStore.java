@@ -183,6 +183,27 @@ final class PluginDataStore {
         sessions.clear();sessionCost=0;
     }
 
+    /** Same trusted leaf replacement only, after its predecessor's last
+     * successful flush and a fresh physical saved-image load. No session
+     * state is written to disk or shared by reference with the retired incarnation. */
+    void carryReloadSessions(PluginDataStore previous)throws IOException{
+        if(previous.sessions.isEmpty())return;
+        if(previous==this||!file.equals(previous.file)||previous.dirty||!sessions.isEmpty()
+                ||directoryOwner==null||previous.directoryOwner==null)
+            throw new IOException("plugin reload session owner differs");
+        previous.requireDirectoryOwner();requireDirectoryOwner();
+        if(!directoryOwner.keys.equals(previous.directoryOwner.keys)
+                ||!java.util.Objects.equals(persisted,previous.persisted)
+                ||!java.util.Objects.equals(persistedKey,previous.persistedKey))
+            throw new IOException("plugin reload record image changed");
+        writableSource(); // revalidate the physical saved image at the actual handoff
+        if(saved.size()+previous.sessions.size()>MAX_RECORDS
+                ||savedCost+previous.sessionCost>MAX_FILE_BYTES-8)
+            throw new IOException("plugin reload session quota exceeded");
+        for(var entry:previous.sessions.entrySet())sessions.put(entry.getKey(),entry.getValue().clone());
+        sessionCost=previous.sessionCost;
+    }
+
     private static java.nio.file.attribute.BasicFileAttributes attributes(Path path)throws IOException{
         var a=Files.readAttributes(path,java.nio.file.attribute.BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
         if(!a.isRegularFile()||a.size()>MAX_FILE_BYTES)throw new IOException("invalid plugin-owned record image");

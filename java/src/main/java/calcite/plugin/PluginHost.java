@@ -277,8 +277,8 @@ public final class PluginHost implements AutoCloseable {
 
     public record LoadReport(List<PluginInfo> loaded, Map<String, String> rejected) {}
 
-    private PluginInfo load(Descriptor d) throws IOException {return load(d,null);}
-    private PluginInfo load(Descriptor d,Integer originalOrder) throws IOException {
+    private PluginInfo load(Descriptor d) throws IOException {return load(d,null,null);}
+    private PluginInfo load(Descriptor d,Integer originalOrder,PluginDataStore predecessor) throws IOException {
         if (!trusted.contains(d.id)) throw new IOException("Plugin ID is not trusted: " + d.id);
         if (plugins.containsKey(d.id)) throw new IOException("Duplicate plugin ID: " + d.id);
         if(originalOrder==null)publishLifecycle();
@@ -287,6 +287,7 @@ public final class PluginHost implements AutoCloseable {
         if(dataOwner!=null)dataOwner.requireCurrent();
         Path dir = dataRoot.resolve(d.id);
         PluginDataStore data=new PluginDataStore(dir,Files.exists(dir,LinkOption.NOFOLLOW_LINKS),dataOwner);
+        if(predecessor!=null)data.carryReloadSessions(predecessor);
         var loader = new URLClassLoader(new URL[]{d.jar.toUri().toURL()}, new ApiParent());
         var plugin = new Loaded(d, loader, data, originalOrder==null?nextPlugin++:originalOrder);
         boolean accepted = false;
@@ -785,7 +786,9 @@ public final class PluginHost implements AutoCloseable {
         try{
             unload(id,false,false);
             expectedReloadPermissions=expected;
-            load(next,old.order);
+            // The native reload cut retains the old store's committed session
+            // records, including on_unload's writes, before new on_load.
+            load(next,old.order,old.data);
             // The native reload pair belongs to the new committed incarnation,
             // with the same subject excluded from both notifications.
             expectedReloadPermissions=null;

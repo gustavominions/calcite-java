@@ -58,10 +58,14 @@ public final class TicketedStockSimulation implements AutoCloseable {
     private int blockRandom=levelRandom.nextInt();
     private final WeatherProposalPlan.Kept regionalWeatherPlan=new WeatherProposalPlan.Kept();
     private RegionLayout.Snapshot regionCut;
+    private RegionLayout.WeatherOwnership weatherWorkCut;
+    private List<ChunkPos> lastWeatherColumns=List.of();
+    List<ChunkPos> lastWeatherColumns(){check();return lastWeatherColumns;}
+    void publishWeatherWorkCut(RegionLayout.WeatherOwnership cut){check();weatherWorkCut=cut;}
     private int regionDimension;
     private java.util.concurrent.Executor regionWorkers=java.util.concurrent.ForkJoinPool.commonPool();
     void publishWeatherRegionCut(RegionLayout.Snapshot cut,int dimension,java.util.concurrent.Executor workers){
-        check();regionCut=cut;regionDimension=dimension;regionWorkers=Objects.requireNonNull(workers);
+        check();regionCut=cut;weatherWorkCut=cut;regionDimension=dimension;regionWorkers=Objects.requireNonNull(workers);
     }
     private boolean closed;
 
@@ -374,7 +378,14 @@ public final class TicketedStockSimulation implements AutoCloseable {
     void runWeather(PreparedTurn turn)throws IOException{
         requireTurn(turn);
         if(!turn.scheduled||!turn.chunkPhase||turn.weather||(turn.sourceOrder&&!turn.natural))throw new IllegalStateException("weather part out of order or consumed");
-        runPart(turn,()->{if(turn.normal)randomTicks(turn.sourceOrder?level.weatherColumns():tickingNow());});
+        runPart(turn,()->{
+            if(turn.normal){
+                if(turn.sourceOrder){
+                    lastWeatherColumns=level.weatherColumns();
+                    randomTicks(lastWeatherColumns);
+                }else randomTicks(tickingNow());
+            }
+        });
         turn.weather=true;
     }
     void finishTurn(PreparedTurn turn){
@@ -517,7 +528,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
             if(random!=null){
                 var cut=new java.util.ArrayList<ChunkPos>(held.size());
                 for(var column:columns)cut.add(column);
-                return RegionalWeatherSelections.prepare(regionalWeatherPlan.capture(regionCut,regionDimension,cut,level),
+                return RegionalWeatherSelections.prepare(regionalWeatherPlan.capture(weatherWorkCut,regionDimension,cut,level),
                         level,speed,blockRandom,random,regionWorkers);
             }
         }

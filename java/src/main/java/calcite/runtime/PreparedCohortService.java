@@ -621,6 +621,7 @@ public final class PreparedCohortService {
         default RegionScheduler.Placement regionPlacement(){return RegionScheduler.Placement.empty();}
         /** Fresh topology after a completed placement cut, for detached reads only. */
         default void publishRegionCut(RegionLayout.Snapshot layout){}
+        default void publishWeatherWorkCut(RegionLayout.Snapshot layout,long tick){}
         /** Current saved-world game time, or -1 when the owner has no clock publication. */
         default long gameTime() { return -1; }
         /** An actual level's game_time; an absent owner is distinct from any signed saved time. */
@@ -1964,6 +1965,9 @@ public final class PreparedCohortService {
                 }
                 public void published(calcite.world.SavedWorldStart unused,RegionLayout.Snapshot layout){
                     if(worldFactory!=null&&tape==null)ticketed.getNow(null).publishRegionCut(layout);
+                }
+                public void completedLayout(calcite.world.SavedWorldStart unused,RegionLayout.Snapshot layout){
+                    if(worldFactory!=null&&tape==null)ticketed.getNow(null).publishWeatherWorkCut(layout,number);
                 }
                 public RegionScheduler.Placement barrier(calcite.world.SavedWorldStart unused)throws IOException {
                     var live=new ArrayList<PreparedWorldPlay>();

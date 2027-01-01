@@ -14,6 +14,9 @@ public final class WholeRegions<C> implements TickLoop.Phases {
         void world(C live,long now) throws IOException;
         RegionScheduler.Placement barrier(C live) throws IOException;
         default void published(C live,RegionLayout.Snapshot placement) {}
+        /** Stationary layouts still complete barriers; detached work weighing
+         * observes the accepted world cut here, not only a roster change. */
+        default void completedLayout(C live,RegionLayout.Snapshot placement) {}
         default void finish(C live,long now) throws IOException {}
     }
 
@@ -93,7 +96,7 @@ public final class WholeRegions<C> implements TickLoop.Phases {
         step(Phase.WORLD,Phase.BARRIER,"world",()->{work.world(live,now);return null;});
     }
     private void runBarrier()throws IOException{
-        step(Phase.BARRIER,Phase.FINISH,"barrier",()->{publish(work.barrier(live));return null;});
+        step(Phase.BARRIER,Phase.FINISH,"barrier",()->{publish(work.barrier(live));work.completedLayout(live,view.layout());return null;});
     }
     private void runFinish(long now)throws IOException{
         step(Phase.FINISH,Phase.IDLE,"finish",()->{work.finish(live,now);return null;});

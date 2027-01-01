@@ -2257,6 +2257,32 @@ public final class LiveItemEntities {
         var velocity=new Vec3((random.nextDouble()-.5)*.2,.2,(random.nextDouble()-.5)*.2);
         return drop(null,stack,position,velocity,10);
     }
+    /** Exact count of existing indexed ordinary resident bodies on the
+     * weather load cut. An opaque root could conceal any type or passenger;
+     * do not guess its count or activate a missing entity sidecar. */
+    Optional<Map<ChunkPos,Long>> weatherResidentCounts(Set<ChunkPos> centers){
+        check();
+        if(preparedResidents!=null||selectorRiderUncertainty)return Optional.empty();
+        for(var pos:centers)if(!columns.containsKey(pos)&&!selectorKnownEmpty(pos))return Optional.empty();
+        for(var c:columns.values()){
+            if(!c.untouched.isEmpty()||!c.headlessFrames.isEmpty()||!c.headlessPaintings.isEmpty()||
+                    !c.belowWorldCushions.isEmpty()||!c.headlessCushions.isEmpty()||!c.creakingRoots.isEmpty()||
+                    c.frameIndex!=null&&!c.frameIndex.views().isEmpty())return Optional.empty();
+        }
+        var counts=new HashMap<ChunkPos,Long>();
+        java.util.function.Consumer<Vec3> add=pos->{
+            var at=ChunkPos.containing(pos.x(),pos.z());if(centers.contains(at))counts.merge(at,1L,Long::sum);
+        };
+        for(var item:items.values())if(!item.data.removed())add.accept(item.position);
+        for(var mob:mobs.views())add.accept(mob.position());
+        for(var orb:orbs.views())add.accept(orb.position());
+        for(var arrow:arrows.views())add.accept(arrow.position());
+        for(var rocket:fireworks.views())add.accept(rocket.position());
+        for(var ball:snowballs.views())add.accept(ball.position());
+        for(var ball:mobs.fireballViews())add.accept(ball.position());
+        return Optional.of(Map.copyOf(counts));
+    }
+
     public List<View> views() {
         check();
         return items.values().stream().filter(i->!i.data.removed()).map(this::view).toList();
