@@ -107,6 +107,13 @@ public final class StockStructuredScheduleWorkersTest {
                 check(cuts.equals(ADMITTED)&&results.keySet().equals(ADMITTED),"outside admitted centers");
                 check(probe.starts.get()==stages(A)+stages(B)&&probe.ends.get()==probe.starts.get(),"missing real staged ring/starts/terrain/decor turns "+probe.starts);
                 check(probe.finishes.get()==2&&probe.finished.get()==2,"extra or missing Finish");
+                if(Boolean.getBoolean("calcite.referenceSharedStockBiomes")){
+                    var stats=live.sharedStockBiomeStats();
+                    check(stats!=null&&stats.producers()>0&&stats.reused()>0,"no actual shared biome receipts "+stats);
+                    check(stats.leases()==0&&stats.entries()==0&&stats.references()==0&&stats.inFlight()==0,
+                            "retained shared biome dependencies "+stats);
+                    System.out.println("actual shared biome dependency receipts "+stats);
+                }
                 for(int z=A.z()-32;z<=A.z()+32;z++)for(int x=A.x()-32;x<=A.x()+32;x++){
                     var p=new ChunkPos(x,z);
                     check(graph.ticketsAt(p.pack()).isEmpty()||ADMITTED.contains(p),"new mutable ticket "+p);

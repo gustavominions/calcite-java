@@ -51,6 +51,17 @@ public final class ClimateBiomeSource {
         }
     }
 
+    /** Exactly the semantic incoming/outgoing leaf, bound to its immutable
+     * verified source tree. Cache contents are not semantic state. */
+    static final class StockLeaf {
+        private final ClimateBiomeSource source;
+        private final Node leaf;
+        private StockLeaf(ClimateBiomeSource source,Node leaf){this.source=source;this.leaf=leaf;}
+        @Override public boolean equals(Object other){return other instanceof StockLeaf p&&p.source==source&&p.leaf==leaf;}
+        @Override public int hashCode(){return 31*System.identityHashCode(source)+System.identityHashCode(leaf);}
+        boolean transitionTo(StockLeaf other){return other!=null&&source==other.source&&other.leaf!=null;}
+    }
+
     /** Keeps the last leaf just as an original climate parameter list does on each thread. */
     public final class Resolver {
         private final ClimateRouter climate;
@@ -154,6 +165,16 @@ public final class ClimateBiomeSource {
             return kind==Kind.MULTI_NOISE&&namedClimatePreset&&tree.boxes!=null
                     &&biomeRegistry==VanillaWorldRegistries.v26_4_1().biomes()
                     &&cacheDepth&&climate.stockClimateBlockEligible();
+        }
+
+        StockLeaf stockLeaf(){
+            if(!stockBlockEligible())throw new IllegalStateException("foreign biome leaf owner");
+            return new StockLeaf(ClimateBiomeSource.this,last);
+        }
+        void restoreStockLeaf(StockLeaf before,StockLeaf after){
+            if(!stockLeaf().equals(before)||after.source!=ClimateBiomeSource.this||after.leaf==null)
+                throw new IllegalStateException("different semantic biome dependency history");
+            last=after.leaf;
         }
 
         /** The plane owner must be this resolver's own verified context. */

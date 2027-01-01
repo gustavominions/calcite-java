@@ -38,20 +38,25 @@ public final class NativeStockBiomeBlockTest {
         for(String preset:List.of("overworld","amplified","large_biomes","nether"))for(long seed:new long[]{42,-47}){
             var graph=new ClimateRouter(preset,seed);
             var source=ClimateBiomeSource.read(Map.of("type","multi_noise","preset",preset.equals("nether")?"nether":"overworld"));
-            var batch=source.resolver(graph);var scalar=source.resolver(graph);var ids=ids(source);
+            var batch=source.resolver(graph);var scalar=source.resolver(graph);var shared=source.resolver(graph);var ids=ids(source);
             check(id(batch.biomeAtQuart(17,-3,-20))==in.getInt(),"initial native point");
             check(leaf(batch,ids)==in.getInt(),"initial native leaf");
             scalar.biomeAtQuart(17,-3,-20);
+            shared.biomeAtQuart(17,-3,-20);
             for(int turn=0;turn<3;turn++){
                 int bx=turn==0?-1:turn==1?21:-468750,bz=turn==0?1:turn==1?-12:468749;
                 int low=turn==2?-48:-64,height=turn==2?64:384;
                 var at=new ChunkPos(bx,bz);
                 var label=preset+"/"+seed+"/"+turn;
                 boolean yes=in.getInt()!=0;int n=in.getInt();
+                var before=preset.equals("nether")?null:batch.stockLeaf();
                 var actual=batch.quartBlock4x4(at,low,height);
                 check(actual.isPresent()==yes&&yes==!preset.equals("nether"),"native batch eligibility "+label);
                 if(yes){
                     blocks++;
+                    check(before.equals(shared.stockLeaf()),"exact incoming native shared leaf");
+                    var receipt=new FreshStockBiomeDependencies.Receipt(before,batch.stockLeaf(),actual.orElseThrow());
+                    var copied=receipt.replay(shared);
                     check(n==16&&actual.orElseThrow().size()==16,"native block order "+label);
                     for(int z0=0;z0<4;z0++)for(int x0=0;x0<4;x0++){
                         var pos=new ChunkPos(bx*4+x0,bz*4+z0);
@@ -61,19 +66,19 @@ public final class NativeStockBiomeBlockTest {
                         int i=0;
                         for(int s=0;s<height/16;s++)for(int x=0;x<4;x++)for(int y=0;y<4;y++)for(int z=0;z<4;z++){
                             int b=in.getInt(),p=palettes.get(s).get(x,y,z);
-                            check(p==b&&p==id(reference.get(i++)),"native block value "+label+"/"+pos+"/"+i);
+                            check(p==b&&p==copied.get(z0*4+x0).get(s).get(x,y,z)&&p==id(reference.get(i++)),"native block value "+label+"/"+pos+"/"+i);
                             quarts++;
                         }
                         chunks++;
                     }
                 }else{check(n==0,"declined native block emitted values");declined++;}
                 int expectedLeaf=in.getInt();
-                check(leaf(batch,ids)==expectedLeaf&&leaf(scalar,ids)==expectedLeaf,"native block last leaf "+label);
+                check(leaf(batch,ids)==expectedLeaf&&leaf(scalar,ids)==expectedLeaf&&leaf(shared,ids)==expectedLeaf,"native block last leaf "+label);
                 for(int i=0;i<8;i++){
                     int x=(bx<<4)+i*2,z=(bz<<4)+15-i*2,y=(low>>2)+i*5;
                     int b=in.getInt(),l=in.getInt();
-                    check(id(batch.biomeAtQuart(x,y,z))==b&&id(scalar.biomeAtQuart(x,y,z))==b
-                            &&leaf(batch,ids)==l&&leaf(scalar,ids)==l,"native post-block leaf "+label+"/"+i);
+                    check(id(batch.biomeAtQuart(x,y,z))==b&&id(scalar.biomeAtQuart(x,y,z))==b&&id(shared.biomeAtQuart(x,y,z))==b
+                            &&leaf(batch,ids)==l&&leaf(scalar,ids)==l&&leaf(shared,ids)==l,"native post-block leaf "+label+"/"+i);
                     follow++;
                 }
                 // Rejected bounds never mutate the resolver state.

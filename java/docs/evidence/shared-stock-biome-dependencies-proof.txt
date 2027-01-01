@@ -1,0 +1,13 @@
+native-leaf-proof.log
+18 native blocks, 288 chunks, 319488 quarts, 192 post-block points/leaves, 6 native declines; sha256 5cdfe14c0e195d6cc4bf7238fc6cb80d376c600492663d39bf4c02efbc8c610e
+
+worker-proof.log
+actual shared biome dependency receipts Stats[leases=0, entries=0, references=0, inFlight=0, producers=25, reused=22, mismatched=3, direct=3, withdrawn=0, canceledBeforeIssue=0, faults=0]
+two actual overlapping structured ticketed workers: 1088 real generation stages (256 existing ring stages), two Finish; old raw FULL/packets/sidecars exact, native A semantic FULL+raw packet exact, two physical cold Anvil; only two existing source demands/tickets
+
+lifetime-proof.log
+actual stock immutable receipt, exact mismatch guards, issued/withdrawn/unissued/fault and source identity: Stats[leases=0, entries=0, references=0, inFlight=0, producers=4, reused=1, mismatched=1, direct=4, withdrawn=3, canceledBeforeIssue=1, faults=1]
+
+withdraw-proof.log
+actual third worker withdrawal: Stats[leases=0, entries=0, references=0, inFlight=0, producers=20, reused=9, mismatched=11, direct=22, withdrawn=1, canceledBeforeIssue=0, faults=0]
+two overlapping normal stock FULL workers, 688 exact real stages, two actual Finish, byte-identical prior FULL and packets, two cold Anvil rows; third withdrawn after first aligned stage, no new source demands/tickets; level-34 cut reused 344 real stages then one actual Finish

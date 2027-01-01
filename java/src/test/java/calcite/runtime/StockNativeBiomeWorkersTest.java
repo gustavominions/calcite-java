@@ -59,6 +59,9 @@ public final class StockNativeBiomeWorkersTest {
             public List<ChunkNbtDocument> neighbors(ChunkPos p){
                 check(Set.of(A,B,C).contains(p)&&cuts.add(p),"new or repeated source demand "+p);
                 probe.first.set(p);
+                if(Boolean.getBoolean("calcite.referenceSharedStockBiomes")&&(A.equals(p)||B.equals(p))){
+                    probe.firstBlocks.countDown();Probe.await(probe.firstBlocks);
+                }
                 return List.of();
             }
             public synchronized Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos p,FreshStockLighting.Generated body,AtomicBoolean permit)throws IOException{
@@ -93,6 +96,12 @@ public final class StockNativeBiomeWorkersTest {
                     live.advance(at,false);
                 }
                 check(cuts.equals(Set.of(A,B,C))&&results.keySet().equals(Set.of(A,B)),"outside admitted cuts");
+                if(Boolean.getBoolean("calcite.referenceSharedStockBiomes")){
+                    var stats=live.sharedStockBiomeStats();
+                    check(stats!=null&&stats.withdrawn()==1&&stats.leases()==0&&stats.entries()==0
+                            &&stats.references()==0&&stats.inFlight()==0,"withdrawn worker leaked dependencies "+stats);
+                    System.out.println("actual third worker withdrawal: "+stats);
+                }
                 check(probe.starts.get()==stages(A)+stages(B)+1&&probe.ends.get()==probe.starts.get(),"empty or missing actual generation stage "+probe.starts+" / "+probe.ends);
                 check(probe.finishes.get()==2&&probe.finished.get()==2,"withdrawn or repeated Finish");
                 check(graph.ticketsAt(C.pack()).isEmpty(),"withdrawn ticket survived");
@@ -170,7 +179,10 @@ public final class StockNativeBiomeWorkersTest {
                         starts.incrementAndGet();
                         var p=first.get();
                         if(A.equals(p)||B.equals(p)){
-                            first.remove();firstBlocks.countDown();await(firstBlocks);
+                            first.remove();
+                            if(!Boolean.getBoolean("calcite.referenceSharedStockBiomes")){
+                                firstBlocks.countDown();await(firstBlocks);
+                            }
                         }
                     }else finishes.incrementAndGet();
                 }else if(f.getMethodName().equals("stageFinished")){

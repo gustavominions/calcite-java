@@ -3,6 +3,7 @@ package calcite.runtime;
 import calcite.world.ChunkPos;
 import calcite.world.FreshFlatDecoration;
 import calcite.world.FreshStockDecoration;
+import calcite.world.FreshStockBiomeDependencies;
 import calcite.world.StockWorldGeneration;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -19,6 +20,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 final class LiveDecorationJobs {
     private final Executor workers;
     private GenerationCpuRoom cpuRoom;
+    // Explicit exact comparison lane; default portable generation unchanged.
+    private final FreshStockBiomeDependencies sharedBiomes=Boolean.getBoolean("calcite.referenceSharedStockBiomes")
+            ?new FreshStockBiomeDependencies():null;
+    FreshStockBiomeDependencies.Stats sharedBiomeStats(){return sharedBiomes==null?null:sharedBiomes.stats();}
     private final Map<ChunkPos,CompletableFuture<Void>> running=new HashMap<>();
     // Only the ordinary fresh room-bound path reserves known-ready passes.
     // A waiter is the already issued cohort/permit, not another generator job.
@@ -76,6 +81,7 @@ final class LiveDecorationJobs {
      * not in this queue and must return through the ordinary worker fence. */
     void withdrawUnstarted(AtomicBoolean permit){
         permit.set(false);
+        if(sharedBiomes!=null)sharedBiomes.release(permit);
         if(cpuRoom==null)return;
         PendingClaim withdrawn=null;
         synchronized(this){
@@ -134,7 +140,20 @@ final class LiveDecorationJobs {
             if(cohort instanceof FreshStockDecoration stock)stock.stageCpuRings();
             else if(cohort instanceof FreshFlatDecoration flat)flat.stageCpuRings();
         }
-        return advanceStages(cohort,permit,freshFinishRoom);
+        boolean shared=permit.get()&&freshFinishRoom!=null&&sharedBiomes!=null
+                &&cohort instanceof FreshStockDecoration stock&&stock.admitSharedStockBiomes(sharedBiomes,permit);
+        try{
+            var result=advanceStages(cohort,permit,freshFinishRoom);
+            return shared?result.whenComplete((body,error)->finishSharedBiomes(cohort,permit)):result;
+        }catch(RuntimeException|Error error){
+            if(shared)finishSharedBiomes(cohort,permit);
+            throw error;
+        }
+    }
+
+    private void finishSharedBiomes(StockWorldGeneration.Cohort cohort,AtomicBoolean permit){
+        try{sharedBiomes.release(permit);}
+        finally{((FreshStockDecoration)cohort).finishSharedStockBiomes();}
     }
 
     private CompletableFuture<Map<ChunkPos,FreshStockDecoration.Column>> advanceStages(StockWorldGeneration.Cohort cohort,
@@ -144,6 +163,10 @@ final class LiveDecorationJobs {
             // once for no work and overwrite the worker's last real stage duration.
             if(freshFinishRoom!=null&&(cohort instanceof FreshStockDecoration stock&&!stock.hasPendingStage()
                     ||cohort instanceof FreshFlatDecoration flat&&!flat.hasPendingStage()))break;
+            if(sharedBiomes!=null&&cohort instanceof FreshStockDecoration stock){
+                var wait=stock.waitSharedStockBiome();
+                if(wait!=null)return wait.thenComposeAsync(unused->advanceStages(cohort,permit,freshFinishRoom),workers);
+            }
             var room=cpuRoom;
             boolean readyFresh=freshFinishRoom!=null;
             if(!readyFresh&&room!=null)room.waitBeforeStage(permit);

@@ -95,6 +95,10 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private boolean liveNativeBiomeSchedule,liveNativeStarts;
     private Map<Integer,List<ChunkPos>> nativeBiomeRelease=Map.of();
     private int nativeBiomeNext,nativeBiomeBlocks,nativeStartBlocks;
+    private StockWorldGeneration ordinarySource;
+    private FreshStockBiomeDependencies.Lease biomeLease;
+    private FreshStockBiomeDependencies.Claim biomeClaim;
+    private boolean biomeDirect;
 
     private StructurePlacements.RingStages roomRings,scheduledRings;
     private boolean scheduledRingRoomStaged;
@@ -201,6 +205,76 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         cohort.liveNativeBiomeSchedule=true;cohort.liveNativeStarts=true;
         cohort.skipEmptyNativeMarkers();
         return cohort;
+    }
+
+    FreshStockDecoration ordinarySource(StockWorldGeneration source){
+        if(ordinarySource!=null)throw new IllegalStateException("fresh source already bound");
+        ordinarySource=Objects.requireNonNull(source);
+        return this;
+    }
+
+    /** Ordinary worker binds only an already-admitted canonical fresh plan.
+     * Generic, replay, retained, edge and direct callers have no lease. */
+    public boolean admitSharedStockBiomes(FreshStockBiomeDependencies pool,java.util.concurrent.atomic.AtomicBoolean permit){
+        if(ordinarySource==null||!liveNativeBiomeSchedule||nativeBiomeNext!=0||failed||taken||biomeLease!=null)return false;
+        var blocks=nativeBiomeSchedule.stream().filter(j->j.kind()==NativeStockBiomeSchedule.Kind.BIOMES)
+                .map(NativeStockBiomeSchedule.Job::pos).toList();
+        biomeLease=pool.admit(ordinarySource,permit,blocks);
+        return biomeLease!=null;
+    }
+
+    /** Suspend an already admitted consumer, not a worker or mutable pass.
+     * An unissued producer withdrawal may release this exact reservation
+     * for the original local route. No retry of a failed calculation. */
+    public java.util.concurrent.CompletableFuture<?> waitSharedStockBiome(){
+        if(biomeLease==null||biomeDirect||roomRings!=null&&roomRings.pending())return null;
+        var job=nextNativeBiomeJob();
+        if(job==null||job.kind()!=NativeStockBiomeSchedule.Kind.BIOMES)return null;
+        for(;;){
+            if(biomeClaim==null){
+                biomeClaim=biomeLease.next(job.pos(),biomes.stockLeaf());
+                if(biomeClaim==null){biomeDirect=true;return null;}
+            }
+            if(biomeClaim.producer())return null;
+            var wait=biomeClaim.waiting();
+            if(wait!=null)return wait;
+            if(biomeClaim.receipt()!=null)return null;
+            // The elected producer never issued this computation.
+            biomeClaim=null;
+        }
+    }
+
+    /** Only after the worker future is terminal; withdrawal revokes the
+     * frontier lease immediately but does not touch a running local cursor. */
+    public void finishSharedStockBiomes(){
+        biomeLease=null;biomeClaim=null;biomeDirect=false;
+    }
+
+    private boolean makeSharedBiomeBlock(ChunkPos block){
+        var claim=biomeClaim;
+        if(claim==null){
+            NativeStockBiomeSchedule.fillBlock(biomes,level,quarts,block);
+            biomeDirect=false;
+            return true;
+        }
+        biomeClaim=null;
+        if(!claim.producer()){
+            var result=claim.receipt();
+            if(result==null)throw new IllegalStateException("withdrawn biome claim reached worker");
+            var rows=result.replay(biomes);
+            NativeStockBiomeSchedule.installBlock(level,quarts,block,rows);
+            claim.used();
+            return true;
+        }
+        if(!claim.start())return false;
+        try{
+            var before=biomes.stockLeaf();
+            var rows=NativeStockBiomeSchedule.makeBlock(biomes,level,block);
+            var receipt=new FreshStockBiomeDependencies.Receipt(before,biomes.stockLeaf(),rows);
+            NativeStockBiomeSchedule.installBlock(level,quarts,block,rows);
+            claim.made(receipt);
+            return true;
+        }catch(RuntimeException|Error failure){claim.failed(failure);throw failure;}
     }
 
     private void skipEmptyNativeMarkers(){
@@ -705,7 +779,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                         return true;
                     }
                     case BIOMES -> {
-                        NativeStockBiomeSchedule.fillBlock(biomes,level,quarts,nativeJob.pos());
+                        if(!makeSharedBiomeBlock(nativeJob.pos()))return false;
                         nativeBiomeBlocks++;
                         nativeBiomeStepDone();
                         return true;

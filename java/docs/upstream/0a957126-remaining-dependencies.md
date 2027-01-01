@@ -59,3 +59,29 @@ Native `src/plugin/local_sql.calx`, `db_copy.calx`, `loader.calx`, `isolation.ca
 - #1644 — native `src/gpu/{plan,proof,service,system,opencl,helper}.calx`; Java `config/GpuWorldgenSettings.java` and existing `world/NativeWorldgenPlan.java` exact CPU plan/sampler/fill receipts. Actual device/driver/OpenCL compile and execution are absent, as is arbitrary compatible generator graph support. No GPU is available in the current assistant machine; CPU proofs must not be renamed GPU parity. Independent dedicated hardware/backend project and cold output equivalence required.
 
 **Total 8 + 10 + 4 + 5 + 4 + 1 = 32.** Exact current exclusions and partial statuses retained. The current bounded implementations do not close these whole revisions. The next phase requires coherent architecture work across the listed dependencies, with the existing authorization and durability invariants preserved. Isolated component tests and benchmarks must not be counted as complete revisions.
+
+## Checkpoint: 2027-01-01, Java revision `8eca067`
+
+This is additional measured implementation evidence, not a new whole-revision
+audit. The ledger still has 51 verified / 83 functional revisions (61.45%),
+27 partial and 5 gaps. The 32 pending revisions touch 167 distinct native
+production paths. The checkout contains 1,527 production Java sources and
+2,154 Java test sources; these counts do not imply a one-to-one mapping
+between native and Java files. The 1,525-source full compilation at
+`80012a2` passed, and subsequent changed-source builds and focused native
+witnesses passed.
+
+| Dependency | New verified owner | Remaining integration |
+|---|---|---|
+| Generation scheduling | [Stock biomes](../JAVA-NATIVE-STOCK-BIOME-BLOCK.md), [structured starts](../JAVA-NATIVE-STRUCTURED-SCHEDULE.md), [indexed ring dependencies](../JAVA-NATIVE-STOCK-RING-OVERLAP.md) | Cross-cohort native shared job/ready/urgent/forward lifetime and arbitrary stock extents; general externally owned generation remains separate. The existing structured FULL serialization has three known compound ordering differences; the witnessed packets and semantic values are exact. |
+| Resident actor ownership | [Foreign spatial read cut](../JAVA-STOCK-RESIDENT-FOREIGN-SPATIAL-CUT.md) and [resident section columns](../JAVA-STOCK-RESIDENT-SECTION-COLUMNS.md) | Production split-region mutable section stores, migration, current-turn visibility and completion barriers; normal held resident merge uses the native section ordering, but a complete cross-region live execution path is not established. |
+| Stock simulation | [Young chicken travel](../JAVA-STOCK-YOUNG-CHICKEN-TRAVEL.md), [item slime contact](../JAVA-STOCK-ITEM-SLIME-CONTACT.md), [item shelf contact](../JAVA-STOCK-ITEM-SHELF-CONTACT.md), [pointed growth](pointed-dripstone-growth-owner.md) | Wider native body/goal types, dynamic targets and world state, unresolved source owners in #1785. |
+| Raw terrain hot path | [Raw run packing](../JAVA-NATIVE-RAW-TERRAIN-RUN-PAIRS.md), [stock material column prefix](../JAVA-NATIVE-STOCK-COLUMN-PREFIX.md) | Latest contemporaneous two-frame comparison: Java 22.041 ms, performance branch 18.699 ms, Calx 10.505 ms; exact native output. Scope is raw terrain only. Rejected measured candidates remain explicit reference paths, not default gains. |
+
+The ordinary worldgen lookup/shift blender source is already covered by its
+existing admitted owner. Native generated containers store their loot table
+and seed, rather than evaluating loot eagerly; the remaining loot rollout
+belongs to the actual container lifecycle, not a replacement worldgen roll.
+Current Linux component evidence does not establish native Windows/GPU,
+official-client, dynamic provider or whole-server parity. The upstream
+revision pin remains unchanged.

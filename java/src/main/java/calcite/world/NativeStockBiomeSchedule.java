@@ -236,8 +236,13 @@ final class NativeStockBiomeSchedule {
 
     static void fillBlock(ClimateBiomeSource.Resolver resolver,NoiseTerrain.Level level,
                           Map<ChunkPos,List<RuntimePalette>> ready,ChunkPos block){
-        var rows=resolver.quartBlock4x4(block,level.minY(),level.height()).orElseThrow(
+        installBlock(level,ready,block,makeBlock(resolver,level,block));
+    }
+    static List<List<RuntimePalette>> makeBlock(ClimateBiomeSource.Resolver resolver,NoiseTerrain.Level level,ChunkPos block){
+        return resolver.quartBlock4x4(block,level.minY(),level.height()).orElseThrow(
                 ()->new IllegalStateException("verified complete native biome block declined"));
+    }
+    static void installBlock(NoiseTerrain.Level level,Map<ChunkPos,List<RuntimePalette>> ready,ChunkPos block,List<List<RuntimePalette>> rows){
         if(rows.size()!=16)throw new IllegalStateException("incomplete native biome block");
         // No partially published aligned job and no writable terrain outside it.
         for(int i=0;i<16;i++){

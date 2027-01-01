@@ -778,10 +778,10 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                 &&sky&&structures&&structureAssets!=null&&noise.equals("minecraft:overworld")
                 &&source.stockNearestSource(noise))
             return FreshStockDecoration.scheduledWithStructures(pos,noise,seed,level,source,surfaces,carvers,facts,
-                    structureAssets.assets(),structureAssets.pools(),structureAssets.templates());
+                    structureAssets.assets(),structureAssets.pools(),structureAssets.templates()).ordinarySource(this);
         if(!guardedPreTerrainOwner())return begin(pos);
         return FreshStockDecoration.scheduledWithoutStructures(pos,noise,seed,level,source,surfaces,carvers,facts,
-                structureAssets==null?null:structureAssets.templates());
+                structureAssets==null?null:structureAssets.templates()).ordinarySource(this);
     }
 
     @Override public Cohort begin(ChunkPos pos) throws IOException {
