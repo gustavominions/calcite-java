@@ -3913,7 +3913,18 @@ public final class SavedWorldStart implements AutoCloseable {
                         try(var file=AnvilRegionFile.openReadOnly(region,rx,rz)){
                             if(!file.diagnostics().isEmpty())throw new IOException("unsafe generation neighborhood region");
                             var discovered=indexed==null?new java.util.HashSet<ChunkPos>():null;
-                            for(int x=rx<<5;x<(rx<<5)+32;x++)for(int z=rz<<5;z<(rz<<5)+32;z++){
+                            // Native Presence precedes the actual saved looks.
+                            // Keep this file's header local to the same open
+                            // and preserve the old x-outer, z-inner read order.
+                            var presence=file.presenceWords();
+                            var columns=new int[32];
+                            for(int word=0;word<presence.length;word++)
+                                for(long bits=presence[word];bits!=0;bits&=bits-1){
+                                    int slot=(word<<6)+Long.numberOfTrailingZeros(bits);
+                                    columns[slot&31]|=1<<(slot>>>5);
+                                }
+                            for(int lx=0;lx<32;lx++)for(int rows=columns[lx];rows!=0;rows&=rows-1){
+                                int x=(rx<<5)+lx,z=(rz<<5)+Integer.numberOfTrailingZeros(rows);
                                 var at=new ChunkPos(x,z);
                                 boolean wanted=x>=x0&&x<=x1&&z>=z0&&z<=z1;
                                 boolean needed= wanted&&(terrain.contains(at)||(indexed!=null&&indexed.contains(at)));

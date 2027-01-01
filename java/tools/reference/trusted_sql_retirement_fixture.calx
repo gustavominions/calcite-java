@@ -1,0 +1,145 @@
+/// Native ordinary read operation cancellation and exact plugin retirement.
+module trusted_sql_retirement_fixture
+
+import plugin.async_io.{AsyncIo, IoQueue, MemoryTape}
+import std.env.{args}
+import std.fs.{make_dir_all, read}
+import std.nbt.{decode_any}
+import std.path.{join}
+import std.sqlite.{Database, Value}
+import std.thread.{sleep}
+import std.time.{Instant}
+
+fn check(yes: bool, why: String) {
+    if not yes { panic("{why}") }
+}
+
+fn ask(io: mut AsyncIo, tape: mut MemoryTape, plugin: String, sql: String) -> String {
+    var queue: IoQueue? = none
+    let (status, _) = io.sql(mut queue, plugin.copy(), sql, [], 1)
+    check(status == 0, String("SQL not admitted"))
+    check(io.wait_worker_for_test(), String("worker fence"))
+    let began = unsafe { Instant.now() }
+    loop {
+        var completions = io.cut(mut tape)
+        if not completions.is_empty() {
+            check(completions.len() == 1, String("one completion"))
+            let c = completions.remove(0)
+            io.deliver(c)
+            var bytes = List<u8>()
+            check(io.result(c.plugin, c.op, mut bytes) > 0, String("result"))
+            var at: usize = 0
+            let said = decode_any(bytes, mut at)!.to_snbt()
+            check(said.contains("ok:1b"), said.copy())
+            return said
+        }
+        check((unsafe { Instant.now() }).nanos_since(began) < 5000000000, String("worker result wait"))
+        unsafe { sleep(1000000) }
+    }
+}
+
+fn exclusive(file: String) -> bool {
+    let db = Database.open(file)!
+    db.set_busy_timeout(0)!
+    let acquired = match db.execute_script("BEGIN EXCLUSIVE; ROLLBACK;") {
+        ok => true,
+        err(_) => false,
+    }
+    db.close()!
+    return acquired
+}
+
+fn submit(io: mut AsyncIo, plugin: String, sql: String, callback: u32) -> u64 {
+    var queue: IoQueue? = none
+    let (status, handle) = io.sql(mut queue, plugin, sql, [], callback)
+    check(status == 0, String("queued read refused"))
+    return handle
+}
+
+fn cancel(io: mut AsyncIo, plugin: String, handle: u64) {
+    var queue: IoQueue? = none
+    check(io.cancel(mut queue, plugin, handle) == 0, String("cancel refused"))
+}
+
+fn init(root: String, plugin: String, a: i64, b: i64) -> String {
+    make_dir_all(join(root, plugin.copy()))!
+    let file = join(root, "{plugin}/plugin.sqlite")
+    let db = Database.open(file.copy())!
+    db.execute_script("CREATE TABLE sample(id INTEGER PRIMARY KEY); INSERT INTO sample VALUES({a}),({b});")!
+    db.close()!
+    return file
+}
+
+fn correct(said: String, sum: i64) {
+    check(said.contains("ok:1b") and said.contains("int:2L") and said.contains("int:{sum}L"), said.copy())
+}
+
+fn main() {
+    let argv = args()
+    let root = argv[0].copy()
+    let alpha = init(root.copy(), String("alpha"), 7, 8)
+    let beta = init(root.copy(), String("beta"), 12, 13)
+    let original_a = read(alpha.copy())!
+    let original_b = read(beta.copy())!
+    let sql = String("SELECT count(*),sum(id) FROM sample")
+    var io = AsyncIo.new(root, false)
+    var tape = MemoryTape.recording()
+    _ = ask(mut io, mut tape, String("alpha"), String("BEGIN"))
+    correct(ask(mut io, mut tape, String("alpha"), sql.copy()), 15)
+    _ = ask(mut io, mut tape, String("beta"), String("BEGIN"))
+    correct(ask(mut io, mut tape, String("beta"), sql.copy()), 25)
+    check(not exclusive(alpha.copy()) and not exclusive(beta.copy()), String("reader transaction lost"))
+    println("before 2 15 2 25")
+    // Native's existing source uses this real recursive VM query before cancellation.
+    let running = submit(mut io, String("alpha"), String("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n) SELECT sum(x) FROM n"), 6)
+    _ = io.cut(mut tape)
+    unsafe { sleep(5000000) }
+    cancel(mut io, String("alpha"), running)
+    correct(ask(mut io, mut tape, String("alpha"), sql.copy()), 15)
+    check(not exclusive(alpha.copy()), String("cancelled read retired current source"))
+    println("cancel live 2 15")
+    _ = io.cut(mut tape)
+    var gate = io.pause_worker_for_test()
+    var handles = List<u64>()
+    for i in 0..32 {
+        handles.push(submit(mut io, String("alpha"), sql.copy(), u32.wrap(i+10)))
+    }
+    for i in 0usize..16 {
+        cancel(mut io, String("alpha"), handles[i])
+    }
+    let sibling = submit(mut io, String("beta"), sql.copy(), 50)
+    // The remaining exact old operations are cancelled by native drop_plugin.
+    io.drop_plugin(String("alpha"))
+    check(io.handles_of(String("alpha")).is_empty(), String("old incarnation handles retained"))
+    let fresh = submit(mut io, String("alpha"), sql.copy(), 51)
+    gate.send(true)
+    check(io.wait_worker_for_test(), String("worker fence after drop"))
+    var seen = List<u64>()
+    let began = unsafe { Instant.now() }
+    while seen.len() < 2 {
+        for c in io.cut(mut tape) {
+            check(c.op == sibling or c.op == fresh, String("cancelled completion appeared"))
+            io.deliver(c)
+            var bytes = List<u8>()
+            check(io.result(c.plugin, c.op, mut bytes) > 0, String("missing surviving result"))
+            var at: usize = 0
+            correct(decode_any(bytes, mut at)!.to_snbt(), if c.op == sibling { 25 } else { 15 })
+            seen.push(c.op)
+        }
+        check((unsafe { Instant.now() }).nanos_since(began) < 5000000000, String("surviving results timeout"))
+        unsafe { sleep(1000000) }
+    }
+    check(seen[0] == sibling and seen[1] == fresh, String("surviving read order changed"))
+    check(exclusive(alpha.copy()) and not exclusive(beta.copy()), String("old or sibling read connection lifetime changed"))
+    println("retired 32 peer 2 25 fresh 2 15")
+    io.stop()
+    check(exclusive(alpha.copy()) and exclusive(beta.copy()), String("cold physical owner still held"))
+    for (file, expected) in [(alpha.copy(), 15i64), (beta.copy(), 25i64)] {
+        let db = Database.open(file)!
+        let rows: List<List<Value>> = [[Value.Int(2), Value.Int(expected)]]
+        check(db.query(sql.copy())! == rows, String("cold row changed"))
+        db.close()!
+    }
+    check(read(alpha)! == original_a and read(beta)! == original_b, String("physical source changed"))
+    println("cold 2 15 2 25 unchanged")
+}

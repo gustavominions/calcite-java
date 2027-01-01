@@ -1043,6 +1043,13 @@ public final class TicketedStockLevel implements AutoCloseable {
 
     /** Only the already admitted ordinary held block-ready center can finish
      * its existing dry leaf-only generation queue in the native pre-unpack cut. */
+    /** Already admitted ordinary scheduled block turn, not a trigger or
+     * request for a missing body. Same-column transfer is checked by its owner. */
+    boolean stockDropperTickReady(ChunkPos at){
+        check();return !closing&&residentReadWhole&&privateManagedWalker==-1&&privateManagedForced.isEmpty()
+                &&chunks.permitsOrdinaryResidentReads()&&chunks.readyOrder(at)!=0&&blocksTicking(at);
+    }
+
     boolean stockLeafPostQueueReady(ChunkPos at){
         check();return !closing&&residentReadWhole&&privateManagedWalker==-1&&privateManagedForced.isEmpty()
                 &&chunks.permitsOrdinaryResidentReads()&&hasBlockBody(at.pack())&&readySquare(at,1);

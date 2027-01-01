@@ -31,6 +31,15 @@ public final class StockLevelRandom implements RandomGenerator {
             throw new IllegalStateException("tree random lost its live source");
         random.restore(after);
     }
+    /** One admitted dropper's detached selection, after its actual row receipt.
+     * The bounded int draws never alter the cached Gaussian. */
+    void commitDropperState(Legacy.State before,Legacy.State after){
+        check();
+        if(!random.snapshot().equals(before)||before.hasGaussian()!=after.hasGaussian()||
+                Double.doubleToRawLongBits(before.gaussian())!=Double.doubleToRawLongBits(after.gaussian()))
+            throw new IllegalStateException("dropper random lost its live source");
+        random.restore(after);
+    }
     @Override public int nextInt(){check();return random.nextInt();}
     @Override public int nextInt(int bound){check();return random.nextInt(bound);}
     @Override public long nextLong(){check();return random.nextLong();}

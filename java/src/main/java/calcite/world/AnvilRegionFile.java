@@ -199,6 +199,17 @@ public final class AnvilRegionFile implements AutoCloseable {
     public synchronized boolean hasChunk(ChunkPos pos) throws IOException {
         ensureOpen(); return locations[checkedSlot(pos)] != 0;
     }
+
+    /** Native RegionStorage.presence: sixteen x+z*32 header words for this
+     * same open, admitted file. No cached absence across an open or write,
+     * and no sanitized damaged header may become a generation absence proof. */
+    synchronized long[] presenceWords()throws IOException{
+        ensureOpen();
+        if(writable||fixtureDiagnostics!=null||!diagnostics.isEmpty())throw new IOException("unsafe region presence header");
+        var words=new long[SLOTS>>>6];
+        for(int i=0;i<SLOTS;i++)if(locations[i]!=0)words[i>>>6]|=1L<<(i&63);
+        return words;
+    }
     /** Raw 32-bit seconds-since-epoch header field. Use Integer.toUnsignedLong for post-2038 dates. */
     public synchronized int timestamp(ChunkPos pos) throws IOException {
         ensureOpen(); return timestamps[checkedSlot(pos)];

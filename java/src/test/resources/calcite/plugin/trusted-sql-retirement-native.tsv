@@ -1,0 +1,4 @@
+before 2 15 2 25
+cancel live 2 15
+retired 32 peer 2 25 fresh 2 15
+cold 2 15 2 25 unchanged

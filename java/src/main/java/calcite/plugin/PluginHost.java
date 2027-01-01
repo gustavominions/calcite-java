@@ -641,9 +641,8 @@ public final class PluginHost implements AutoCloseable {
             lane=databaseQueries;
         }
         // Bound the request and copy data outside the tick/callback monitor.
-        return lane.query(dataRoot.resolve(id),admitted,sql,params,maxBytes,engine,()->{
-            synchronized(this){return closed||closing||plugins.get(id)!=admitted||!admitted.enabled;}
-        });
+        var receipt=new LocalOwnerReceipt(admitted);
+        return lane.query(dataRoot.resolve(id),admitted,sql,params,maxBytes,engine,()->!receipt.getAsBoolean());
     }
 
     /** Scope-limited local storage reader. A caller cannot mint a world binding or obtain a write
@@ -929,7 +928,9 @@ public final class PluginHost implements AutoCloseable {
         if(notices)publishLifecycle();
         IOException first = null;
         for (String name : order) {
-            Loaded p = plugins.remove(name);
+            Loaded p = plugins.get(name);
+            // Invalidate the exact lock-free owner receipt before removal.
+            p.admitted=false;plugins.remove(name);
             boolean enabled=p.enabled;
             first = dispose(p, first);
             if(notices&&enabled){queueLifecycle(p,"unload",Integer.MAX_VALUE);publishLifecycle();}
@@ -945,7 +946,7 @@ public final class PluginHost implements AutoCloseable {
             invoke(p, PluginContext.Phase.UNLOAD, PluginEvent.Scope.GLOBAL, null, null, p.entry::onUnload);
         p.enabled = false;
         p.localStorageAccount.disable();
-        if(databaseQueries!=null)databaseQueries.retire();
+        if(databaseQueries!=null)databaseQueries.retire(p);
         forgetLocalMail(p);
         for (List<Subscription> subs : listeners.values()) subs.removeIf(s -> s.owner == p);
         for (Task task : List.copyOf(tasks.values())) if (task.owner == p) dropTask(task);
@@ -1083,7 +1084,7 @@ public final class PluginHost implements AutoCloseable {
         p.enabled = false;
         changedTrustedLifecycle();
         p.localStorageAccount.disable();
-        if(databaseQueries!=null)databaseQueries.retire();
+        if(databaseQueries!=null)databaseQueries.retire(p);
         forgetLocalMail(p);
         permissions.removeOwner(p.descriptor.id);
         for (List<Subscription> subs : listeners.values()) subs.removeIf(s -> s.owner == p);

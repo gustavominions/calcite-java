@@ -1356,6 +1356,26 @@ public final class LivePlayWorld {
         level.save(center,new FreshStockLighting.Full(change.packet(),old.ticks(),change.document()));return true;
     }
 
+    /** One already admitted scheduled stock dropper's two held ordinary
+     * rows. Validate the exact deterministic selected-slot projection again;
+     * no general container edit or arbitrary receipt is accepted. */
+    boolean completeStockDropper(StockScheduledDropper.Pair pair,StockScheduledDropper.Plan plan)throws IOException{
+        check();flush();
+        var from=pair.source();var into=pair.target();var center=new ChunkPos(from.x()>>4,from.z()>>4);
+        if(!stockCrafterRecipes||!from.chunk().equals(into.chunk())||from.equals(into)||!stablePassiveSupport()
+                ||!level.stockDropperTickReady(center)||level.fullResidencyOrder(center)!=pair.publication()
+                ||state(from).orElse(-1)!=pair.sourceState()||state(into).orElse(-1)!=pair.targetState()
+                ||!uniqueBlockEntity(from,pair.before())||!uniqueBlockEntity(into,pair.destination())
+                ||!idleStockHopperPair(from,into)||!StockScheduledDropper.canonical(from,pair.sourceState(),pair.before(),true)
+                ||!StockScheduledDropper.canonical(into,pair.targetState(),pair.destination(),false)
+                ||!plan.equals(StockScheduledDropper.project(pair,plan.chosen())))return false;
+        var held=level.editable(center);if(held.isEmpty())return false;
+        var old=level.full(center).orElseThrow();
+        var change=craftRows(center,old.packet(),old.document(),from,pair.before(),plan.source(),into,pair.destination(),plan.target());
+        level.save(center,new FreshStockLighting.Full(change.packet(),old.ticks(),change.document()));
+        return true;
+    }
+
     /** The ordinary held beacon changes only its native saved Levels.
      * No general field, menu or outward block-entity update is granted. */
     boolean commitStockBeaconLevels(BlockPos pos,CompoundTag expected,int levels)throws IOException{

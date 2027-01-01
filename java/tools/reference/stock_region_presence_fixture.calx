@@ -1,0 +1,29 @@
+/// Native physical RegionStorage.presence for the signed seam fixture.
+/// Argument: the ordinary Java test's existing Anvil region directory.
+module stock_region_presence_fixture
+
+import server.log.{Entry}
+import std.env.{args}
+import std.io.{write,flush}
+import storage.regions.{RegionStorage}
+import world.pos.{ChunkPos}
+
+pub fn main(){
+    assert(args().len()==1,"one physical region directory")
+    var storage=RegionStorage.new(args()[0].copy(),false)
+    var lines=List<Entry>()
+    var bytes=List<u8>()
+    for rx in -2..1{
+        for rz in -2..1{
+            let words=storage.presence(ChunkPos{x:rx,z:rz},mut lines)
+            assert(words.len()==16,"native 1024-bit region presence")
+            for word in words{
+                for i in 0..8u64{bytes.push(u8.wrap(word>>(i*8)))}
+            }
+        }
+    }
+    storage.close()!
+    assert(lines.is_empty(),"nonhealthy native region fixture")
+    write(bytes)
+    flush()
+}

@@ -363,7 +363,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     }
     void pistonBodyPush(LivePistons.BodyPush push){pistons.bodyPush(push);}
     void bindStockHopperStations(StockStationRecipes recipes){hoppers.bindStations(recipes);}
-    void bindOrdinaryHopperRows(){hoppers.bindOrdinaryRows();}
+    private boolean stockScheduledDropper;
+    void bindOrdinaryHopperRows(){hoppers.bindOrdinaryRows();stockScheduledDropper=true;}
     boolean tickOrdinaryHopperRow(BlockPos.ChunkPos column,CompoundTag row)throws IOException{return hoppers.tickOrdinaryRow(column,row);}
     void bindManagedHopperRows(){hoppers.bindManagedRows();}
     void tickManagedHopper(BlockPos pos,int state,java.util.Set<BlockPos> stores,LiveItemEntities.ManagedHopperItem suction,calcite.world.ManagedRuntimeLease lease)throws IOException{hoppers.tickManaged(pos,state,stores,suction,lease);}
@@ -2328,6 +2329,9 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             if(StockEmptyDispenser.empty(world,pos,s)){
                 fluids.event(pos,1001,0);
                 emptyDispenserVibrations.accept(pos,s);
+            }else if(stockScheduledDropper&&StockScheduledDropper.handles(s)){
+                try{StockScheduledDropper.tick(world,this,pos,s,fluids.random());}
+                catch(IOException failure){throw new UncheckedIOException(failure);}
             }
             return;
         }

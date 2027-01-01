@@ -44,12 +44,34 @@ final class PluginDatabaseQueries {
             if(all||item.ended.getAsBoolean()){it.remove();close(item);}
         }
     }
-    void retire(){
-        // A full queue already promises afterExecute. An idle worker needs an explicit wake.
+    /** Reclaim queued operations for exactly the retired incarnation, not
+     * the same ID's replacement. The active physical connection remains the
+     * SQLite worker's responsibility. Native cancels newest first. */
+    void retire(Object incarnation){
+        var retired=new ArrayList<Query>();
         synchronized(admission){
             if(stopping)return;
+            var queued=worker.getQueue().toArray();
+            for(int i=queued.length-1;i>=0;i--)
+                if(queued[i] instanceof Query query&&query.incarnation==incarnation&&worker.remove(query))retired.add(query);
+            // A full queue already promises afterExecute. An idle worker needs an explicit wake.
             try{worker.execute(()->{});}catch(RejectedExecutionException fullOrStopped){}
         }
+        for(var query:retired)query.finish(null,new InterruptedIOException("plugin SQL owner ended"));
+    }
+    private void cancelQueued(Query query){
+        synchronized(admission){if(worker.remove(query))outstanding.release();}
+    }
+    private boolean reclaimCancelled(){
+        // Cancellation completion may be held by an arbitrary caller's
+        // future continuation. A cancelled queued read has no physical work
+        // or delivery remaining. Reclaim at pressure without waiting on it.
+        boolean reclaimed=false;
+        for(var task:worker.getQueue().toArray())
+            if(task instanceof Query query&&query.answer.isCancelled()&&worker.remove(query)){
+                outstanding.release();reclaimed=true;
+            }
+        return reclaimed;
     }
     private final class Query implements Runnable {
         private final Path owner;
@@ -65,8 +87,10 @@ final class PluginDatabaseQueries {
             this.owner=owner;this.incarnation=incarnation;this.sql=sql;this.params=params;this.maxBytes=maxBytes;
             this.engine=engine;this.ended=ended;this.answer=answer;
         }
-        boolean stopped(){return stopping||answer.isCancelled()||ended.getAsBoolean()||Thread.currentThread().isInterrupted();}
+        boolean ownerEnded(){return stopping||ended.getAsBoolean();}
+        boolean stopped(){return ownerEnded()||answer.isCancelled()||Thread.currentThread().isInterrupted();}
         void finish(PluginSqliteQueryEngine.Result result,Throwable failure){
+            if(answer.isCancelled()){outstanding.release();return;}
             // Local future continuations aren't SQLite jobs. Never let one hold the shared lane.
             Thread.ofVirtual().start(()->{
                 try{if(failure==null){
@@ -97,10 +121,13 @@ final class PluginDatabaseQueries {
                     sessions.put(owner,item);
                 }
                 var result=item.connection.query(request);
-                if(stopped()||!Objects.equals(ownerKey,PluginDatabaseBackup.directory(owner))
+                if(ownerEnded()||!Objects.equals(ownerKey,PluginDatabaseBackup.directory(owner))
                         ||!Objects.equals(sourceKey,PluginDatabaseBackup.source(database))){
                     sessions.remove(owner);close(item);throw new InterruptedIOException("plugin SQL owner changed");
                 }
+                // A statement cancellation alone does not change the verified
+                // physical current connection. Never deliver the cancelled row.
+                if(stopped())throw new InterruptedIOException("plugin SQL cancelled");
                 finish(result,null);
             }catch(IOException|RuntimeException|LinkageError|AssertionError failure){finish(null,failure);}
         }
@@ -119,11 +146,25 @@ final class PluginDatabaseQueries {
             if(cost>16_777_216)throw new IOException("local SQL parameter bytes exceeded");
         }
         var answer=new CompletableFuture<PluginSqliteQueryEngine.Result>();
-        if(!outstanding.tryAcquire())throw new IOException("local SQL queue unavailable or full");
+        var query=new Query(owner,incarnation,sql,params,maxBytes,engine,ended,answer);
+        answer.whenComplete((result,failure)->{if(answer.isCancelled())cancelQueued(query);});
         synchronized(admission){
-            if(stopping){outstanding.release();throw new IOException("local SQL lane stopped");}
-            try{worker.execute(new Query(owner,incarnation,sql,params,maxBytes,engine,ended,answer));}
-            catch(RejectedExecutionException full){outstanding.release();throw new IOException("local SQL queue unavailable or full",full);}
+            // The exact incarnation receipt is lock-free, so retirement and
+            // submission have one order without inverting the host lock.
+            if(stopping||ended.getAsBoolean())throw new IOException("local SQL owner ended");
+            if(!outstanding.tryAcquire()){
+                reclaimCancelled();
+                if(!outstanding.tryAcquire())throw new IOException("local SQL queue unavailable or full");
+            }
+            try{worker.execute(query);}
+            catch(RejectedExecutionException full){
+                // A completed active request may have already returned its
+                // permit while the physical queue is still full. Retry only
+                // if an actually cancelled queued request was removed.
+                if(reclaimCancelled())try{worker.execute(query);return answer;}
+                catch(RejectedExecutionException stillFull){full=stillFull;}
+                outstanding.release();throw new IOException("local SQL queue unavailable or full",full);
+            }
         }
         return answer;
     }
