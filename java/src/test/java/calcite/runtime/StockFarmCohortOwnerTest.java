@@ -119,10 +119,10 @@ public final class StockFarmCohortOwnerTest {
         return new calcite.game.Aabb(p.x()-w/2,p.y(),p.z()-w/2,p.x()+w/2,p.y()+h,p.z()+w/2);
     }
     private static final class Stats{
-        int frames,orderCuts,concurrentSounds,concurrentEvents,cold,motions,meals,starts,steps,sounds,withdrawals,grown,young,growthGuards;
-        final int[] bySpecies=new int[SPECIES.size()];
+        int frames,orderCuts,concurrentSounds,concurrentEvents,cold,motions,meals,starts,steps,sounds,withdrawals,grown,young,growthGuards,edits,pathHits,nodes;
+        final int[] bySpecies=new int[SPECIES.size()],hitsBySpecies=new int[SPECIES.size()];
     }
-    private static void run(TicketedStockLevel level,Path root,List<String[]> rows,boolean selected,Stats stats)throws Exception{
+    private static void run(TicketedStockLevel level,StockAnimalStepOwnerTest.Store store,Path root,List<String[]> rows,boolean selected,Stats stats)throws Exception{
         var first=rows.getFirst();int profile=Integer.parseInt(first[1]),startId=Integer.parseInt(first[2]);
         long base=Long.parseLong(first[3]);var species=COHORTS.get(profile);int count=species.size();
         var roots=new ArrayList<CompoundTag>();for(int j=0;j<count;j++)roots.add(initial(profile,j));
@@ -134,7 +134,11 @@ public final class StockFarmCohortOwnerTest {
         List<Vec3> recorder=selected?reads:null;
         var o=owner(level,disk,ids,seeds,selected,sounds,posts,false,recorder);
         var previous=disk.read(COL).entities();var holders=o.loadedColumns();
+        var changedCells=new LinkedHashMap<BlockPos,Integer>();
+        var editor=new LivePlayWorld(level,true,e->{});
+        boolean carry=first[0].equals("C");
         for(int at=0;at<rows.size();){
+            String[] edit=carry?rows.get(at++):null;
             var order=rows.get(at++);eq(order[0],"O","native actual tick order");
             int t=Integer.parseInt(order[5]),id=Integer.parseInt(order[7]);String note=profile+"/"+startId+"/"+selected+"/"+t;
             eq(Integer.parseInt(order[6]),count,note+" native cohort size");
@@ -146,6 +150,36 @@ public final class StockFarmCohortOwnerTest {
             for(int j=0;j<count;j++){
                 old[j]=view(o,j);int nativeId=Integer.parseInt(order[7+j]);
                 eq(old[j].entity(),nativeId,note+" exact native scheduled order slot "+j);expectedReads.add(old[j].position());
+            }
+            if(edit!=null&&edit[6].equals("1")){
+                var cell=new BlockPos(Integer.parseInt(edit[7]),Integer.parseInt(edit[8]),Integer.parseInt(edit[9]));
+                int before=Integer.parseInt(edit[10]),after=Integer.parseInt(edit[11]);
+                int hits=0;
+                for(int j=0;j<count;j++){
+                    var lower=state(o,species.get(j),uuid(j));
+                    if(lower==null||lower.nav().done())continue;
+                    var remaining=lower.nav().view().remaining();
+                    var end=remaining.getLast();var pos=old[j].position();
+                    double dx=cell.x()+.5-(end.x()+pos.x())/2;
+                    double dy=cell.y()+.5-(end.y()+pos.y())/2;
+                    double dz=cell.z()+.5-(end.z()+pos.z())/2;
+                    double left=remaining.size();
+                    if(dx*dx+dy*dy+dz*dz<left*left){hits++;stats.hitsBySpecies[SPECIES.indexOf(species.get(j))]++;}
+                }
+                eq(hits,Integer.parseInt(edit[12]),note+" native actual current recompute sphere hits");
+                if(after!=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:grass_block"))&&hits==0)throw new AssertionError("unexercised shape edit");
+                var col=new ChunkPos(cell.x()>>4,cell.z()>>4);
+                var chunk=level.editable(col).orElseThrow().world();
+                long general=chunk.blockVersion(),farm=chunk.stockFarmPathVersion();
+                eq(level.block(cell).orElseThrow(),before,note+" actual old material");
+                eq(editor.replace(cell,after,2).isPresent(),true,note+" actual owned material edit");
+                editor.flush();
+                eq(chunk.blockVersion(),general+1,note+" general change still recorded");
+                eq(chunk.stockFarmPathVersion(),farm,note+" native same-shape farm path revision");
+                var cold=SavedChunkFeed.decodeStock(store.read(col).orElseThrow(),StockAnimalStepOwnerTest.BOUNDS).world();
+                eq(cold.block(cell.x()&15,cell.y(),cell.z()&15),after,note+" physical saved material");
+                changedCells.putIfAbsent(cell,before);
+                stats.edits++;stats.pathHits+=hits;
             }
             reads.clear();sounds.clear();posts.clear();
             int blockedGrowth=profile==8&&t==1?0:profile==9&&t==47?4:-1;
@@ -215,6 +249,21 @@ public final class StockFarmCohortOwnerTest {
                 var target=lower.target();eq(raw(target==null?0:target.x()+.5),num(n[25]),note+" target x");
                 eq(raw(target==null?0:target.y()),num(n[26]),note+" target y");eq(raw(target==null?0:target.z()+.5),num(n[27]),note+" target z");
                 eq(lower.nav().view().next(),Integer.parseInt(n[28]),note+" native nav cursor");eq(lower.nav().view().made(),Long.parseLong(n[29]),note+" paths");
+                if(carry){
+                    var nav=lower.nav().view();
+                    eq(nav.id(),Long.parseLong(n[39])==0?null:Long.valueOf(n[39]),note+" native retained path identity");
+                    eq(nav.done(),Boolean.parseBoolean(n[40]),note+" native done");
+                    eq(nav.countdown(),Integer.parseInt(n[41]),note+" native watchdog");
+                    eq(Float.floatToRawIntBits(nav.waypoint()),fnum(n[42]),note+" native waypoint");
+                    var end=new BlockPos(Integer.parseInt(n[43]),Integer.parseInt(n[44]),Integer.parseInt(n[45]));
+                    eq(nav.target(),end.equals(new BlockPos(0,0,0))?null:end,note+" native navigation target");
+                    int remain=Integer.parseInt(n[46]);eq(nav.remaining().size(),remain,note+" source remaining path");
+                    for(int k=0;k<remain;k++){
+                        int r=47+k*3;
+                        eq(nav.remaining().get(k),new BlockPos(Integer.parseInt(n[r]),Integer.parseInt(n[r+1]),Integer.parseInt(n[r+2])),note+" source ordered node");
+                        stats.nodes++;
+                    }
+                }
                 var look=lower.look();eq(look!=null,Boolean.parseBoolean(n[35]),note+" native LookAround");
                 if(look!=null){eq(look.time(),Integer.parseInt(n[36]),note+" look clock");
                     eq(raw(look.relX()),num(n[37]),note+" look x");eq(raw(look.relZ()),num(n[38]),note+" look z");}
@@ -271,6 +320,15 @@ public final class StockFarmCohortOwnerTest {
         }
         o.unload(COL);o=owner(level,new ItemEntityAnvil(root),ids,seeds,selected,sounds,posts,false,recorder);
         eq(new ItemEntityAnvil(root).read(COL).entities(),previous,"cold physical complete cohort");stats.cold++;
+        if(carry){
+            for(var entry:changedCells.entrySet()){
+                var cell=entry.getKey();int original=entry.getValue();
+                if(level.block(cell).orElseThrow()!=original)eq(editor.replace(cell,original,2).isPresent(),true,"restore independent route fixture");
+                var col=new ChunkPos(cell.x()>>4,cell.z()>>4);
+                var cold=SavedChunkFeed.decodeStock(store.read(col).orElseThrow(),StockAnimalStepOwnerTest.BOUNDS).world();
+                eq(cold.block(cell.x()&15,cell.y(),cell.z()&15),original,"restore physical route terrain");
+            }
+        }
     }
     private static void guardControls(TicketedStockLevel level,Path root)throws Exception{
         for(String control:List.of("overlap","airborne-peer","cooldown-peer","no-ai-peer","loot-peer","other-column","opaque-row","loose-item","sheep-grief")){
@@ -311,10 +369,52 @@ public final class StockFarmCohortOwnerTest {
             for(var c:active)o.unload(c);
         }
     }
+    private static void shapeControls(TicketedStockLevel level,StockAnimalStepOwnerTest.Store store,Path root)throws Exception{
+        var disk=new ItemEntityAnvil(root);disk.initializeIfAbsent(COL,List.of(initial(0,0),initial(0,1)),0,()->{});
+        var o=owner(level,disk,new AtomicInteger(88),new RegionCounters.Seeds(1785L,0),true,
+                new ArrayList<>(),new ArrayList<>(),false,null);
+        for(int t=1;t<=4;t++)o.tick(List.of(COL),Map.of(COL,1L),t,2);
+        var active=state(o,"pig",uuid(1));eq(active!=null&&!active.nav().done(),true,"real native retained pig route");
+        var play=new LivePlayWorld(level,true,e->{});
+        var physics=new LiveItemPhysics(level,MovementShapeCatalog.builtin(),-64,320,play,false,false);
+        var strict=physics.nativeGroundFollowFence(view(o,1).position());
+        var neutral=active.fence();
+        eq(strict.farmNeutral(),false,"generic navigation still strict");
+        eq(neutral.farmNeutral(),true,"actual passive farm path carries neutral receipt");
+        var registry=VanillaWorldRegistries.v26_4_1().blockStates();
+        int grass=registry.decode(new StringTag("minecraft:grass_block")),dirt=registry.decode(new StringTag("minecraft:dirt"));
+        var cell=new BlockPos(7,63,4);var chunk=level.editable(COL).orElseThrow().world();
+        long general=chunk.blockVersion(),farm=chunk.stockFarmPathVersion();
+        eq(play.replace(cell,dirt,2).isPresent(),true,"same-shape control edit");
+        play.flush();
+        eq(physics.nativeGroundFollowCurrent(neutral),true,"passive proof remains current");
+        eq(physics.nativeGroundFollowCurrent(strict),false,"generic proof still retires");
+        eq(play.replace(cell,grass,2).isPresent(),true,"restore grass");
+        play.flush();
+        eq(chunk.blockVersion(),general+2,"general version records both changes");
+        eq(chunk.stockFarmPathVersion(),farm,"passive path does not require recompute");
+        // Even a shape-changing edit restored before the next turn is
+        // unproved: the native ordered dispatcher may have seen it.
+        eq(play.replace(cell,0,2).isPresent(),true,"actual shape change");
+        play.flush();eq(play.replace(cell,grass,2).isPresent(),true,"restore before resident turn");
+        play.flush();
+        eq(chunk.blockVersion(),general+4,"general monotone version");
+        eq(chunk.stockFarmPathVersion(),general+4,"unproved shape edits remain visible after restoration");
+        eq(physics.nativeGroundFollowCurrent(neutral),false,"never infer same shape from final bytes");
+        eq(SavedChunkFeed.decodeStock(store.read(COL).orElseThrow(),StockAnimalStepOwnerTest.BOUNDS)
+                .world().block(7,63,4),grass,"actual restored terrain bytes");
+        var held=o.loadedColumns();o.tick(List.of(COL),Map.of(COL,1L),5,2);o.flush(5,()->{});
+        eq(state(o,"pig",uuid(1)),null,"actual retained path refuses unowned dispatch");
+        o.tick(List.of(COL),Map.of(COL,1L),6,2);o.flush(6,()->{});
+        eq(state(o,"pig",uuid(1)),null,"no restart of retired lifetime");eq(o.loadedColumns(),held,"same holders");
+        o.unload(COL);eq(new ItemEntityAnvil(root).read(COL).entities().size(),2,"actual existing bodies retained");
+    }
+
     public static void main(String...args)throws Exception{
         var cases=new LinkedHashMap<String,List<String[]>>();
         boolean mixed=args.length>0&&(args[0].equals("mixed-age")||args[0].matches("[4-9]/.*"));
-        String source=mixed?"stock-farm-mixed-cohort-source.tsv":"stock-farm-cohort-source.tsv";
+        boolean carry=args.length>0&&args[0].equals("shape-carry");
+        String source=carry?"stock-farm-shape-carry-source.tsv":mixed?"stock-farm-mixed-cohort-source.tsv":"stock-farm-cohort-source.tsv";
         try(var in=Objects.requireNonNull(StockFarmCohortOwnerTest.class.getResourceAsStream(source))){
             for(String line:new String(in.readAllBytes(),java.nio.charset.StandardCharsets.US_ASCII).lines().toList()){
                 var s=line.split(" ");cases.computeIfAbsent(String.join("/",Arrays.copyOfRange(s,1,5)),ignored->new ArrayList<>()).add(s);
@@ -336,10 +436,12 @@ public final class StockFarmCohortOwnerTest {
                 for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++){var c=new ChunkPos(x,z);level.startWork(c,true);level.startWork(c,false);}
                 level.settleBetweenTicks();
                 for(var e:cases.entrySet()){
-                    if(args.length>0&&!args[0].equals("mixed-age")&&!e.getKey().startsWith(args[0]))continue;
-                    for(boolean selected:new boolean[]{false,true})run(level,root.resolve(e.getKey().replace('/','-')+"-"+selected),e.getValue(),selected,stats);
+                    if(args.length>0&&!args[0].equals("mixed-age")&&!carry&&!e.getKey().startsWith(args[0]))continue;
+                    if(carry&&args.length>1&&!e.getKey().startsWith(args[1]))continue;
+                    for(boolean selected:new boolean[]{false,true})run(level,store,root.resolve(e.getKey().replace('/','-')+"-"+selected),e.getValue(),selected,stats);
                 }
                 if(args.length==0)guardControls(level,root.resolve("guard-controls"));
+                if(carry&&args.length==1)shapeControls(level,store,root.resolve("shape-controls"));
                 if(args.length>0&&args[0].equals("mixed-age")){
                     // A real compatible active adult is NOT an
                     // independent mixed-age peer. Keep the previous
@@ -372,10 +474,23 @@ public final class StockFarmCohortOwnerTest {
             eq(stats.grown,30,"native natural size changes");
             if(stats.meals==0||stats.young==0||stats.concurrentSounds==0)throw new AssertionError("missing young body/EAT/order coverage");
         }
+        if(carry){
+            if(args.length==1){
+                eq(cases.size(),9,"native same-shape positive/negative cuts");
+                eq(stats.frames,4440,"complete native physical body frames");
+                eq(stats.orderCuts,540,"actual native body read order");
+                eq(stats.cold,28,"cold physical cohorts");
+                eq(stats.edits,288,"actual material-only edits");
+                eq(stats.pathHits,266,"native changed cell inside retained path sphere");
+                eq(Arrays.toString(stats.hitsBySpecies),"[18, 52, 38, 84, 74]","active retained paths in all five species");
+                eq(stats.nodes,1844,"actual ordered retained node records");
+            }
+            System.out.println("stock farm same-shape route edits "+stats.edits+", actual native recompute sphere hits "+stats.pathHits+" "+Arrays.toString(stats.hitsBySpecies)+", retained ordered nodes "+stats.nodes);
+        }
         System.out.println("stock farm cohort "+stats.frames+" physical body frames "+Arrays.toString(stats.bySpecies)+", "+stats.orderCuts+" observed ordered cuts, "+
                 stats.cold+" cold cohort reopens, "+stats.motions+" moves, "+stats.steps+" steps, "+stats.starts+" EatBlock starts, "+stats.meals+" meals, "+stats.sounds+
                 " sounds; "+stats.concurrentSounds+" multiple-sound and "+stats.concurrentEvents+" multiple-event turns; "+stats.withdrawals+" actual peer-shell withdrawals, "+stats.grown+" natural growth cuts, "+stats.young+" still-young frames, "+stats.growthGuards+" actual growth-boundary refusals");
-        if(args.length==0)main("mixed-age");
+        if(args.length==0){main("mixed-age");main("shape-carry");}
     }
 }
 

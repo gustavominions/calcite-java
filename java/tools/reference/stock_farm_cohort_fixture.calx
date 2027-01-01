@@ -53,10 +53,16 @@ fn facts()->Facts{
     fluids.tags.push(RegistryTag{name:full("entity_floatable"),values:[1]})
     return Facts.new(blocks,fluids,BlockStates.new([1],[1],1))!
 }
-struct Air{pub stone:u32; pub ticking:bool; pub listing:bool; pub time:i64}
+struct Air{
+    pub stone:u32; pub ticking:bool; pub listing:bool; pub time:i64
+    pub edits:List<(i32,i32,i32,u32)>=List<(i32,i32,i32,u32)>()
+    pub sent:List<SentBlock>=List<SentBlock>()
+}
 impl CollisionBlocks for Air{
     fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
-        _=x+z
+        for (bx,by,bz,state) in self.edits{
+            if bx==x and by==y and bz==z{return some(state)}
+        }
         return some(if y==63{self.stone}else{0u32})
     }
 }
@@ -164,11 +170,11 @@ impl NavLevel for Air {
     }
 
     fn sent_total(self) -> u64 {
-        return 0
+        return u64(self.sent.len())
     }
 
     fn sent_at(self, i: u64) -> SentBlock {
-        return SentBlock { x: i32.wrap(i), y: 0, z: 0, old: 0, now: 0 }
+        return self.sent[usize.wrap(i)]
     }
 }
 
@@ -202,7 +208,10 @@ fn row(species:String,slot:i32,x:f64,z:f64,age:i32)->JavaHashMap<String,Tag>{
 pub fn main(){
     let f=facts();let m=MovementStates.new(f);let t=BodyFacts.new(f);let lf=LivingFacts.new(f);let mf=MobFacts.vanilla(4,[1],[2])
     let grass=f.default_state(f.block_named(String("minecraft:grass_block"))!)
-    let argv=args();let profile=i32.parse(argv[0])!;let start_id=i32.parse(argv[1])!;let base=i64.parse(argv[2])!;let cold=i32.parse(argv[3])!;let length=i32.parse(argv[4])!
+    let stone=f.default_state(f.block_named(String("minecraft:stone"))!)
+    let dirt=f.default_state(f.block_named(String("minecraft:dirt"))!)
+    let argv=args();let carry=argv.len()>5
+    let profile=i32.parse(argv[0])!;let start_id=i32.parse(argv[1])!;let base=i64.parse(argv[2])!;let cold=i32.parse(argv[3])!;let length=i32.parse(argv[4])!
     let species: List<str>=if profile==0{["pig","pig"]}else if profile==1{["cow","sheep"]}else if profile==2 or profile==5 or profile==7 or profile==9{["cow","mooshroom","pig","chicken","sheep"]}else if profile==4{["cow","sheep"]}else if profile==8{["pig","cow"]}else{["chicken","mooshroom","pig"]}
     let count=i32.wrap(species.len());var es=Entities.new();var seeds=Seeds{base:some(base)};es.mob_drops=false;es.mob_griefing=false
     var lines=List<Entry>();var id=start_id
@@ -223,11 +232,14 @@ pub fn main(){
         es.add_mob(Mob.loaded(lf,mf,kind,id+j,seeds.take(id+j,0u64),row(String(name),j,x,z,age),mut lines)!)
         es.tick_again(id+j,0u64)
     }
+    var air=Air{stone:grass,ticking:true,listing:true,time:0}
+    var restore:(i32,i32,i32)?=none
     for turn in 1..=length{
         if turn==cold{
             var saved=List<JavaHashMap<String,Tag>>()
             for j in 0..count{let Tag.Compound(n)=es.saved(id+j) else panic("cold");saved.push(n)}
             es=Entities.new();es.mob_drops=false;es.mob_griefing=false;id+=count
+            air.sent.clear()
             for j in 0..count{
                 var kind=0u32
                 for (i,entry) in builtin_entries(7).enumerate(){if entry==species[usize.wrap(j)]{kind=u32.wrap(i);break}}
@@ -236,7 +248,62 @@ pub fn main(){
             }
         }
         es.game_time=i64(turn)
-        let air=Air{stone:grass,ticking:true,listing:true,time:i64(turn)}
+        air.time=i64(turn)
+        if carry{
+            // The real current Navigation sphere can include a stock
+            // floor cell well outside every body's actual held movement
+            // shell. Restore each probe's grass on the next turn, before
+            // the bodies can approach it.
+            var edit: (i32,i32,i32,u32,u32)?=none
+            if let at=restore{
+                let (x,y,z)=at
+                edit=some((x,y,z,air.collision_state(x,y,z)!,grass))
+                restore=none
+            }else{
+                for j in 0..count{
+                    let a=es.mob(id+j);let nav=a.live_navigation()
+                    let (mx,_,mz,_)=nav.recompute_sphere(a.living.body.x,a.living.body.y,a.living.body.z) else continue
+                    let bx=i32.saturate(mx.floor());let bz=i32.saturate(mz.floor())
+                    for x in bx-7..=bx+7{
+                        if edit!=none{break}
+                        for z in bz-7..=bz+7{
+                            if not nav.should_recompute_at(a.living.body.x,a.living.body.y,a.living.body.z,x,63,z){continue}
+                            var near=false
+                            for k in 0..count{
+                                let q=es.mob(id+k).living.body
+                                if (q.x-(f64(x)+0.5)).abs()<4.0 and (q.z-(f64(z)+0.5)).abs()<4.0{near=true;break}
+                            }
+                            if near{continue}
+                            let now=if turn%2==0{dirt}else{stone}
+                            edit=some((x,63,z,grass,now));restore=some((x,63,z));break
+                        }
+                    }
+                    if edit!=none{break}
+                }
+            }
+            if let (x,y,z,old,now)=edit{
+                var hit=0
+                for j in 0..count{
+                    let a=es.mob(id+j)
+                    if a.live_navigation().should_recompute_at(a.living.body.x,a.living.body.y,a.living.body.z,x,y,z){hit+=1}
+                }
+                assert(m.same_shape(f,old,now,x,z), "not same shape")
+                var replaced=false
+                for k in 0..air.edits.len(){
+                    let (bx,by,bz,_)=air.edits[k]
+                    if bx==x and by==y and bz==z{air.edits[k]=(x,y,z,now);replaced=true;break}
+                }
+                if not replaced{air.edits.push((x,y,z,now))}
+                air.sent.push(SentBlock{x:x,y:y,z:z,old:old,now:now})
+                let before=es.nav_sent_seen()
+                var paths=List<String>()
+                for j in 0..count{paths.push(es.mob(id+j).live_navigation().snapshot_for_test())}
+                assert(not es.renavigate_changed(lf,f,m,air,-64), "same shape unexpectedly recomputed")
+                assert(es.nav_sent_seen()==before+1u64, "missing sent receipt")
+                for j in 0..count{assert(paths[usize.wrap(j)]==es.mob(id+j).live_navigation().snapshot_for_test(), "changed path")}
+                println("C {profile} {start_id} {base} {cold} {turn} 1 {x} {y} {z} {old} {now} {hit}")
+            }else{println("C {profile} {start_id} {base} {cold} {turn} 0")}
+        }
         var sounds=List<EntitySound>();var events=List<(String,i32,f64,f64,f64)>();var starts=List<i32>();var born=false;var order=List<i32>();var counts=List<i32>()
         es.begin_tick()
         for j in 0..count{counts.push(es.tick_count(id+j)!)}
@@ -278,7 +345,17 @@ pub fn main(){
                 if let Goal.LookAround(s)=g{around=active;look_time=s.look_time;rx=s.rel_x;rz=s.rel_z}
             }
             for who in starts{if who==id+j{start+=1}}
-            println("P {profile} {start_id} {base} {cold} {turn} {id+j} {j} {species[usize.wrap(j)]} {a.living.body.x.to_bits()} {a.living.body.y.to_bits()} {a.living.body.z.to_bits()} {a.living.body.vx.to_bits()} {a.living.body.vy.to_bits()} {a.living.body.vz.to_bits()} {a.living.body.y_rot.to_bits()} {a.living.body.x_rot.to_bits()} {a.living.y_head_rot.to_bits()} {a.living.body.on_ground} {a.living.body.fall.to_bits()} {a.living.body.random.raw_seed()} {a.no_action_time} {a.age} {a.in_love} {running} {sx.to_bits()} {sy.to_bits()} {sz.to_bits()} {nav.next} {nav.paths_made()} {eating} {eat_clock} {start} {a.sheared()} {a.egg_time} {around} {look_time} {rx.to_bits()} {rz.to_bits()}")
+            print("P {profile} {start_id} {base} {cold} {turn} {id+j} {j} {species[usize.wrap(j)]} {a.living.body.x.to_bits()} {a.living.body.y.to_bits()} {a.living.body.z.to_bits()} {a.living.body.vx.to_bits()} {a.living.body.vy.to_bits()} {a.living.body.vz.to_bits()} {a.living.body.y_rot.to_bits()} {a.living.body.x_rot.to_bits()} {a.living.y_head_rot.to_bits()} {a.living.body.on_ground} {a.living.body.fall.to_bits()} {a.living.body.random.raw_seed()} {a.no_action_time} {a.age} {a.in_love} {running} {sx.to_bits()} {sy.to_bits()} {sz.to_bits()} {nav.next} {nav.paths_made()} {eating} {eat_clock} {start} {a.sheared()} {a.egg_time} {around} {look_time} {rx.to_bits()} {rz.to_bits()}")
+            if carry{
+                assert(not nav.waits(),"same-shape delayed recompute")
+                let (tx,ty,tz)=nav.target_block()??(0,0,0)
+                print(" {nav.path_id()??0i64} {nav.is_done()} {nav.stuck_countdown()} {nav.max_distance_to_waypoint().to_bits()} {tx} {ty} {tz}")
+                if let path=nav.path{
+                    print(" {path.nodes.len()-nav.next}")
+                    for k in nav.next..path.nodes.len(){let n=path.nodes[k];print(" {n.x} {n.y} {n.z}")}
+                }else{print(" 0")}
+            }
+            println("")
         }
         print("S {profile} {start_id} {base} {cold} {turn} {sounds.len()}")
         for sound in sounds{print(" {sound.sound} {sound.volume.to_bits()} {sound.pitch.to_bits()} {sound.x.to_bits()} {sound.y.to_bits()} {sound.z.to_bits()}")}

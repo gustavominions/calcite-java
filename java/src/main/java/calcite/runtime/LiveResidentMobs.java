@@ -3132,7 +3132,7 @@ final class LiveResidentMobs {
                 if(goal==null||goal.y()!=m.pos.y())return false;
                 var path=world.nativeGroundAnimalPath(m.pos,goal,(float)m.width(),(float)m.height());
                 if(path==null||path.nodes().stream().anyMatch(n->n.pos().y()!=m.pos.y()))return false;
-                fence=world.nativeGroundFollowFence(m.pos);if(fence==null)return false;
+                fence=world.nativePassiveFarmFollowFence(m.pos);if(fence==null)return false;
                 nav.request(path,m.pos,1);
             }
             double parentSpeed=m.name.equals("minecraft:cow")||m.name.equals("minecraft:mooshroom")?1.25:1.1;
@@ -3142,7 +3142,7 @@ final class LiveResidentMobs {
                 if(nav.needsSearch(goal)){
                     var path=world.nativeGroundAnimalPath(m.pos,goal,(float)m.width(),(float)m.height());
                     if(path==null||path.nodes().stream().anyMatch(n->n.pos().y()!=m.pos.y()))return false;
-                    fence=world.nativeGroundFollowFence(m.pos);if(fence==null)return false;
+                    fence=world.nativePassiveFarmFollowFence(m.pos);if(fence==null)return false;
                     nav.request(path,m.pos,parentSpeed);
                 }else nav.request(null,m.pos,parentSpeed);
             }
@@ -3348,7 +3348,7 @@ final class LiveResidentMobs {
                 var goal=turn.target();if(goal==null||goal.y()!=m.pos.y())return false;
                 var path=world.nativeGroundAnimalPath(m.pos,goal,(float)m.width(),(float)m.height());
                 if(path==null||path.nodes().stream().anyMatch(n->n.pos().y()!=m.pos.y()))return false;
-                fence=world.nativeGroundFollowFence(m.pos);if(fence==null)return false;
+                fence=world.nativePassiveFarmFollowFence(m.pos);if(fence==null)return false;
                 nav.request(path,m.pos,1);
             }
             // The actual airborne selected target normalization has been
@@ -3511,7 +3511,7 @@ final class LiveResidentMobs {
                 // The selected grounded place requires its actual native
                 // path, not an invented failed search or detour.
                 if(path==null||path.nodes().stream().anyMatch(n->n.pos().y()!=m.pos.y()))return false;
-                fence=world.nativeGroundFollowFence(m.pos);
+                fence=noPlayers?world.nativePassiveFarmFollowFence(m.pos):world.nativeGroundFollowFence(m.pos);
                 if(fence==null)return false;
                 nav.request(path,m.pos,1.0);
             }

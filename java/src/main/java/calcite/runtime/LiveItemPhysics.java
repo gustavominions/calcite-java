@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 /** Loose-item collision and fluid observations from the ticketed dimension. */
 public final class LiveItemPhysics implements LiveItemEntities.World, calcite.game.ExperienceOrb.World {
@@ -4005,10 +4006,13 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         }catch(IOException e){throw new IllegalStateException("could not read held stock egg search region",e);}
     }
     @Override public boolean stockGroundFollow(){return stockGroundNavigation();}
-    @Override public StockGroundFollow.Fence nativeGroundFollowFence(Vec3 feet){return groundFence(feet,24);}
-    @Override public StockGroundFollow.Fence nativeGroundBlazeFence(Vec3 feet){return groundFence(feet,56);}
-    @Override public StockGroundFollow.Fence nativeGroundZombieFence(Vec3 feet){return groundFence(feet,43);}
-    private StockGroundFollow.Fence groundFence(Vec3 feet,int radius){
+    @Override public StockGroundFollow.Fence nativeGroundFollowFence(Vec3 feet){return groundFence(feet,24,false);}
+    @Override public StockGroundFollow.Fence nativePassiveFarmFollowFence(Vec3 feet){
+        return groundFence(feet,24,headlessFrameAudienceFree());
+    }
+    @Override public StockGroundFollow.Fence nativeGroundBlazeFence(Vec3 feet){return groundFence(feet,56,false);}
+    @Override public StockGroundFollow.Fence nativeGroundZombieFence(Vec3 feet){return groundFence(feet,43,false);}
+    private StockGroundFollow.Fence groundFence(Vec3 feet,int radius,boolean farmNeutral){
         if(!stockGroundFollow())return null;
         var rows=new ArrayList<StockGroundFollow.Column>();
         // Native createPath opens maxPathLength + 8 around the body.
@@ -4021,10 +4025,11 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 if(stamp==0){rows.add(new StockGroundFollow.Column(pos,0,null,0));continue;}
                 var body=level.editable(pos).map(calcite.world.SavedChunkFeed.LoadedChunk::world).orElse(null);
                 if(body==null)return null;
-                rows.add(new StockGroundFollow.Column(pos,stamp,new java.lang.ref.WeakReference<>(body),body.blockVersion()));
+                rows.add(new StockGroundFollow.Column(pos,stamp,new java.lang.ref.WeakReference<>(body),
+                        farmNeutral?body.stockFarmPathVersion():body.blockVersion()));
             }
         }catch(IOException e){throw new IllegalStateException("could not read held neutral navigation region",e);}
-        return new StockGroundFollow.Fence(List.copyOf(rows));
+        return new StockGroundFollow.Fence(List.copyOf(rows),farmNeutral);
     }
     @Override public boolean nativeGroundFollowCurrent(StockGroundFollow.Fence fence){
         if(fence==null)return false;
@@ -4033,7 +4038,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 if(level.fullResidencyOrder(row.pos())!=row.residency())return false;
                 if(row.residency()==0)continue;
                 var body=level.editable(row.pos()).map(calcite.world.SavedChunkFeed.LoadedChunk::world).orElse(null);
-                if(body==null||body!=row.body().get()||body.blockVersion()!=row.version())return false;
+                if(body==null||body!=row.body().get()||(fence.farmNeutral()?body.stockFarmPathVersion():body.blockVersion())!=row.version())return false;
             }
             return true;
         }catch(IOException e){throw new IllegalStateException("could not read held neutral navigation region",e);}
@@ -4139,11 +4144,17 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         }
         return biome;
     }
+    private boolean spawnOriginConducts(BlockPos p,int state){
+        float progress=grazingEdits!=null&&ResidentSpawnPosition.lidded(state)?grazingEdits.lids.progress(p):0;
+        return ResidentSpawnPosition.conductor(state,progress);
+    }
+    @Override public Optional<BlockPos> initialSpawnOrigin(int x,int z,java.util.random.RandomGenerator random){
+        var owned=level.heldSpawnOrigin(x,z,minY,maxY,random,this::spawnOriginConducts);
+        return owned.isPresent()?Optional.ofNullable(owned.orElseThrow().position()):
+                LiveItemEntities.World.super.initialSpawnOrigin(x,z,random);
+    }
     @Override public boolean spawnOriginOpen(BlockPos p){
-        return level.spawnOriginOpen(p,state->{
-            float progress=grazingEdits!=null&&ResidentSpawnPosition.lidded(state)?grazingEdits.lids.progress(p):0;
-            return ResidentSpawnPosition.conductor(state,progress);
-        });
+        return level.spawnOriginOpen(p,state->spawnOriginConducts(p,state));
     }
     @Override public java.util.OptionalInt surface(int x,int z){return level.surface(x,z);}
     @Override public int light(BlockPos at,boolean sky){return level.light(at,sky);}

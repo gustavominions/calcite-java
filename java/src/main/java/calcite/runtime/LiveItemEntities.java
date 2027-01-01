@@ -412,6 +412,7 @@ public final class LiveItemEntities {
 
 
         default StockGroundFollow.Fence nativeGroundFollowFence(Vec3 feet){return null;}
+        default StockGroundFollow.Fence nativePassiveFarmFollowFence(Vec3 feet){return nativeGroundFollowFence(feet);}
         default StockGroundFollow.Fence nativeGroundBlazeFence(Vec3 feet){return null;}
         default boolean nativeGroundFollowCurrent(StockGroundFollow.Fence fence){return false;}
         default Double nativeGroundFollowY(Vec3 wanted,float height){return null;}
@@ -427,6 +428,15 @@ public final class LiveItemEntities {
             return true;
         }
         default boolean drySpawnCell(int x,int y,int z){return fluid(new Vec3(x+.5,y+.5,z+.5))==Fluid.NONE;}
+        /** The initial category's Y draw. The generic path deliberately
+         * preserves the existing missing-surface return and live probe. */
+        default Optional<BlockPos> initialSpawnOrigin(int x,int z,java.util.random.RandomGenerator random){
+            var found=surface(x,z);int min=minY();
+            if(found.isEmpty()||found.getAsInt()<min)return Optional.empty();
+            int y=min+random.nextInt(found.getAsInt()-min+1);
+            var pos=new BlockPos(x,y,z);
+            return y>min&&spawnOriginOpen(pos)?Optional.of(pos):Optional.empty();
+        }
         default boolean spawnOriginOpen(calcite.game.BlockPos at){return false;}
         default boolean spawnPosition(String type,calcite.game.BlockPos at){return false;}
         default Optional<String> biome(calcite.game.BlockPos at){return Optional.empty();}

@@ -617,6 +617,48 @@ public final class TicketedStockLevel implements AutoCloseable {
             return OptionalInt.of(world.block(at.x()&15,at.y(),at.z()&15));
         }catch(IOException invalid){throw new IllegalStateException("could not decode held stock chunk",invalid);}
     }
+    @FunctionalInterface interface SpawnOriginConductor{boolean test(BlockPos at,int state);}
+    record SpawnOriginPick(BlockPos position){}
+    private long spawnOriginProbes,flatSpawnOriginProbes;
+    long spawnOriginProbes(){check();return spawnOriginProbes;}
+    long flatSpawnOriginProbes(){check();return flatSpawnOriginProbes;}
+    /** One source-owned initial-category surface/conductor probe. An empty
+     * outer result consumes no Y draw and leaves the original caller alone.
+     * An owned closed/bottom result has consumed the same bounded Y draw.
+     * Only proven RNG implementations cannot call back into the live world. */
+    Optional<SpawnOriginPick> heldSpawnOrigin(int x,int z,int minY,int maxY,java.util.random.RandomGenerator random,
+            SpawnOriginConductor conducts){
+        check();
+        if(closing||!residentReadWhole||privateManagedWalker!=-1||!privateManagedForced.isEmpty()||
+                !(random instanceof calcite.world.WorldgenRandom.Legacy||random instanceof StockLevelRandom||
+                        random.getClass()==java.util.concurrent.ThreadLocalRandom.class||random.getClass()==java.util.Random.class))
+            return Optional.empty();
+        var at=new ChunkPos(x>>4,z>>4);
+        try{
+            var cut=chunks.spawnOriginBody(at);
+            if(cut.isEmpty())return Optional.empty();
+            var body=cut.orElseThrow();var world=body.world();
+            if(world.minY()!=minY||world.maxYExclusive()!=maxY)return Optional.empty();
+            long version=world.blockVersion();var flat=body.flat();
+            int surface=flat==null?world.height(calcite.world.WorldChunk.Heightmap.WORLD_SURFACE,x&15,z&15):flat.surface();
+            spawnOriginProbes++;if(flat!=null)flatSpawnOriginProbes++;
+            if(surface<minY)return Optional.of(new SpawnOriginPick(null));
+            int y=minY+random.nextInt(surface-minY+1);
+            if(y<=minY||y>=maxY)return Optional.of(new SpawnOriginPick(null));
+            var pos=new BlockPos(x,y,z);
+            if(chunks.readyOrder(at)!=body.publication()||world.blockVersion()!=version)
+                return Optional.of(new SpawnOriginPick(spawnOriginOpen(pos,state->conducts.test(pos,state))?pos:null));
+            boolean open;
+            if(flat!=null){
+                int state=flat.state(y);open=state==0||!conducts.test(pos,state);
+            }else{
+                int hint=world.knownConductor(x&15,y,z&15);
+                open=hint>=0?hint==0:!conducts.test(pos,world.block(x&15,y,z&15));
+            }
+            return Optional.of(new SpawnOriginPick(open?pos:null));
+        }catch(IOException failure){throw new IllegalStateException("could not read height",failure);}
+    }
+
     boolean spawnOriginOpen(BlockPos at,java.util.function.IntPredicate conducts) {
         check();
         try{

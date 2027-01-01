@@ -14,11 +14,11 @@ import java.util.Objects;
 /** Source GroundPathNavigation lifetime for a plain ordinary walking
  * path, using only the real current body observation. */
 final class StockGroundFollow {
-    // This receipt contains no strong holder ownership. A changed or
-    // replaced body retires the exact path lifetime until native
-    // recompute-on-block-change is independently owned.
+    // No strong holder ownership. Ordinary farm paths alone can
+    // retain their native lifetime across known same-shape materials;
+    // an unproved edit or replacement still retires the receipt.
     record Column(ChunkPos pos,long residency,WeakReference<WorldChunk> body,long version){}
-    record Fence(List<Column> columns){}
+    record Fence(List<Column> columns,boolean farmNeutral){}
     private MobPathSearch.Path path;
     private BlockPos target,timeoutNode=new BlockPos(0,0,0);
     private int next,ticks,lastStuck;

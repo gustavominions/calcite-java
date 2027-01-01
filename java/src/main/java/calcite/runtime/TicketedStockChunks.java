@@ -1371,6 +1371,20 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         return (int)Math.clamp((long)count*2,1,128);
     }
 
+    // A read through the same existing, published FULL body as surface()
+    // and chunk_state. No raw holder is lent to a caller/worker.
+    record SpawnOriginBody(long publication,calcite.world.WorldChunk world,StockWorldGeneration.FlatSpawnOrigin flat){}
+    Optional<SpawnOriginBody> spawnOriginBody(ChunkPos at)throws IOException{
+        check();
+        if(!(generate instanceof StockWorldGeneration stock)||!permitsOrdinaryResidentReads())return Optional.empty();
+        var current=sendable(at);if(current==null)return Optional.empty();
+        long stamp=current.readyOrder;
+        var held=editable(at);
+        if(held.isEmpty()||readyOrder(at)!=stamp)return Optional.empty();
+        var body=held.orElseThrow().world();
+        return Optional.of(new SpawnOriginBody(stamp,body,stock.flatSpawnOrigin(body)));
+    }
+
     boolean dryFlatAround(ChunkPos center){
         check();
         if(!(generate instanceof StockWorldGeneration stock)||!permitsOrdinaryResidentReads())return false;

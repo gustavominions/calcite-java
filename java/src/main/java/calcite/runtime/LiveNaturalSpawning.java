@@ -267,13 +267,11 @@ final class LiveNaturalSpawning {
                         RandomGenerator random,LiveExperienceOrbs.Activate activate,int[] local,RegionalSpawnDraws.Slot draws,
                         SpawnLocalCaps localCaps)throws IOException{
         int x=chunk.x()*16+random.nextInt(16),z=chunk.z()*16+random.nextInt(16);
-        var surface=world.surface(x,z);
-        int min=world.minY();
-        if(surface.isEmpty()||surface.getAsInt()<min)return 0;
-        // getRandomPosWithin samples from the dimension floor through the surface.
-        int y=min+random.nextInt(surface.getAsInt()-min+1);
-        if(y<=min||!world.spawnOriginOpen(new BlockPos(x,y,z)))return 0;
-        return attemptFrom(x,y,z,category,players,ticking,darkening,difficulty,random,activate,local,draws,localCaps);
+        // getRandomPosWithin: x/z precede the existing owner's height/Y
+        // and live conductor read; no region worker lends a random source.
+        var origin=world.initialSpawnOrigin(x,z,random);
+        if(origin.isEmpty())return 0;
+        return attemptFrom(x,origin.orElseThrow().y(),z,category,players,ticking,darkening,difficulty,random,activate,local,draws,localCaps);
     }
 
     /** Consume a worker origin only after the owning level revalidates its read loan and random stream.

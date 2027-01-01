@@ -10,6 +10,7 @@ import java.util.Optional;
  * materialized columns, unlike the template, are mutable and must never be shared. */
 final class UniformFlatGround {
     private final WorldChunk ground;
+    private final StockWorldGeneration.FlatSpawnOrigin spawnOrigin;
     private final List<RuntimePalette.DiskData> quarts;
     private final List<List<Integer>> post;
     private volatile FreshStockLighting.FlatLight light;
@@ -50,12 +51,17 @@ final class UniformFlatGround {
         ground.setHeightWords(WorldChunk.Heightmap.OCEAN_FLOOR_WG,heights.words());
         ground.primeHeightmaps(java.util.Set.of(WorldChunk.Heightmap.WORLD_SURFACE,WorldChunk.Heightmap.OCEAN_FLOOR,
                 WorldChunk.Heightmap.MOTION_BLOCKING,WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES));
+        spawnOrigin=new StockWorldGeneration.FlatSpawnOrigin(ground.minY(),ground.maxYExclusive(),
+                ground.height(WorldChunk.Heightmap.WORLD_SURFACE,0,0),java.util.Arrays.copyOf(layers,Math.min(layers.length,level.height())));
         quarts=java.util.Collections.nCopies(level.height()>>4,
                 new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,biomes.size(),biome).pack());
         post=java.util.Collections.nCopies(level.height()>>4,List.of());
     }
 
     boolean matchesDryBlocks(WorldChunk column){return column.matchesFlatBlocks(ground);}
+    StockWorldGeneration.FlatSpawnOrigin spawnOrigin(WorldChunk column){
+        return matchesDryBlocks(column)?spawnOrigin:null;
+    }
 
     boolean matches(FreshStockDecoration.Column column){
         var terrain=column.terrain();

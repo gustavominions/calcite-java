@@ -24,6 +24,10 @@ public final class WorldChunk {
     private final int minY,maxY,bottomSection;
     private long nonEmptyMask;
     private long blockVersion;
+    // Last actual edit not proved equivalent for the pinned ordinary
+    // ground farm path evaluator. General geometry readers still use
+    // blockVersion, including every material edit.
+    private long stockFarmPathVersion;
     private WorldChunk checkedFlatGround;
     private boolean checkedFlatMatch;
     // A native Body.Flat/Saved receives CF_FLAT at body installation.
@@ -127,6 +131,16 @@ public final class WorldChunk {
 
     /** Owner-local geometry revision; read-only, not a holder lease. */
     public long blockVersion(){return blockVersion;}
+    /** The last unproved change, only for a pinned neutral passive farm
+     * path's same-shape receipt. All other readers use blockVersion. */
+    public long stockFarmPathVersion(){return stockFarmPathVersion;}
+    private static final class FarmPathNeutral {
+        private static final ChunkSectionNbt.Registry R=VanillaWorldRegistries.v26_4_1().blockStates();
+        private static final int STONE=R.decode(new calcite.wire.NbtCodec.StringTag("minecraft:stone"));
+        private static final int GRASS=R.decode(new calcite.wire.NbtCodec.StringTag("minecraft:grass_block"));
+        private static final int DIRT=R.decode(new calcite.wire.NbtCodec.StringTag("minecraft:dirt"));
+        static boolean fullCube(int state){return state==STONE||state==GRASS||state==DIRT;}
+    }
     public int minY() { return minY; }
     public int maxYExclusive() { return maxY; }
     public int sectionCount() { return sections.length; }
@@ -153,6 +167,8 @@ public final class WorldChunk {
         int old=s.blocks.getAndSet((y&15)*256+col,state);
         if(old==state) return -1;
         blockVersion++;
+        if(properties!=ChunkProperties.vanilla26_4_1()
+                ||!FarmPathNeutral.fullCube(old)||!FarmPathNeutral.fullCube(state))stockFarmPathVersion=blockVersion;
         flatHolderMaterialized=true;
         checkedFlatGround=null;
         s.forgetUniformRow(y&15);

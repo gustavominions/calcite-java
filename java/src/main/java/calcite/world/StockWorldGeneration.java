@@ -158,6 +158,23 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     public int seaLevel(){return switch(kind){case NOISE->surfaces.readSettings(noise).sea();case FLAT->-63;case DEBUG->63;};}
     /** Same pinned state-fact asset as this actual generation owner. */
     public StockFluidFacts stockFluidFacts()throws IOException{return StockFluidFacts.open(facts);}
+    /** Immutable configured flat layer/height source, never a terrain handle.
+     * Available only after the actual installed body still matches the
+     * existing native-shaped dry flat template and holder lifetime. */
+    public static final class FlatSpawnOrigin {
+        private final int minY,maxY,surface;
+        private final int[] layers;
+        FlatSpawnOrigin(int minY,int maxY,int surface,int[] layers){
+            this.minY=minY;this.maxY=maxY;this.surface=surface;this.layers=layers.clone();
+        }
+        public int minY(){return minY;}
+        public int maxY(){return maxY;}
+        public int surface(){return surface;}
+        public int state(int y){int i=y-minY;return i<0||i>=layers.length?0:layers[i];}
+    }
+    public FlatSpawnOrigin flatSpawnOrigin(WorldChunk chunk){
+        return ground==null?null:ground.spawnOrigin(chunk);
+    }
     public boolean matchesDryFlatGround(WorldChunk chunk){return ground!=null&&ground.matchesDryBlocks(chunk);}
     public boolean ownsUniformFlatLight(){return ground!=null;}
     public WorldLighting.HorizontalRows uniformFlatLightRows(){return ground==null?null:ground.lightRows();}

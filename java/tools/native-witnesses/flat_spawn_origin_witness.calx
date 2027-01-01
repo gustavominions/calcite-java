@@ -1,0 +1,122 @@
+/// Native FlatWorld's real held block/height facts, LegacyRandom draws and
+/// Natural.spawn_for_chunk_span's actual initial category owner. Packs beyond
+/// the initial probe are denied by the fixture's distance/empty spawn list.
+module flat_spawn_origin_witness
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import random.legacy.{LegacyRandom}
+import world.chunk.{BlockStates,Chunk,WORLD_SURFACE}
+import world.flat.{FlatWorld}
+import worldgen.facts.{Facts}
+import worldgen.providers.{IntProvider}
+import world.collision.{Aabb,CollisionBlocks}
+import world.natural.{Natural,Mobs,MobSettings,SpawnLevel,SpawnPlace,SpawnState,StartAt,MobMaker,spawn_for_chunk_span}
+import world.entity_facts.{MONSTER}
+import world.mob.{Mob,Making}
+import world.effects.{ActiveEffect}
+import world.variants.{SpawnAt}
+import world.spawners.{SpawnerPlayer}
+
+struct Held {
+    chunk: Chunk
+    flat: bool
+}
+impl SpawnLevel for Held {
+    fn spawn_state(self,x:i32,y:i32,z:i32)->u32 {return self.chunk.block(x & 15,y,z & 15)}
+    fn chunk_state(self,x:i32,y:i32,z:i32)->u32 {return self.chunk.block(x & 15,y,z & 15)}
+    fn surface(self,kind:i32,x:i32,z:i32)->i32 {return self.chunk.height(kind,x & 15,z & 15)}
+    fn chunk_flat_surface(self,chunk_x:i32,chunk_z:i32)->i32? {
+        _=(chunk_x,chunk_z)
+        return if self.flat {some(self.chunk.height(WORLD_SURFACE,0,0))}else{none}
+    }
+    fn chunk_flat_layer_state(self,y:i32)->u32 {return self.chunk.block(0,y,0)}
+    fn biome(mut self,x:i32,y:i32,z:i32)->i32 {_=(x,y,z);return 0}
+    fn noise_biome(self,qx:i32,qy:i32,qz:i32)->i32 {_=(qx,qy,qz);return 0}
+    fn light(self,sky:bool,x:i32,y:i32,z:i32)->i32 {_=(sky,x,y,z);return 15}
+    fn entities_tick(self,chunk_x:i32,chunk_z:i32)->bool {_=(chunk_x,chunk_z);return false}
+    fn inhabited_at(self,chunk_x:i32,chunk_z:i32)->i64? {_=(chunk_x,chunk_z);return some(0)}
+    fn players_near(mut self,chunk_x:i32,chunk_z:i32)->bool {_=(chunk_x,chunk_z);return true}
+    fn starts_at(mut self,x:i32,y:i32,z:i32)->List<StartAt> {_=(x,y,z);return []}
+}
+impl CollisionBlocks for Held {
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32? {return some(self.chunk.block(x & 15,y,z & 15))}
+    fn collision_border(self)->(f64,f64,f64,f64)? {return none}
+}
+struct NoMaker {}
+impl MobMaker for NoMaker {
+    fn make(mut self,type_id:i32,x:f64,y:f64,z:f64)->Mob? {_= (type_id,x,y,z);panic("unexpected constructor")}
+    fn spawning_at(self,mob:mut Mob,at:SpawnAt) {_=(mob.species,at.biome)}
+    fn reads_structures(self,mob:Mob)->bool {_=mob.species;return false}
+    fn unobstructed(self,b:Aabb)->bool {_=b.min_x; return false}
+    fn no_entity_collision(self,b:Aabb)->bool {_=b.min_x;return false}
+    fn add(mut self,mob:own Mob) {_=mob.species;panic("unexpected mob")}
+}
+impl Making for NoMaker {
+    fn make_kind(mut self,species:i32,x:f64,y:f64,z:f64,biome:i32)->Mob? {_=(species,x,y,z,biome);return none}
+    fn add_made(mut self,mob:own Mob) {_=mob.species}
+    fn add_passenger(mut self,mob:own Mob) {_=mob.species}
+    fn add_effect(mut self,mob:mut Mob,e:ActiveEffect) {_=(mob.species,e.duration())}
+}
+pub fn main(){
+    var logs=List<Entry>()
+    let jar=vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!
+    let reg=load_registries(vanilla_only(jar.copy()),none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,leaves,u32.wrap(biomes.entries.len()))
+    let f=Facts.new(blocks.copy(),fluids.copy(),table.copy())!
+    let n=Natural.new(f.copy())!
+    let bedrock=f.default_state(f.named_block(String("bedrock"))!)
+    let dirt=f.default_state(f.named_block(String("dirt"))!)
+    let grass=f.default_state(f.named_block(String("grass_block"))!)
+    let stone=f.default_state(f.named_block(String("stone"))!)
+    let glass=f.default_state(f.named_block(String("glass"))!)
+    var high:List<u32>=[]
+    for _ in 0..127 {high.push(0u32)}
+    high.push(stone)
+    let mobs=Mobs {by_biome:[MobSettings {lists:[none,none,none,none,none,none,none,none]}],reduced_water:[false],surface_slimes:[false]}
+    let profiles:List<(String,List<u32>)>=[("classic",[bedrock,dirt,dirt,grass]),("elevated",high),("mixed",[bedrock,0u32,glass,stone,0u32,glass]),("empty",[0u32])]
+    for (profile,layers) in profiles {
+        let chunk=FlatWorld.layered(layers,0u32,table.copy(),-64,24).blocks()!
+        for k in 0..192 {
+            let seed=i64(k)*93811-90433
+            let cx=if k%2==0 {0}else{-1}
+            let cz=cx
+            var r=LegacyRandom.new(seed)
+            let (rx,rz)=r.next_xz_16()
+            let x=cx*16+rx
+            let z=cz*16+rz
+            let surface=chunk.height(WORLD_SURFACE,rx,rz)
+            let y=-64+r.next_int_below(surface+65)
+            let st=chunk.block(rx,y,rz)
+            let open=y>-64 and not f.redstone_conductor(st)
+            // Actual owning native function against the same template.
+            let place=SpawnPlace {min_y:-64,sea_level:63,seed:1,peaceful:false,thundering:false,sky_darken:0,
+                min_x:-29999984.0,max_x:29999984.0,min_z:-29999984.0,max_z:29999984.0,respawn:none,
+                players:[SpawnerPlayer {spectator:false,x:f64(cx*16+64),y:0.0,z:f64(cz*16+8)}],
+                light_test:IntProvider.Constant(0),block_light_limit:0,slime_chances:[]}
+            var flat=Held {chunk:chunk.copy(),flat:true}
+            var live=Held {chunk:chunk.copy(),flat:false}
+            var fs=SpawnState.new(289,place.players.copy())
+            var ls=SpawnState.new(289,place.players.copy())
+            let (a,b)=fs.local_span_for_chunk(mut flat,cx,cz)
+            let (c,d)=ls.local_span_for_chunk(mut live,cx,cz)
+            let fm=fs.local_eligible_mask_for_span(a,b)
+            let lm=ls.local_eligible_mask_for_span(c,d)
+            assert(a<b and c<d and fm==lm and fm!=0u32,"actual local cap")
+            var fr=LegacyRandom.new(seed)
+            var lr=LegacyRandom.new(seed)
+            var maker=NoMaker {}
+            spawn_for_chunk_span(n,mobs,place,mut flat,mut maker,mut fs,cx,cz,a,b,[MONSTER],fm,mut fr)!
+            spawn_for_chunk_span(n,mobs,place,mut live,mut maker,mut ls,cx,cz,c,d,[MONSTER],lm,mut lr)!
+            assert(fr.raw_seed()==lr.raw_seed(),"flat and held actual category RNG")
+            if not open {assert(fr.raw_seed()==r.raw_seed(),"closed category ends at initial Y")}
+            println("{profile}\t{seed}\t{x}\t{z}\t{surface}\t{y}\t{open}\t{r.raw_seed()}\t{fr.raw_seed()}")
+        }
+    }
+}
