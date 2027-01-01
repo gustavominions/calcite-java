@@ -56,6 +56,9 @@ final class LiveDecorationJobs {
         returned.complete(null);
     }
 
+    /** Same meter and per-worker last-job duration as the decoration and Finish paths. */
+    GenerationCpuRoom cpuRoom(){return cpuRoom;}
+
     /** Only the two ordinary fresh generators expose their exact terminal cursor. */
     GenerationCpuRoom roomForFreshFinish(StockWorldGeneration.Cohort cohort){
         return cohort instanceof FreshStockDecoration||cohort instanceof FreshFlatDecoration?cpuRoom:null;

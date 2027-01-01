@@ -850,15 +850,22 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             }
             public boolean sprintReportToOperators() {return reportToOps;}
             public void bringAutosaveForward(int interval) {metadataCheckpoint.bringForward(interval);}
+            /** A direct overlapping holder read may have collected (and refused)
+             * the family before this global checkpoint poll; an empty collector
+             * is not proof that the exact selected receipt was accepted. */
+            private void acceptCollectedStockCheckpoint(StockMetadataCheckpoint.OrdinaryGeneration generation)throws IOException{
+                if(generation!=null&&!metadataCheckpoint.ownersAccepted(generation,metadataLane))
+                    throw new IOException("ordinary "+generation.owner()+" checkpoint generation "+generation.ordinal()+" was not accepted");
+            }
             private void pollStockCheckpoint()throws IOException{
                 var generation=metadataCheckpoint.waitingGeneration();
-                try{if(save.collectStockSavedDataCheckpoint(false)&&world.collectOrdinaryEntityCheckpoint(false)&&save.collectStockPoiCheckpoint(false)&&world.collectOrdinaryTerrainCheckpoint(false))metadataCheckpoint.ownersAccepted(generation,metadataLane);}
+                try{if(save.collectStockSavedDataCheckpoint(false)&&world.collectOrdinaryEntityCheckpoint(false)&&save.collectStockPoiCheckpoint(false)&&world.collectOrdinaryTerrainCheckpoint(false))acceptCollectedStockCheckpoint(generation);}
                 catch(IOException|RuntimeException|Error failure){metadataCheckpoint.ownersRefused(generation,failure);throw failure;}
                 metadataCheckpoint.poll();
             }
             private void drainStockCheckpoint()throws IOException{
                 var generation=metadataCheckpoint.waitingGeneration();
-                try{save.collectStockSavedDataCheckpoint(true);world.collectOrdinaryEntityCheckpoint(true);save.collectStockPoiCheckpoint(true);world.collectOrdinaryTerrainCheckpoint(true);metadataCheckpoint.ownersAccepted(generation,metadataLane);}
+                try{save.collectStockSavedDataCheckpoint(true);world.collectOrdinaryEntityCheckpoint(true);save.collectStockPoiCheckpoint(true);world.collectOrdinaryTerrainCheckpoint(true);acceptCollectedStockCheckpoint(generation);}
                 catch(IOException|RuntimeException|Error failure){metadataCheckpoint.ownersRefused(generation,failure);throw failure;}
                 metadataCheckpoint.drain();
             }

@@ -56,6 +56,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
     private IntSupplier randomTickSpeed=()->3;
     private RandomGenerator levelRandom=new java.util.Random();
     private int blockRandom=levelRandom.nextInt();
+    private final WeatherProposalPlan.Kept regionalWeatherPlan=new WeatherProposalPlan.Kept();
     private RegionLayout.Snapshot regionCut;
     private int regionDimension;
     private java.util.concurrent.Executor regionWorkers=java.util.concurrent.ForkJoinPool.commonPool();
@@ -456,20 +457,9 @@ public final class TicketedStockSimulation implements AutoCloseable {
             stockTickOwners=new java.util.IdentityHashMap<>();stockTickNow=new java.util.IdentityHashMap<>();
         }
         if(!exactSpeed&&stockTickOwners!=null&&!stockTickOwners.isEmpty())clearStockTickOwners();
-        if(speed<=0)return;
+        if(speed<=0){regionalWeatherPlan.clear(level);return;}
         var properties=calcite.world.ChunkProperties.vanilla26_4_1();
-        RegionalWeatherSelections proposed=null;
-        if(regionCut!=null&&regionCut.playersApart(regionDimension)&&speed<=64&&
-                Runtime.getRuntime().availableProcessors()>1&&columns instanceof java.util.Collection<?> held&&
-                held.size()>=8&&held.size()<=512){
-            var random=levelRandom instanceof StockLevelRandom stock?stock.snapshot():
-                    levelRandom instanceof calcite.world.WorldgenRandom.Legacy legacy?legacy.snapshot():null;
-            if(random!=null){
-                var cut=new java.util.ArrayList<ChunkPos>(held.size());
-                for(var column:columns)cut.add(column);
-                proposed=RegionalWeatherSelections.prepare(regionCut,regionDimension,cut,level,speed,blockRandom,random,regionWorkers);
-            }
-        }
+        var proposed=weatherProposals(columns,speed);
         try{
         for(var column:columns){
             var chunk=level.editable(new calcite.world.ChunkPos(column.x(),column.z()));
@@ -518,15 +508,8 @@ public final class TicketedStockSimulation implements AutoCloseable {
         }
         }finally{if(exactSpeed)endStockTickOwners();}
     }
-    private void randomTicks(Iterable<ChunkPos> columns)throws IOException {
-        if(calcite.world.WorldChunk.stockTickBitsReferenceEnabled()){
-            randomTicksWithStockBits(columns);return;
-        }
-        int speed=randomTickSpeed.getAsInt();
-        if(speed<=0)return;
-        var properties=calcite.world.ChunkProperties.vanilla26_4_1();
-        RegionalWeatherSelections proposed=null;
-        if(regionCut!=null&&regionCut.playersApart(regionDimension)&&speed<=64&&
+    private RegionalWeatherSelections weatherProposals(Iterable<ChunkPos> columns,int speed){
+        if(regionCut!=null&&regionCut.playersApart(regionDimension)&&speed>0&&speed<=64&&
                 Runtime.getRuntime().availableProcessors()>1&&columns instanceof java.util.Collection<?> held&&
                 held.size()>=8&&held.size()<=512){
             var random=levelRandom instanceof StockLevelRandom stock?stock.snapshot():
@@ -534,9 +517,24 @@ public final class TicketedStockSimulation implements AutoCloseable {
             if(random!=null){
                 var cut=new java.util.ArrayList<ChunkPos>(held.size());
                 for(var column:columns)cut.add(column);
-                proposed=RegionalWeatherSelections.prepare(regionCut,regionDimension,cut,level,speed,blockRandom,random,regionWorkers);
+                return RegionalWeatherSelections.prepare(regionalWeatherPlan.capture(regionCut,regionDimension,cut,level),
+                        level,speed,blockRandom,random,regionWorkers);
             }
         }
+        // Same native fallback principle: no complete readiness log after
+        // bypassing the regional proposal path. Resume with a new full check.
+        regionalWeatherPlan.clear(level);
+        return null;
+    }
+
+    private void randomTicks(Iterable<ChunkPos> columns)throws IOException {
+        if(calcite.world.WorldChunk.stockTickBitsReferenceEnabled()){
+            randomTicksWithStockBits(columns);return;
+        }
+        int speed=randomTickSpeed.getAsInt();
+        if(speed<=0){regionalWeatherPlan.clear(level);return;}
+        var properties=calcite.world.ChunkProperties.vanilla26_4_1();
+        var proposed=weatherProposals(columns,speed);
         for(var column:columns){
             var chunk=level.editable(new calcite.world.ChunkPos(column.x(),column.z()));
             if(chunk.isEmpty())continue;
@@ -653,7 +651,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
         if(pendingTurn!=null){pendingTurn.work=null;pendingTurn=null;}
         // No release()/save() from a possibly fault-mutated timer queue.
         if(calcite.world.WorldChunk.stockTickBitsReferenceEnabled())clearStockTickOwners();
-        registered.clear();level.unbindScheduledWake(scheduledWake);closed=true;
+        registered.clear();regionalWeatherPlan.clear(level);level.unbindScheduledWake(scheduledWake);closed=true;
     }
     @Override public void close()throws IOException{
         check();
@@ -668,6 +666,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
             if(failure==null)failure=error;else if(failure!=error)failure.addSuppressed(error);
         }
         if(calcite.world.WorldChunk.stockTickBitsReferenceEnabled())clearStockTickOwners();
+        regionalWeatherPlan.clear(level);
         level.unbindScheduledWake(scheduledWake);
         closed=true;
         if(failure instanceof IOException io)throw io;

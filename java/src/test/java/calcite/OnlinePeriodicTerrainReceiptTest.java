@@ -228,6 +228,47 @@ public final class OnlinePeriodicTerrainReceiptTest {
         System.out.println("actual stale first-region terrain refusal; healthy successor accepted; metadata unchanged, exact source restored and all rows retried");
     }
 
+
+    /** The earlier failure is first reported through a real overlapping
+     * editable holder read, not the global collector. Its completed receipt
+     * cannot be mistaken for an accepted save or hold a later cut hostage. */
+    static void indirectRefusal(Path world,Path assets,PinnedVanillaRegistrySnapshot registry)throws Exception{
+        fixture(world,assets);
+        try(var save=SavedWorldStart.openWithPlayerPoseContinuity(world);var lane=Executors.newSingleThreadExecutor()){
+            var owner=queuedOwner(save,assets,registry,lane);
+            try(owner){
+                var before=new LinkedHashMap<ChunkPos,byte[]>();
+                for(var at:HELD)before.put(at,raw(world,at));
+                byte[] level=Files.readAllBytes(world.resolve("level.dat")),backup=Files.readAllBytes(world.resolve("level.dat_old"));
+                var at=HELD.getFirst();
+                var doc=ChunkNbtDocument.read(before.get(at));var fields=new LinkedHashMap<>(doc.tag().children());
+                fields.put("LastUpdate",new LongTag(99));byte[] outside=doc.withTag(new CompoundTag(fields)).bytes();
+                try(var gate=new OnlineStockSavedDataCheckpointTest.Gate(lane)){
+                    owner.bringAutosaveForward(1);check(owner.completedTick(6000),"actual overlapping stale terrain cut");
+                    OnlineFirstLevelSidecarReadTest.write(region(world),at,outside);
+                }
+                lane.submit(()->{}).get(10,TimeUnit.SECONDS);
+                try{owner.level().editable(at);throw new AssertionError("overlapping editable read accepted stale terrain");}
+                catch(IOException expected){check(expected.getMessage().contains("superseded"),expected.toString());}
+                try{owner.completedTick(6000);throw new AssertionError("refused generation stranded after the overlapping read");}
+                catch(IOException expected){check(expected.getMessage().contains("checkpoint generation")&&expected.getMessage().contains("not accepted"),expected.toString());}
+                check(Arrays.equals(raw(world,at),outside)&&Arrays.equals(raw(world,HELD.get(1)),before.get(HELD.get(1)))&&
+                        Arrays.equals(level,Files.readAllBytes(world.resolve("level.dat")))&&Arrays.equals(backup,Files.readAllBytes(world.resolve("level.dat_old"))),
+                        "overlapping refusal changed source/suffix metadata");
+                for(var pos:HELD.subList(2,4))expected(world,pos,0,age(before.get(pos)),120,false);
+                OnlineFirstLevelSidecarReadTest.write(region(world),at,before.get(at));
+                owner.checkpointLocalWorld();
+                for(var pos:HELD)expected(world,pos,0,age(before.get(pos)),120,false);
+                check(LevelDatFile.readCurrent(world).time()==120,"following source-restored checkpoint did not persist");
+            }
+        }
+        try(var cold=SavedWorldStart.open(world)){
+            check(cold.metadata().time()==120,"source-restored cut did not reopen");
+            for(var pos:HELD)check(ChunkNbtDocument.read(raw(world,pos)).tag().children().get("LastUpdate").equals(new LongTag(120)),"cold repaired row "+pos);
+        }
+        System.out.println("actual overlapping stale holder read consumed first terrain failure; exact refused metadata retired; source-restored next checkpoint and four cold rows");
+    }
+
     static void encodeRefusal(Path world,Path assets,PinnedVanillaRegistrySnapshot registry)throws Exception{
         fixture(world,assets);
         var before=new LinkedHashMap<ChunkPos,byte[]>();
@@ -318,6 +359,7 @@ public final class OnlinePeriodicTerrainReceiptTest {
             }
             healthy(Files.createDirectory(root.resolve("healthy")),assets,registry,args.length==0?null:Path.of(args[0]));
             stale(root.resolve("stale"),assets,registry);
+            indirectRefusal(root.resolve("indirect-refusal"),assets,registry);
             encodeRefusal(root.resolve("encode-refusal"),assets,registry);
         }finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }

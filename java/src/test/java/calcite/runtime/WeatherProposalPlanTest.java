@@ -93,9 +93,73 @@ public final class WeatherProposalPlanTest {
         for(var at:physical)eq(Arrays.equals(original.get(at),disk.read(at).bytes()),true);
         System.out.println(physical.size()+" cold Anvil columns unchanged; 9 ordered routes, 3 slots, admitted 8/7/8, replaced FULL rejected by old wave");
     }
+    // Port both native CAL-2561 readiness witnesses through the real held
+    // owner, including a physical withdrawal/re-FULL at the same position.
+    private static void install(TicketedStockLevel level,calcite.world.ChunkPos at)throws IOException{
+        eq(level.holdPregen(at),true);level.settleBetweenTicks();TicketedStockReadinessTest.install(level,at);
+    }
+    private static void withdraw(TicketedStockLevel level,calcite.world.ChunkPos at){
+        eq(level.unholdPregen(at),true);level.settleBetweenTicks();eq(level.fullResidencyOrder(at),0L);
+    }
+    private static WeatherProposalPlan checkPlan(WeatherProposalPlan.Kept kept,RegionLayout.Snapshot cut,
+            List<ChunkPos> columns,TicketedStockLevel level,int expectedChecked,int expectedReady){
+        var actual=kept.capture(cut,0,columns,level);
+        var full=WeatherProposalPlan.capture(cut,0,columns,level);
+        eq(actual.ordered(),full.ordered());eq(actual.checked(),expectedChecked);eq(actual.admitted(),expectedReady);
+        return actual;
+    }
+    private static void readinessReuse(Path dir)throws Exception{
+        var disk=new Disk(dir);
+        var west=new ArrayList<ChunkPos>();var east=new ArrayList<ChunkPos>();
+        for(int x=-2;x<=2;x++)for(int z=-2;z<=2;z++){west.add(p(x,z));east.add(p(x+1,z));}
+        var ring=new ArrayList<calcite.world.ChunkPos>();
+        for(int x=-3;x<=4;x++)for(int z=-3;z<=3;z++){var at=w(x,z);ring.add(at);disk.seed(at,0);}
+        var layout=new RegionLayout();var near=new RegionLayout.Player(1,0,0,0,6,0);
+        var far=new RegionLayout.Player(2,0,256,0,2,1);
+        layout.update(List.of(near,far),List.of());var cut=layout.snapshot();
+        var kept=new WeatherProposalPlan.Kept();
+        try(var level=TicketedStockReadinessTest.level(disk)){
+            for(var at:ring)if(at.x()<4)eq(level.holdPregen(at),true);
+            level.settleBetweenTicks();for(var at:ring)if(at.x()<4)TicketedStockReadinessTest.install(level,at);
+            int initial=disk.loads;
+            checkPlan(kept,cut,west,level,25,25);
+            checkPlan(kept,cut,west,level,0,25);
+            withdraw(level,w(3,3));checkPlan(kept,cut,west,level,1,24);
+            withdraw(level,w(0,0));install(level,w(0,0));
+            withdraw(level,w(-1,1));install(level,w(3,3));
+            checkPlan(kept,cut,west,level,15,16);
+
+            // Native flips overflow at the previous list length. Lower the
+            // test's limit just as the native unit test does.
+            eq(level.takeWeatherReadiness(kept,2).complete(),true);
+            withdraw(level,w(-3,-3));install(level,w(-3,-3));install(level,w(-1,1));
+            checkPlan(kept,cut,west,level,25,25);
+            eq(disk.loads,initial+4);
+            checkPlan(kept,cut,east,level,5,20);
+            for(int z=-3;z<=3;z++)install(level,w(4,z));
+            checkPlan(kept,cut,east,level,5,25);
+            withdraw(level,w(-3,0));withdraw(level,w(-1,3));
+            checkPlan(kept,cut,west,level,7,19);
+
+            var moved=new RegionLayout.Player(2,0,512,0,2,1);
+            layout.update(List.of(near,moved),List.of());
+            checkPlan(kept,layout.snapshot(),west,level,0,19);
+            var gone=new RegionLayout.Player(1,0,1024,0,6,0);
+            layout.update(List.of(gone,moved),List.of());
+            checkPlan(kept,layout.snapshot(),west,level,0,0);
+            layout.update(List.of(near,moved),List.of());
+            checkPlan(kept,layout.snapshot(),west,level,25,19);
+
+            // Explicitly leave the regional path and ensure its next cut has
+            // no leftover receipt, even on the same layout and column list.
+            kept.clear(level);checkPlan(kept,layout.snapshot(),west,level,25,19);
+            kept.clear(level);
+        }
+        System.out.println("CAL-2561: physical 56-column ring, checks 25/0/1/15/25 then 5/5/7/0/0/25, full re-scan receipts agree");
+    }
     public static void main(String[] args)throws Exception{
         if(Runtime.getRuntime().availableProcessors()<2)throw new AssertionError("multi-worker test needs at least two processors");
         var dir=Files.createTempDirectory("weather-admission");
-        try{run(dir);}finally{try(var entries=Files.walk(dir)){for(var at:entries.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(at);}}
+        try{run(dir);readinessReuse(Files.createDirectory(dir.resolve("reuse")));}finally{try(var entries=Files.walk(dir)){for(var at:entries.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(at);}}
     }
 }

@@ -11,12 +11,14 @@ import java.nio.file.*;
 import java.security.MessageDigest;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.*;
 
 public final class StockStartsStageOwnerTest {
     private static final String DIM="minecraft:the_nether";
     private static final ChunkPos A=new ChunkPos(0,0),B=new ChunkPos(19,30),C=new ChunkPos(13,-18),
-            D=new ChunkPos(-15,-17),EARLY=new ChunkPos(48,96);
+            D=new ChunkPos(-15,-17),EARLY=new ChunkPos(48,96),HOT_WITHDRAW=new ChunkPos(4,-12);
     // Real Calx structures/starts oracle, seed42, Nether fixed nether_wastes, 0..256.
     // Native binary revision 0a957126: compare inner starts network NBT, not claim full save bytes.
     private static final Map<ChunkPos,String> NATIVE=Map.of(
@@ -48,14 +50,17 @@ public final class StockStartsStageOwnerTest {
                 var storage=world.openStockChunkStorage(DIM,settings,ticks,FreshStockLighting::project);
                 try(var pool=Executors.newSingleThreadExecutor();
                     var level=new TicketedStockLevel(1,1,storage,gen,pool,false,ticks,()->0L,new SavedChunkFeed.Dimension(0,16,false))){
+                    var quota=new StartsQuota();level.bindGenerationCpuRoom(quota.room);
                     // Real generation, real UNKNOWN ticket at 44. No FULL/light/POI view is admitted.
                     var bodyA=admit(level,A);
+                    quota.check(1,0);quota.used.set(100_000_000L);
                     hash(A,bodyA);checkStage(bodyA);
                     if(raw(region,A).isPresent())throw new AssertionError("fresh starts parked while its holder was live");
                     var known=level.locateStarts(A);if(known.known().isEmpty()||known.read().isPresent())throw new AssertionError("proto not authoritative held starts");
                     expire(level,A);
                     if(!Arrays.equals(raw(region,A).orElseThrow(),bodyA.bytes()))throw new AssertionError("parked document changed");
                     var reopened=admit(level,A);hash(A,reopened);checkStage(reopened);
+                    quota.check(1,0); // cold physical read is not a generation job
                     if(!reopened.tag().equals(bodyA.tag()))throw new AssertionError("saved stage semantic reload changed");
                     byte[] savedA=raw(region,A).orElseThrow();
                     expire(level,A);
@@ -63,6 +68,7 @@ public final class StockStartsStageOwnerTest {
 
                     // Fresh accepted output must never replace a newer physical stage.
                     var bodyB=admit(level,B);hash(B,bodyB);checkStage(bodyB);
+                    quota.check(2,1); // actual fresh CPU wait preserves sealed native starts
                     var newer=ChunkNbtDocument.createFull(B,0);write(region,newer);
                     byte[] savedNewer=raw(region,B).orElseThrow();
                     expire(level,B);
@@ -78,6 +84,19 @@ public final class StockStartsStageOwnerTest {
                     pool.submit(()->{}).get(10,TimeUnit.SECONDS);
                     level.settleBetweenTicks();
                     if(raw(region,D).isPresent())throw new AssertionError("withdrawn starts created a save");
+                    quota.check(2,1);
+
+                    // The same existing permit can also expire during the actual room wait.
+                    quota.room.ticking(true);quota.hold=true;
+                    try{
+                        level.requestStructureStarts(HOT_WITHDRAW);
+                        if(!quota.entered.await(10,TimeUnit.SECONDS))throw new AssertionError("fresh starts never waited");
+                        expire(level,HOT_WITHDRAW);
+                    }finally{quota.release.countDown();}
+                    pool.submit(()->{}).get(10,TimeUnit.SECONDS);
+                    level.settleBetweenTicks();
+                    quota.check(2,2);
+                    if(raw(region,HOT_WITHDRAW).isPresent())throw new AssertionError("quota-withdrawn starts created a save");
 
                     // A physically present unsupported earlier stage cannot be relabelled or regenerated.
                     level.requestStructureStarts(EARLY);
@@ -87,7 +106,10 @@ public final class StockStartsStageOwnerTest {
                     expire(level,EARLY);
                     if(!Arrays.equals(raw(region,EARLY).orElseThrow(),earlyBytes))throw new AssertionError("early proto was changed");
 
+                    quota.check(2,2);
                     var bodyC=admit(level,C);hash(C,bodyC);checkStage(bodyC);
+                    quota.check(3,2);
+                    System.out.println("CAL-3106 STARTS: three measured CPU jobs, two exact 3ms naps (one withdrawn), cold/early/withdrawn reads not jobs");
                     try(var tape=ReplayInputTape.recordStockViewAudit(root.resolve("after-starts.input"))){
                         boolean refused=false;
                         try{level.bindStockReadyAudit(tape,DIM);}catch(IllegalStateException expected){refused=true;}
@@ -107,11 +129,40 @@ public final class StockStartsStageOwnerTest {
             try(var world=SavedWorldStart.open(root)){
                 var doc=ChunkNbtDocument.read(raw(region,C).orElseThrow());
                 checkStage(doc);hash(C,doc);
-                if(raw(region,D).isPresent()||!Arrays.equals(raw(region,EARLY).orElseThrow(),earlyBytes))throw new AssertionError("reopen found forbidden write");
+                if(raw(region,D).isPresent()||raw(region,HOT_WITHDRAW).isPresent()||!Arrays.equals(raw(region,EARLY).orElseThrow(),earlyBytes))throw new AssertionError("reopen found forbidden write");
             }
             graphEpoch();
             System.out.println("level44 real stock generated starts/native hashes (3), held/evicted/parked/reopened; newer FULL wins CAS, early and withdrawn refused, no FULL promotion");
         }finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
+    }
+    private static final class StartsQuota {
+        final AtomicLong now=new AtomicLong(),used=new AtomicLong();
+        final AtomicInteger started=new AtomicInteger(),finished=new AtomicInteger(),naps=new AtomicInteger();
+        final CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);
+        volatile boolean hold;
+        final GenerationCpuRoom room;
+        StartsQuota(){
+            room=new GenerationCpuRoom(new GenerationCpuRoom.Meter(()->new GenerationCpuRoom.Limit("fixture",1,used::get),()->-1),
+                    this::clock,this::nap);
+            room.ticking(true);
+        }
+        long clock(){
+            String caller=StackWalker.getInstance().walk(s->s.skip(1).findFirst().orElseThrow().getMethodName());
+            if(caller.equals("stageStarted"))started.incrementAndGet();
+            else if(caller.equals("stageFinished")){finished.incrementAndGet();return now.addAndGet(6_000_000L);}
+            return now.get();
+        }
+        void nap(long ns){
+            if(ns!=3_000_000L)throw new AssertionError("wrong fresh starts room nap "+ns);
+            if(started.get()!=finished.get())throw new AssertionError("nap during CPU stage");
+            naps.incrementAndGet();now.addAndGet(ns);room.ticking(false);
+            if(hold)try{entered.countDown();if(!release.await(10,TimeUnit.SECONDS))throw new AssertionError("withdrawal timed out");}
+            catch(InterruptedException stopped){Thread.currentThread().interrupt();throw new AssertionError(stopped);}
+        }
+        void check(int cpu,int waits){
+            if(started.get()!=cpu||finished.get()!=cpu||naps.get()!=waits||room.waitedNanos()!=waits*3_000_000L)
+                throw new AssertionError("CPU stages/nap "+started+"/"+finished+"/"+naps+"/"+room.waitedNanos());
+        }
     }
     private static ChunkNbtDocument admit(TicketedStockLevel level,ChunkPos at)throws Exception{
         level.requestStructureStarts(at);

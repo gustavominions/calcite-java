@@ -27,7 +27,11 @@ final class RegionalWeatherSelections {
             TicketedStockLevel level,int speed,int blockRandom,Legacy.State random,Executor executor){
         if(layout==null||!layout.playersApart(dimension)||Runtime.getRuntime().availableProcessors()<2||
                 columns.size()<8||columns.size()>512||speed<1||speed>64||random==null)return null;
-        var plan=WeatherProposalPlan.capture(layout,dimension,columns,level);
+        return prepare(WeatherProposalPlan.capture(layout,dimension,columns,level),level,speed,blockRandom,random,executor);
+    }
+
+    static RegionalWeatherSelections prepare(WeatherProposalPlan plan,TicketedStockLevel level,int speed,int blockRandom,
+            Legacy.State random,Executor executor){
         if(!plan.dispatch())return null;
         var regions=new TreeMap<Integer,List<Column>>();
         var detached=Legacy.fromState(random);

@@ -536,6 +536,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             var stock=(StockWorldGeneration)generate;var made=new StartsWork(demand);
             made.audited=recordedManagedTurn;
             var issued=made.audited?issueJob(StockWorkReceipt.JobKind.STARTS,at,demand):null;
+            var room=stockReadyTape==null?decorations.cpuRoom():null;
             Future<Optional<StartsBody>> job=workers.submit(()->{
                 if(!made.permitted.get())return Optional.empty();
                 var read=storage.readStartsStage(at);
@@ -544,7 +545,19 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 if(read instanceof StartsRead.Loaded loaded){doc=loaded.document();generated=false;}
                 else{
                     if(read!=StartsRead.Empty.MISSING)return Optional.empty();
-                    var fresh=stock.freshLocateStarts(at);
+                    // CAL-3106 Job.Starts is a CPU job only for a fresh supported source.
+                    // The surrounding physical look and its subsequent POI/save acceptance
+                    // are deliberately outside both the wait and the timing.
+                    Optional<ChunkNbtDocument> fresh;
+                    if(room==null)fresh=stock.freshLocateStarts(at);
+                    else{
+                        if(!stock.supportsFreshLocateStarts(at))return Optional.empty();
+                        room.waitBeforeStage(made.permitted);
+                        if(!made.permitted.get())return Optional.empty();
+                        long began=room.stageStarted();
+                        try{fresh=stock.freshLocateStarts(at);}
+                        finally{room.stageFinished(began);}
+                    }
                     if(fresh.isEmpty()||!made.permitted.get())return Optional.empty();
                     doc=fresh.orElseThrow();generated=true;
                 }

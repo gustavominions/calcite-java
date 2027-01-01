@@ -1106,7 +1106,33 @@ public final class TicketedStockLevel implements AutoCloseable {
         };
     }
 
+    // The ordinary weather proposal owner sees only settled FULL publication
+    // receipts. A republished position counts as a flip even if its final
+    // boolean readiness is unchanged: old generation stamps cannot be reused.
+    record WeatherReadiness(Set<Long> changes,boolean complete){}
+    private Object weatherReadinessOwner;
+    private final Set<Long> weatherFlips=new HashSet<>();
+    private boolean weatherFlipsComplete;
+    private int weatherFlipLimit;
+    private void noteWeatherFlip(ChunkPos at){
+        if(weatherReadinessOwner!=null&&weatherFlipsComplete&&weatherFlips.add(at.pack())
+                &&weatherFlips.size()>=weatherFlipLimit)weatherFlipsComplete=false;
+    }
+    WeatherReadiness takeWeatherReadiness(Object plan,int limit){
+        check();
+        boolean complete=weatherReadinessOwner==plan&&weatherFlipsComplete&&!dirty;
+        var changes=new WeatherReadiness(complete?Set.copyOf(weatherFlips):Set.of(),complete);
+        weatherReadinessOwner=dirty?null:plan;
+        weatherFlips.clear();weatherFlipLimit=limit;weatherFlipsComplete=!dirty;
+        return changes;
+    }
+    void clearWeatherReadiness(Object plan){
+        check();if(weatherReadinessOwner!=plan)return;
+        weatherReadinessOwner=null;weatherFlips.clear();weatherFlipsComplete=false;
+    }
+
     private void leftFull(ChunkPos at) {
+        noteWeatherFlip(at);
         locateEpoch++;locatedStarts.remove(at);
         if (!fullExit.isEmpty()) fullExit.forEach(sink -> sink.accept(at));
     }
@@ -1253,6 +1279,7 @@ public final class TicketedStockLevel implements AutoCloseable {
         check();return chunks.advance(at,start);
     }
     private void becameFull(ChunkPos at) {
+        noteWeatherFlip(at);
         locateEpoch++;locatedStarts.remove(at);
         fetchedStarts.remove(at);
         if (fullAt.put(at.pack(),++bodyClock) != null) leftFull(at);

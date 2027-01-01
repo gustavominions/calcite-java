@@ -212,12 +212,16 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         return place.isEmpty()?Optional.empty():StockKnownLocate.prove(seed,place.orElseThrow(),id,from,read);
     }
 
+    /** Read-only source guard; it gives no ticket, storage or location authority. */
+    public boolean supportsFreshLocateStarts(ChunkPos at){
+        final int limit=30_000_000>>4;
+        return !knownLocateNames().isEmpty()&&at.x()>=-limit&&at.x()<limit&&at.z()>=-limit&&at.z()<limit;
+    }
+
     /** Worker-local real Nether starts generation, separate from terrain, refs,
      * carvers and decoration. No unknown/missing search result is implied by this body. */
     public Optional<ChunkNbtDocument> freshLocateStarts(ChunkPos at){
-        if(knownLocateNames().isEmpty())return Optional.empty();
-        final int limit=30_000_000>>4;
-        if(at.x()<-limit||at.x()>=limit||at.z()<-limit||at.z()>=limit)return Optional.empty();
+        if(!supportsFreshLocateStarts(at))return Optional.empty();
         var assets=structureAssets.assets();
         var starts=new StructureStarts(surfaces,assets,new StructurePlacements(assets,noise,seed,source),
                 seed,noise,level,source,structureAssets.pools());

@@ -37,8 +37,44 @@ Its concurrent A/B emits the same 70 owner callbacks, RNG and final blocks
 The admission assertions follow native source; no new native executable was
 built for the nine-center fixture.
 
-Not implemented here: independent native work-cut topology, cross-tick readiness
-flip queue reuse, writable terrain loans, per-center fork/undo/redo, border mail,
+Not implemented here: independent native work-cut topology, mutable loan dirty
+revision/view reuse, writable terrain loans, per-center fork/undo/redo, border mail,
 and general regional simulation/entity ownership. The existing conservative
 Java proposal bounds still apply, including two active worker lanes; they do not
 make a worker authoritative. This does not close #1785 or measure a speed gain.
+
+
+## Kept readiness cuts (CAL-2561)
+
+Native references: `Level.take_weather_readiness`, `track_weather_readiness`,
+`note_weather_readiness`, `WeatherPlan.queue_halo` and `WeatherPlan.prepare`.
+The Java ordinary owner now keeps a bounded, deduplicated publication-change cut.
+Its changes are gathered at the actual owner callbacks `becameFull` and
+`leftFull`, over settled FULL demand/holder transitions. Re-publication is a
+change even when the final readiness boolean is unchanged, because this
+proposal path also requires the exact holder generation. The graph's FULL
+demand changes are reconciled in `settleBetweenTicks`; a dirty/incomplete cut
+never authorizes reuse. A count meeting the previous ticking-list limit makes
+the log incomplete, exactly as native. No tracking survives leaving the
+eligible ordinary proposal path.
+
+The previous immutable plan carries a retained owned center's readiness when the
+layout changes, but rechecks when its 3×3 halo touches a changed key. A formerly
+unowned center must be checked when it gains a slot. The plan itself and its
+ordered membership are not mutated. With the same snapshot and same ordered
+membership, a complete empty cut entails zero routing and zero halo checks.
+This only retains admissibility and FULL-generation stamps; worker result
+construction, actual RNG, terrain mutation, callback rechecks and fallback
+order are not cached.
+
+The physical 56-column ring extension of `WeatherProposalPlanTest` reproduces
+the native CAL-2561 test sequences `weather_plan_rechecks_only_halos_around_readiness_flips`
+and `weather_plan_carries_admissions_across_ticking_changes`. Every incremental
+receipt is compared with a fresh full scan. Checked counts are
+25/0/1/15/25 (stable, corner leaves, overlapping flips, overflow)
+then 5/5/7/0/0/25 (shifted list, new edge, return and two withdrawals,
+layout moves, unowned, reowned). The 56 actual Anvil roots include physical
+withdrawals and same-position re-FULL. The original 57-column cold fixture,
+both stock selection implementations of the existing 70 callback / 335 native
+row witness, and the full ordinary readiness test suite pass. These counts
+measure admission work, not end-to-end speed. No new native executable was built.
