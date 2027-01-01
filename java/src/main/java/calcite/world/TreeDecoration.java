@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
+import static calcite.world.TreePlacers.*;
 
 /** Detached tree placement from stock trunk, foliage and root definitions. */
 final class TreeDecoration {
@@ -22,12 +23,12 @@ final class TreeDecoration {
     private final PlacedBlockFeature.Builder mossPatch;
     private final Set<String> replaces,logs,leavesTag;
     private final Set<String> trunkThrough;
-    private final int base,randA,randB,height,spreadAttempts,limit,upperLimit,lower,upper,middle,clipped;
-    private final boolean fancyTrunk,forking,spruce,pine,ignoreVines,three,authoredStock;
-    private final String trunkType,leafType;
-    private final Map<?,?> trunkConfig,leafConfig;
+    private final int base,randA,randB,limit,upperLimit,lower,upper,middle,clipped;
+    private final boolean ignoreVines,three,authoredStock;
+    private final Trunk trunkPlan;
+    private final Leaf leafPlan;
     private final MangroveRoots roots;
-    private final CarverProviders.IntDraw radius,offset,canopyHeight;
+    private final CarverProviders.IntDraw radius,offset;
     private final List<TreeDecorators.Plan> decorators;
 
     TreeDecoration(Map<?,?> raw,FeatureProviders providers,FeatureFacts facts,Supplier<PlacedBlockFeature.Builder> readMossPatch) {
@@ -35,47 +36,15 @@ final class TreeDecoration {
         var tr=SurfaceAssets.map(raw.get("trunk_placer"));
         var fo=SurfaceAssets.map(raw.get("foliage_placer"));
         var size=SurfaceAssets.map(raw.get("minimum_size"));
-        trunkType=kind(tr);leafType=kind(fo);String sizeType=kind(size);
-        trunkConfig=tr;leafConfig=fo;
+        String sizeType=kind(size);
         roots=raw.containsKey("root_placer")?new MangroveRoots(SurfaceAssets.map(raw.get("root_placer")),providers,facts):null;
-        if(!Set.of("minecraft:straight_trunk_placer","minecraft:fancy_trunk_placer","minecraft:forking_trunk_placer",
-                "minecraft:giant_trunk_placer","minecraft:mega_jungle_trunk_placer","minecraft:dark_oak_trunk_placer",
-                "minecraft:bending_trunk_placer","minecraft:upwards_branching_trunk_placer","minecraft:cherry_trunk_placer",
-                "minecraft:poplar_trunk_placer").contains(trunkType))
-            throw new UnsupportedOperationException("tree trunk or root placer not yet ported: "+trunkType);
-        if(!Set.of("minecraft:blob_foliage_placer","minecraft:bush_foliage_placer","minecraft:fancy_foliage_placer",
-                "minecraft:spruce_foliage_placer","minecraft:pine_foliage_placer","minecraft:acacia_foliage_placer",
-                "minecraft:dark_oak_foliage_placer","minecraft:jungle_foliage_placer","minecraft:mega_pine_foliage_placer",
-                "minecraft:random_spread_foliage_placer","minecraft:cherry_foliage_placer","minecraft:poplar_foliage_placer").contains(leafType))
-            throw new UnsupportedOperationException("tree foliage placer not yet ported: "+leafType);
         if(!sizeType.equals("minecraft:two_layers_feature_size")&&!sizeType.equals("minecraft:three_layers_feature_size"))
             throw new IllegalArgumentException("tree size codec "+sizeType);
-        fancyTrunk=trunkType.equals("minecraft:fancy_trunk_placer");
-        forking=trunkType.equals("minecraft:forking_trunk_placer");
-        spruce=leafType.equals("minecraft:spruce_foliage_placer");
-        pine=leafType.equals("minecraft:pine_foliage_placer");
         three=sizeType.equals("minecraft:three_layers_feature_size");
         trunk=providers.read(raw.get("trunk_provider")); soil=providers.read(raw.get("below_trunk_provider")); leaf=providers.read(raw.get("foliage_provider"));
         base=required(tr,"base_height",0,32);randA=required(tr,"height_rand_a",0,24);randB=required(tr,"height_rand_b",0,24);
-        validateTrunk(tr);
-        if(leafType.equals("minecraft:cherry_foliage_placer")) {
-            TreeDecorators.chance(fo,"wide_bottom_layer_hole_chance");
-            TreeDecorators.chance(fo,"corner_hole_chance");
-            TreeDecorators.chance(fo,"hanging_leaves_chance");
-            TreeDecorators.chance(fo,"hanging_leaves_extension_chance");
-        } else if(leafType.equals("minecraft:poplar_foliage_placer")) TreeDecorators.chance(fo,"side_hole_chance");
-        height=switch(leafType) {
-            case "minecraft:blob_foliage_placer","minecraft:bush_foliage_placer","minecraft:fancy_foliage_placer",
-                    "minecraft:jungle_foliage_placer" -> required(fo,"height",0,16);
-            default -> 0;
-        };
-        spreadAttempts=leafType.equals("minecraft:random_spread_foliage_placer")?required(fo,"leaf_placement_attempts",0,256):0;
-        canopyHeight=spruce?CarverProviders.integer(fo.get("trunk_height"),0,24).sample():
-                pine?CarverProviders.integer(fo.get("height"),0,24).sample():
-                leafType.equals("minecraft:mega_pine_foliage_placer")?CarverProviders.integer(fo.get("crown_height"),0,24).sample():
-                leafType.equals("minecraft:random_spread_foliage_placer")?CarverProviders.integer(fo.get("foliage_height"),1,512).sample():
-                leafType.equals("minecraft:cherry_foliage_placer")?CarverProviders.integer(fo.get("height"),4,16).sample():
-                leafType.equals("minecraft:poplar_foliage_placer")?CarverProviders.integer(fo.get("height"),5,16).sample():null;
+        trunkPlan=TreePlacers.trunk(tr,facts);
+        leafPlan=TreePlacers.leaf(fo);
         radius=CarverProviders.integer(fo.get("radius"),0,16).sample();
         offset=CarverProviders.integer(fo.get("offset"),0,16).sample();
         limit=num(size,"limit",0,three?80:81,1); upperLimit=three?num(size,"upper_limit",0,80,1):0;
@@ -83,39 +52,11 @@ final class TreeDecoration {
         clipped=num(size,"min_clipped_height",0,80,81);
         ignoreVines=Boolean.TRUE.equals(raw.get("ignore_vines"));
         replaces=Set.copyOf(facts.resolve("block","#minecraft:replaceable_by_trees"));
-        trunkThrough=trunkType.equals("minecraft:upwards_branching_trunk_placer")
-                ?Set.copyOf(facts.resolve("block",tr.get("can_grow_through"))):Set.of();
+        trunkThrough=trunkPlan instanceof Upwards up?up.through():Set.of();
         logs=Set.copyOf(facts.resolve("block","#minecraft:logs"));
         leavesTag=Set.copyOf(facts.resolve("block","#minecraft:leaves"));
         decorators=TreeDecorators.read(raw.get("decorators"),providers,facts);
         mossPatch=decorators.stream().anyMatch(TreeDecorators.PaleMoss.class::isInstance)?readMossPatch.get():null;
-    }
-
-    private void validateTrunk(Map<?,?> tr) {
-        switch(trunkType) {
-            case "minecraft:bending_trunk_placer" -> {
-                num(tr,"min_height_for_leaves",1,Integer.MAX_VALUE,1);
-                CarverProviders.integer(tr.get("bend_length"),1,64);
-            }
-            case "minecraft:upwards_branching_trunk_placer" -> {
-                CarverProviders.integer(tr.get("extra_branch_steps"),1,Integer.MAX_VALUE);
-                CarverProviders.integer(tr.get("extra_branch_length"),0,Integer.MAX_VALUE);
-                TreeDecorators.chance(tr,"place_branch_per_log_probability");
-            }
-            case "minecraft:cherry_trunk_placer" -> {
-                CarverProviders.integer(tr.get("branch_count"),1,3);
-                CarverProviders.integer(tr.get("branch_horizontal_length"),2,16);
-                CarverProviders.integer(tr.get("branch_end_offset_from_top"),-16,16);
-                var range=SurfaceAssets.map(tr.get("branch_start_offset_from_top"));
-                int lo=required(range,"min_inclusive",-16,0),hi=required(range,"max_inclusive",-16,0);
-                if(hi<=lo)throw new IllegalArgumentException("cherry branch starts require at least two offsets");
-            }
-            case "minecraft:poplar_trunk_placer" -> {
-                CarverProviders.integer(tr.get("trunk_height_above_branches"),0,8);
-                CarverProviders.integer(tr.get("branch_amount"),1,4);
-            }
-            default -> { }
-        }
     }
 
     record RecordedGrowth(boolean lists,List<Pos> trunks,List<Pos> foliage){}
@@ -124,9 +65,8 @@ final class TreeDecoration {
      * never copies the tracking data; an observer receives immutable rows. */
     boolean place(FeatureRegion world,WorldgenRandom random,Pos p,java.util.function.Consumer<RecordedGrowth> observer) {
         int wanted=base+random.nextInt(randA+1)+random.nextInt(randB+1);
-        int crown=spruce?Math.max(4,wanted-canopyHeight.draw(random)):canopyHeight!=null?canopyHeight.draw(random):
-                leafType.equals("minecraft:dark_oak_foliage_placer")?4:height;
-        int spread=radius.draw(random)+(pine?random.nextInt(Math.max(1,wanted-crown+1)):0);
+        int crown=leafPlan.height(random,wanted);
+        int spread=radius.draw(random)+(leafPlan.kind()==LeafKind.PINE?random.nextInt(Math.max(1,wanted-crown+1)):0);
         long trunkY=(long)p.y()+(roots==null?0:roots.offset(random));
         if(Math.min(p.y(),trunkY)<(long)world.level().minY()+1
                 ||Math.max(p.y(),trunkY)+wanted+1>world.level().topExclusive()) return false;
@@ -138,23 +78,23 @@ final class TreeDecoration {
         p=trunkOrigin;
         // Native Grow.use_lists is chosen before the first trunk/foliage
         // write, only where no decorator or hanging-Cherry lookup needs sets.
-        boolean lists=authoredStock&&roots==null&&decorators.isEmpty()&&!leafType.equals("minecraft:cherry_foliage_placer")
+        boolean lists=authoredStock&&roots==null&&decorators.isEmpty()&&leafPlan.kind()!=LeafKind.CHERRY
                 &&world.stockDetachedTreeTracking();
         Collection<Pos> trunks=lists?new TreeGrowPositions.Trunks():new HashSet<>();
         Collection<Pos> leaves=lists?new ArrayList<>():new HashSet<>();
         Set<Pos> decorations=decorators.isEmpty()?Set.of():new HashSet<>();
         var ground=p.move(0,-1,0);
-        if(!trunkType.equals("minecraft:bending_trunk_placer")&&!trunkType.equals("minecraft:upwards_branching_trunk_placer"))
+        if(!(trunkPlan instanceof Bending)&&!(trunkPlan instanceof Upwards))
             set(world,trunks,ground,soil.get(world,random,ground));
-        boolean giant=trunkType.equals("minecraft:giant_trunk_placer")||trunkType.equals("minecraft:mega_jungle_trunk_placer")
-                ||trunkType.equals("minecraft:dark_oak_trunk_placer");
+        boolean giant=trunkPlan==BasicTrunk.GIANT||trunkPlan==BasicTrunk.MEGA_JUNGLE
+                ||trunkPlan==BasicTrunk.DARK_OAK;
         if(giant)for(int[] at:new int[][]{{1,0},{0,1},{1,1}}) {
             Pos q=ground.move(at[0],0,at[1]);set(world,trunks,q,soil.get(world,random,q));
         }
         List<Crown> attachments;
-        if(fancyTrunk) attachments=fancy(world,random,p,fit,trunks).stream().map(a->new Crown(a,0)).toList();
-        else if(forking) attachments=fork(world,random,p,fit,trunks);
-        else if(!trunkType.equals("minecraft:straight_trunk_placer")) attachments=otherTrunk(world,random,p,fit,trunks);
+        if(trunkPlan==BasicTrunk.FANCY) attachments=fancy(world,random,p,fit,trunks).stream().map(a->new Crown(a,0)).toList();
+        else if(trunkPlan==BasicTrunk.FORKING) attachments=fork(world,random,p,fit,trunks);
+        else if(trunkPlan!=BasicTrunk.STRAIGHT) attachments=otherTrunk(world,random,p,fit,trunks);
         else {
             for(int y=0;y<fit;y++) putLog(world,random,p.move(0,y,0),trunks,null);
             attachments=List.of(new Crown(p.move(0,fit,0),0));
@@ -207,24 +147,24 @@ final class TreeDecoration {
         for(int x=-radius;x<=radius+extra;x++)for(int z=-radius;z<=radius+extra;z++) {
             int dx=twice?Math.min(Math.abs(x),Math.abs(x-1)):Math.abs(x);
             int dz=twice?Math.min(Math.abs(z),Math.abs(z-1)):Math.abs(z);
-            boolean skip=switch(leafType) {
-                case "minecraft:jungle_foliage_placer","minecraft:mega_pine_foliage_placer" -> dx+dz>=7||dx*dx+dz*dz>radius*radius;
-                case "minecraft:dark_oak_foliage_placer" -> (y==-1&&!twice&&dx==radius&&dz==radius)
+            boolean skip=switch(leafPlan.kind()) {
+                case JUNGLE,MEGA_PINE -> dx+dz>=7||dx*dx+dz*dz>radius*radius;
+                case DARK_OAK -> (y==-1&&!twice&&dx==radius&&dz==radius)
                         ||(y==1&&dx+dz>radius*2-2)
                         ||(y==0&&twice&&(x==-radius||x>=radius)&&(z==-radius||z>=radius));
-                case "minecraft:cherry_foliage_placer" -> {
-                    float wide=TreeDecorators.chance(leafConfig,"wide_bottom_layer_hole_chance");
-                    float corner=TreeDecorators.chance(leafConfig,"corner_hole_chance");
+                case CHERRY -> {
+                    var cherry=(CherryLeaf)leafPlan;
+                    float wide=cherry.wide(),corner=cherry.corner();
                     if(y==-1&&(dx==radius||dz==radius)&&r.nextFloat()<wide)yield true;
                     boolean cornerPos=dx==radius&&dz==radius;
                     yield radius>2?cornerPos||(dx+dz>radius*2-2&&r.nextFloat()<corner)
                             :cornerPos&&r.nextFloat()<corner;
                 }
-                case "minecraft:blob_foliage_placer" -> dx==radius&&dz==radius&&(r.nextInt(2)==0||y==0);
-                case "minecraft:bush_foliage_placer" -> dx==radius&&dz==radius&&r.nextInt(2)==0;
-                case "minecraft:fancy_foliage_placer" -> (dx+.5f)*(dx+.5f)+(dz+.5f)*(dz+.5f)>radius*radius;
-                case "minecraft:spruce_foliage_placer","minecraft:pine_foliage_placer" -> dx==radius&&dz==radius&&radius>0;
-                case "minecraft:acacia_foliage_placer" -> y==0?(dx>1||dz>1)&&dx!=0&&dz!=0:dx==radius&&dz==radius&&radius>0;
+                case BLOB -> dx==radius&&dz==radius&&(r.nextInt(2)==0||y==0);
+                case BUSH -> dx==radius&&dz==radius&&r.nextInt(2)==0;
+                case FANCY -> (dx+.5f)*(dx+.5f)+(dz+.5f)*(dz+.5f)>radius*radius;
+                case SPRUCE,PINE -> dx==radius&&dz==radius&&radius>0;
+                case ACACIA -> y==0?(dx>1||dz>1)&&dx!=0&&dz!=0:dx==radius&&dz==radius&&radius>0;
                 default -> false;
             };
             if(!skip)leafAt(w,r,p.move(x,y,z),leaves);
@@ -232,12 +172,12 @@ final class TreeDecoration {
     }
     private void crown(FeatureRegion w,WorldgenRandom r,Pos p,Collection<Pos> leaves,Crown a,int radius,int offset,int height) {
         int rad=radius+a.extra;boolean twice=a.doubleTrunk;
-        switch(leafType) {
-            case "minecraft:jungle_foliage_placer" -> {
+        switch(leafPlan.kind()) {
+            case JUNGLE -> {
                 int h=(twice?height:1+r.nextInt(2));
                 for(int y=offset;y>=offset-h;y--)row(w,r,p,leaves,rad+1-y,y,twice);
             }
-            case "minecraft:dark_oak_foliage_placer" -> {
+            case DARK_OAK -> {
                 var base=p.move(0,offset,0);
                 row(w,r,base,leaves,radius+2,-1,twice);
                 if(twice) {
@@ -246,13 +186,13 @@ final class TreeDecoration {
                     if(r.nextBoolean())row(w,r,base,leaves,radius,2,true);
                 } else row(w,r,base,leaves,radius+1,0,false);
             }
-            case "minecraft:acacia_foliage_placer" -> {
+            case ACACIA -> {
                 var base=p.move(0,offset,0);
                 row(w,r,base,leaves,rad,-1-height,twice);
                 row(w,r,base,leaves,radius-1,-height,twice);
                 row(w,r,base,leaves,rad-1,0,twice);
             }
-            case "minecraft:spruce_foliage_placer" -> {
+            case SPRUCE -> {
                 int size=r.nextInt(2),limit=1,reset=0;
                 for(int y=offset;y>=-height;y--) {
                     row(w,r,p,leaves,size,y,twice);
@@ -260,14 +200,14 @@ final class TreeDecoration {
                     else size++;
                 }
             }
-            case "minecraft:pine_foliage_placer" -> {
+            case PINE -> {
                 for(int y=offset,size=0;y>=offset-height;y--) {
                     row(w,r,p,leaves,size,y,twice);
                     if(size>=1&&y==offset-height+1)size--;
                     else if(size<rad)size++;
                 }
             }
-            case "minecraft:mega_pine_foliage_placer" -> {
+            case MEGA_PINE -> {
                 int prev=0;
                 for(int y=-height+offset;y<=offset;y++) {
                     int yo=-y,smooth=rad+(int)Math.floor((float)yo/(float)height*3.5f);
@@ -275,14 +215,15 @@ final class TreeDecoration {
                     row(w,r,p,leaves,jagged,y,twice);prev=smooth;
                 }
             }
-            case "minecraft:random_spread_foliage_placer" -> {
+            case RANDOM_SPREAD -> {
+                int spreadAttempts=((Spread)leafPlan).attempts();
                 if(spreadAttempts>0&&radius==0)throw new EmptySpread();
                 for(int i=0;i<spreadAttempts;i++) {
                     int x=r.nextInt(radius)-r.nextInt(radius),y=r.nextInt(height)-r.nextInt(height),z=r.nextInt(radius)-r.nextInt(radius);
                     leafAt(w,r,p.move(x,y,z),leaves);
                 }
             }
-            case "minecraft:cherry_foliage_placer" -> {
+            case CHERRY -> {
                 int n=rad-1;var base=p.move(0,offset,0);
                 row(w,r,base,leaves,n-2,height-3,twice);
                 row(w,r,base,leaves,n-1,height-4,twice);
@@ -290,7 +231,7 @@ final class TreeDecoration {
                 hangingRow(w,r,base,leaves,n,-1,twice);
                 hangingRow(w,r,base,leaves,n-1,-2,twice);
             }
-            case "minecraft:poplar_foliage_placer" -> {
+            case POPLAR -> {
                 int n=rad-1;boolean flip=r.nextBoolean();Pos base=p.move(0,offset,0);
                 poplarRow(w,r,base,leaves,n-2,height-1,twice,height,flip);
                 poplarRow(w,r,base,leaves,n-1,height-2,twice,height,flip);
@@ -302,10 +243,10 @@ final class TreeDecoration {
             }
             default -> {
                 for(int y=offset;y>=offset-height;y--) {
-                    int n=switch(leafType) {
-                        case "minecraft:blob_foliage_placer" -> Math.max(0,rad-1-y/2);
-                        case "minecraft:bush_foliage_placer" -> rad-1-y;
-                        case "minecraft:fancy_foliage_placer" -> radius+(y!=offset&&y!=offset-height?1:0);
+                    int n=switch(leafPlan.kind()) {
+                        case BLOB -> Math.max(0,rad-1-y/2);
+                        case BUSH -> rad-1-y;
+                        case FANCY -> radius+(y!=offset&&y!=offset-height?1:0);
                         default -> rad;
                     };
                     row(w,r,p,leaves,n,y,twice);
@@ -315,8 +256,8 @@ final class TreeDecoration {
     }
     private void hangingRow(FeatureRegion w,WorldgenRandom r,Pos p,Collection<Pos> leaves,int radius,int y,boolean twice) {
         row(w,r,p,leaves,radius,y,twice);
-        float chance=TreeDecorators.chance(leafConfig,"hanging_leaves_chance"),
-                extension=TreeDecorators.chance(leafConfig,"hanging_leaves_extension_chance");
+        var cherry=(CherryLeaf)leafPlan;
+        float chance=cherry.hanging(),extension=cherry.extension();
         int extra=twice?1:0;
         int[] sides={2,5,3,4};
         for(int along:sides) {
@@ -339,7 +280,7 @@ final class TreeDecoration {
     }
     private void poplarRow(FeatureRegion w,WorldgenRandom r,Pos p,Collection<Pos> leaves,int radius,int y,boolean twice,int height,boolean flip) {
         boolean partial=y==height-1||y==height-2;
-        float hole=TreeDecorators.chance(leafConfig,"side_hole_chance");
+        float hole=((PoplarLeaf)leafPlan).sideHole();
         for(int x=-radius;x<=radius+(twice?1:0);x++)for(int z=-radius;z<=radius+(twice?1:0);z++) {
             int ax=Math.abs(x),az=Math.abs(z),cut=rhombusCut(x,z,radius,partial,flip);
             if(partial&&(ax==radius||az==radius))continue;
@@ -371,23 +312,20 @@ final class TreeDecoration {
         return p.move(d[0]*n,d[1]*n,d[2]*n);
     }
     private static int opposite(int d){return d^1;}
-    private static int draw(Map<?,?> m,String key,int min,int max,WorldgenRandom r) {
-        return CarverProviders.integer(m.get(key),min,max).sample().draw(r);
-    }
     private boolean log(FeatureRegion w,WorldgenRandom r,Pos p,Collection<Pos> trunks,String axis) {
         if(!validTrunk(w.state(p)))return false;
         putLog(w,r,p,trunks,axis);return true;
     }
     private List<Crown> otherTrunk(FeatureRegion w,WorldgenRandom r,Pos p,int h,Collection<Pos> trunks) {
         var out=new ArrayList<Crown>();
-        if(trunkType.equals("minecraft:giant_trunk_placer")||trunkType.equals("minecraft:mega_jungle_trunk_placer")) {
+        if(trunkPlan==BasicTrunk.GIANT||trunkPlan==BasicTrunk.MEGA_JUNGLE) {
             for(int y=0;y<h;y++) {
                 log(w,r,p.move(0,y,0),trunks,null);
                 if(y<h-1)for(int[] q:new int[][]{{1,0},{1,1},{0,1}})
                     log(w,r,p.move(q[0],y,q[1]),trunks,null);
             }
             out.add(new Crown(p.move(0,h,0),0,true));
-            if(trunkType.equals("minecraft:mega_jungle_trunk_placer")) {
+            if(trunkPlan==BasicTrunk.MEGA_JUNGLE) {
                 for(int branch=h-2-r.nextInt(4);branch>h/2;branch-=2+r.nextInt(4)) {
                     float angle=r.nextFloat()*6.2831855f;
                     int x=0,z=0;
@@ -398,7 +336,7 @@ final class TreeDecoration {
                     out.add(new Crown(p.move(x,branch,z),-2));
                 }
             }
-        } else if(trunkType.equals("minecraft:dark_oak_trunk_placer")) {
+        } else if(trunkPlan==BasicTrunk.DARK_OAK) {
             int d=HORIZONTAL[r.nextInt(4)],leanHeight=h-r.nextInt(4),steps=2-r.nextInt(3);
             Pos column=p;
             for(int y=0;y<h;y++) {
@@ -414,8 +352,8 @@ final class TreeDecoration {
                 for(int y=0;y<len;y++)log(w,r,new Pos(p.x()+x,top-y-1,p.z()+z),trunks,null);
                 out.add(new Crown(new Pos(p.x()+x,top,p.z()+z),0));
             }
-        } else if(trunkType.equals("minecraft:bending_trunk_placer")) {
-            int d=HORIZONTAL[r.nextInt(4)],min=num(trunkConfig,"min_height_for_leaves",1,Integer.MAX_VALUE,1);
+        } else if(trunkPlan instanceof Bending bend) {
+            int d=HORIZONTAL[r.nextInt(4)],min=bend.minLeaves();
             Pos ground=p.move(0,-1,0);set(w,trunks,ground,soil.get(w,r,ground));
             Pos q=p;int y=p.y();
             for(int i=0;i<h;i++,y++) {
@@ -423,18 +361,20 @@ final class TreeDecoration {
                 Pos at=new Pos(q.x(),y,q.z());log(w,r,at,trunks,null);
                 if(i>=min)out.add(new Crown(at,0));
             }
-            int length=draw(trunkConfig,"bend_length",1,64,r);
+            int length=bend.bend().draw(r);
             for(int i=0;i<=length;i++) {
                 Pos at=new Pos(q.x(),y,q.z());log(w,r,at,trunks,null);out.add(new Crown(at,0));q=step(q,d,1);
             }
-        } else if(trunkType.equals("minecraft:upwards_branching_trunk_placer")) {
-            float chance=TreeDecorators.chance(trunkConfig,"place_branch_per_log_probability");
+        } else if(trunkPlan instanceof Upwards up) {
+            float chance=up.chance();
             for(int i=0;i<h;i++) {
                 Pos at=p.move(0,i,0);
                 if(log(w,r,at,trunks,null)&&i<h-1&&r.nextFloat()<chance) {
-                    int d=HORIZONTAL[r.nextInt(4)],len=draw(trunkConfig,"extra_branch_length",0,2147483647,r);
-                    int index=Math.max(0,len-draw(trunkConfig,"extra_branch_length",0,2147483647,r)-1);
-                    int left=draw(trunkConfig,"extra_branch_steps",1,2147483647,r),along=i;
+                    int d=HORIZONTAL[r.nextInt(4)],len=up.length().draw(r);
+                    int index=Math.max(0,len-up.length().draw(r)-1);
+                    // When the initial index already exceeds the trunk height, the
+                    // native branch walk performs no steps but retains this elevation.
+                    int left=up.steps().draw(r),along=i+index;
                     Pos q=at;
                     while(index<h&&left-->0) {
                         if(index>=1) {
@@ -448,27 +388,26 @@ final class TreeDecoration {
                 }
                 if(i==h-1)out.add(new Crown(at.move(0,1,0),0));
             }
-        } else if(trunkType.equals("minecraft:cherry_trunk_placer")) {
-            var range=SurfaceAssets.map(trunkConfig.get("branch_start_offset_from_top"));
-            int lo=SurfaceAssets.i(range.get("min_inclusive")),hi=SurfaceAssets.i(range.get("max_inclusive"));
+        } else if(trunkPlan instanceof CherryTrunk cherry) {
+            int lo=cherry.startMin(),hi=cherry.startMax();
             int first=Math.max(0,h-1+r.nextIntBetween(lo,hi)),second=Math.max(0,h-1+r.nextIntBetween(lo,hi-1));
             if(second>=first)second++;
-            int count=draw(trunkConfig,"branch_count",1,3,r);
+            int count=cherry.count().draw(r);
             int trunk=count==3?h:count>=2?Math.max(first,second)+1:first+1;
             for(int i=0;i<trunk;i++)log(w,r,p.move(0,i,0),trunks,null);
             if(count==3)out.add(new Crown(p.move(0,trunk,0),0));
             int d=HORIZONTAL[r.nextInt(4)];
-            out.add(cherryBranch(w,r,p,h,first,d,first<trunk-1,trunks));
-            if(count>=2)out.add(cherryBranch(w,r,p,h,second,opposite(d),second<trunk-1,trunks));
-        } else if(trunkType.equals("minecraft:poplar_trunk_placer")) {
-            int branch=h-draw(trunkConfig,"trunk_height_above_branches",0,8,r);
+            out.add(cherryBranch(cherry,w,r,p,h,first,d,first<trunk-1,trunks));
+            if(count>=2)out.add(cherryBranch(cherry,w,r,p,h,second,opposite(d),second<trunk-1,trunks));
+        } else if(trunkPlan instanceof PoplarTrunk poplar) {
+            int branch=h-poplar.above().draw(r);
             for(int i=0;i<h;i++) {
                 log(w,r,p.move(0,i,0),trunks,null);
                 var dirs=new ArrayList<>(List.of(0,1,2,3,4,5));
                 for(int j=dirs.size();j>1;j--)java.util.Collections.swap(dirs,j-1,r.nextInt(j));
                 dirs.removeIf(x->x<2);
                 if(i==branch-1) {
-                    int n=draw(trunkConfig,"branch_amount",1,4,r);
+                    int n=poplar.branches().draw(r);
                     for(int j=0;j<n;j++) {
                         int d=dirs.get(j);log(w,r,step(p.move(0,i,0),d,1),trunks,d<4?"z":"x");
                     }
@@ -478,10 +417,10 @@ final class TreeDecoration {
         }
         return out;
     }
-    private Crown cherryBranch(FeatureRegion w,WorldgenRandom r,Pos p,int h,int start,int d,boolean continues,Collection<Pos> logs) {
-        int end=h-1+draw(trunkConfig,"branch_end_offset_from_top",-16,16,r);
+    private Crown cherryBranch(CherryTrunk cherry,FeatureRegion w,WorldgenRandom r,Pos p,int h,int start,int d,boolean continues,Collection<Pos> logs) {
+        int end=h-1+cherry.end().draw(r);
         boolean away=continues||end<start;
-        int distance=draw(trunkConfig,"branch_horizontal_length",2,16,r)+(away?1:0);
+        int distance=cherry.horizontal().draw(r)+(away?1:0);
         Pos target=step(p.move(0,end,0),d,distance),q=p.move(0,start,0);
         String axis=d<4?"z":"x";
         for(int i=0;i<(away?2:1);i++){q=step(q,d,1);log(w,r,q,logs,axis);}
@@ -710,9 +649,7 @@ final class TreeDecoration {
     }
 
     private static int required(Map<?,?> raw,String key,int min,int max) {
-        int n=SurfaceAssets.i(raw.get(key));
-        if(n<min||n>max) throw new IllegalArgumentException(key+" outside tree codec range");
-        return n;
+        return TreePlacers.integer(raw,key,min,max);
     }
     private static String kind(Map<?,?> raw) { return ClimateRouter.qualified(SurfaceAssets.text(raw.get("type"))); }
 }
