@@ -38,6 +38,7 @@ public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
     private final List<RuntimePalette> biomeSections;
     private final Map<ChunkPos,FeatureRegion.Chunk> chunks=new HashMap<>();
     private int terrainNext,next;
+    private StructurePlacements.RingStages roomRings;
     private boolean closed;
 
     public static FreshFlatDecoration withoutStructures(ChunkPos center,long seed,NoiseTerrain.Level level,
@@ -100,6 +101,15 @@ public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
         return closed||terrainNext<terrainPlan.size()||next>=passes.size()?null:passes.get(next);
     }
 
+    /** The fixed-biome flat structure owner uses the same native ring search
+     * stages as noise, but keeps its original zero ring seed. */
+    public void stageCpuRings(){
+        if(starts==null)return;
+        if(closed||terrainNext!=0||next!=0||roomRings!=null)
+            throw new IllegalStateException("ring stages require an untouched flat cohort");
+        roomRings=starts.prepareStockRingStages();
+    }
+
     /** Read by the owning worker only; checking the terminal cursor is not a CPU job. */
     public boolean hasPendingStage(){return !closed&&next!=passes.size();}
 
@@ -107,6 +117,7 @@ public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
     public boolean advance() {
         if(!hasPendingStage()) return false;
         try {
+            if(roomRings!=null&&roomRings.pending()){roomRings.advance();return true;}
             if(terrainNext<terrainPlan.size()) {
                 chunks.put(terrainPlan.get(terrainNext++),new FeatureRegion.Chunk(settings.terrain(level,phase==null||phase.adjusted())));
                 return true;

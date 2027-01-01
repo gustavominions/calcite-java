@@ -1301,7 +1301,7 @@ final class WorldTimeFiles {
             this.kind=kind;this.source=source;this.captured=captured;this.encoded=encoded;
             this.parents=parents;this.prior=prior;this.stage=stage;this.lease=lease;this.witness=witness;
         }
-        // Complete the no-op/shape/identity selection for all three rows
+        // Complete the no-op/shape/identity selection for all selected rows
         // before any one of them creates or forces a temporary file.
         record Candidate(RetrySavedKind kind,Image source,CompoundTag captured,byte[] raw,
                 RandomSequenceParents parents,ExactRandomSequenceFile prior,RandomSequenceLease lease,

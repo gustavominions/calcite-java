@@ -52,6 +52,10 @@ public final class NativeFlatRingSeedTest {
                 eq(selected,Set.copyOf(owner.eligible().stream().map(StructurePlacements.Entry::name).toList()),"flat selected sets");
                 var entry=owner.concentricSets().getFirst();
                 eq("minecraft:strongholds",entry.name(),"flat ring set");
+                cohort.stageCpuRings();
+                for(int i=0;i<n;i++)check(cohort.hasPendingStage()&&cohort.nextDecoration()==null&&cohort.advance(),"missing staged ring "+i);
+                check(((Integer)field(cohort,"terrainNext"))==0,"ring search advanced terrain");
+                check(((Map<?,?>)field(owner,"ringLocations")).containsKey(entry.name()),"ring list not ready at last search");
                 var positions=owner.ringPositions(entry);
                 eq(expected,positions,"actual seed "+seed+" flat rings");count+=n;
                 if(prior!=null)eq(prior,positions,"flat ring seed independent of world seed");prior=positions;

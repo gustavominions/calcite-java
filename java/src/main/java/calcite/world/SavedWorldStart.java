@@ -5902,9 +5902,10 @@ public final class SavedWorldStart implements AutoCloseable {
         watches.retry=new OrdinarySavedDataRetry(WorldTimeFiles.RetrySavedKind.STOPWATCHES,SaveWriteUncertain.Part.STOPWATCHES);
     }
 
-    /** Existing ordinary online ready checkpoint. Only all three dirty,
-     * changed canonical existing saved-data files are grouped; the scalar
-     * owned retries remain the fallback for every incomplete/held cut. */
+    /** Existing ordinary online ready checkpoint. Group the complete
+     * selected set of two or three dirty, changed existing canonical files
+     * in the original order; scalar ownership remains the fallback for any
+     * inadmissible selected row and any pending generation. */
     public synchronized boolean checkpointOrdinaryAncillaryReady(StockFunctionSchedule schedule,
             StockRandomSequenceSave sequences,StockStopwatchSave watches,long now)throws IOException{
         active();requireKnownSave();requireNoStockSavedDataCheckpoint();
@@ -5916,9 +5917,11 @@ public final class SavedWorldStart implements AutoCloseable {
                 ||schedule.retry==null||watches.retry==null||ordinarySavedDataPending()!=null
                 ||stockClockSave!=null&&stockClockSave.inFlight!=null
                 ||stockEntityCheckpoint!=null||stockPoiCheckpoint!=null||stockTerrainCheckpoint!=null
-                ||!stagedStockRegions.isEmpty()||!awaitingStockRegionResults.isEmpty()
-                ||!schedule.events.dirty()||!sequences.accessed||!sequences.values.dirty()||!watches.watches.needsSave())
+                ||!stagedStockRegions.isEmpty()||!awaitingStockRegionResults.isEmpty())
             return false;
+        boolean scheduleDirty=schedule.events.dirty(),sequenceDirty=sequences.accessed&&sequences.values.dirty(),
+                watchDirty=watches.watches.needsSave();
+        if((scheduleDirty?1:0)+(sequenceDirty?1:0)+(watchDirty?1:0)<2)return false;
         synchronized(playerSessions){
             if(!playerSessions.isEmpty()||!pendingPlayerSaves.isEmpty()||!pendingReconnects.isEmpty()
                     ||!failedPlayerSessions.isEmpty()||!failedPlayerMigrations.isEmpty())return false;
@@ -5926,20 +5929,29 @@ public final class SavedWorldStart implements AutoCloseable {
         watches.check();schedule.retry.checkOwner();watches.retry.checkOwner();
         var journal=rescue;
         if(!journal.ordinaryReadySavedData())return false;
-        var scheduleCandidate=WorldTimeFiles.OrdinaryReadySavedData.capture(WorldTimeFiles.RetrySavedKind.SCHEDULE,
-                root,schedule.image,schedule.events.packed(),schedule.retry.lease(journal),schedule.retry.witness);
-        if(scheduleCandidate==null)return false;
-        var sequenceCandidate=WorldTimeFiles.OrdinaryReadySavedData.capture(WorldTimeFiles.RetrySavedKind.RANDOM_SEQUENCES,
-                root,sequences.image,sequences.values.packed(),sequences.retryLease(journal),sequences.reissueWitness);
-        if(sequenceCandidate==null)return false;
-        var watchCandidate=WorldTimeFiles.OrdinaryReadySavedData.capture(WorldTimeFiles.RetrySavedKind.STOPWATCHES,
-                root,watches.image,watches.watches.packed(),watches.retry.lease(journal),watches.retry.witness);
-        if(watchCandidate==null)return false;
+        // Complete candidate selection before creating a private stage.
+        // A clean unselected owner is not a row; a dirty selected no-op,
+        // unsupported source or held file still refuses the entire group.
+        var candidates=new ArrayList<WorldTimeFiles.OrdinaryReadySavedData.Candidate>(3);
+        if(scheduleDirty){
+            var candidate=WorldTimeFiles.OrdinaryReadySavedData.capture(WorldTimeFiles.RetrySavedKind.SCHEDULE,
+                    root,schedule.image,schedule.events.packed(),schedule.retry.lease(journal),schedule.retry.witness);
+            if(candidate==null)return false;candidates.add(candidate);
+        }
+        if(sequenceDirty){
+            var candidate=WorldTimeFiles.OrdinaryReadySavedData.capture(WorldTimeFiles.RetrySavedKind.RANDOM_SEQUENCES,
+                    root,sequences.image,sequences.values.packed(),sequences.retryLease(journal),sequences.reissueWitness);
+            if(candidate==null)return false;candidates.add(candidate);
+        }
+        if(watchDirty){
+            var candidate=WorldTimeFiles.OrdinaryReadySavedData.capture(WorldTimeFiles.RetrySavedKind.STOPWATCHES,
+                    root,watches.image,watches.watches.packed(),watches.retry.lease(journal),watches.retry.witness);
+            if(candidate==null)return false;candidates.add(candidate);
+        }
         var publication=new SavePublication();
         try(var ready=new OrdinaryAncillaryReadyCut()){
-            if(!ready.add(WorldTimeFiles.OrdinaryReadySavedData.prepare(scheduleCandidate))
-                    ||!ready.add(WorldTimeFiles.OrdinaryReadySavedData.prepare(sequenceCandidate))
-                    ||!ready.add(WorldTimeFiles.OrdinaryReadySavedData.prepare(watchCandidate)))return false;
+            for(var candidate:candidates)
+                if(!ready.add(WorldTimeFiles.OrdinaryReadySavedData.prepare(candidate)))return false;
             for(var row:ready.rows)row.verify();
             // Failed append can already have committed. Do not proceed to
             // a scalar append or release the held source on uncertainty.

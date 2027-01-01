@@ -71,6 +71,15 @@ final class LiveDecorationJobs {
 
     CompletableFuture<Map<ChunkPos,FreshStockDecoration.Column>> advance(StockWorldGeneration.Cohort cohort,
             AtomicBoolean permit,GenerationCpuRoom freshFinishRoom) {
+        if(permit.get()&&freshFinishRoom!=null){
+            if(cohort instanceof FreshStockDecoration stock)stock.stageCpuRings();
+            else if(cohort instanceof FreshFlatDecoration flat)flat.stageCpuRings();
+        }
+        return advanceStages(cohort,permit,freshFinishRoom);
+    }
+
+    private CompletableFuture<Map<ChunkPos,FreshStockDecoration.Column>> advanceStages(StockWorldGeneration.Cohort cohort,
+            AtomicBoolean permit,GenerationCpuRoom freshFinishRoom) {
         while(permit.get()){
             // On this path Finish follows take(). A terminal false probe would wait
             // once for no work and overwrite the worker's last real stage duration.
@@ -83,7 +92,7 @@ final class LiveDecorationJobs {
             if(pass!=null){
                 var wait=claim(pass);
                 // Return this worker to the pool; run the same stage after the owners return.
-                if(wait!=null)return wait.thenComposeAsync(unused->advance(cohort,permit,freshFinishRoom),workers);
+                if(wait!=null)return wait.thenComposeAsync(unused->advanceStages(cohort,permit,freshFinishRoom),workers);
             }
             boolean more,ran=false;
             long began=0;

@@ -93,6 +93,9 @@ public final class NativeStockHorizontalBiomeTest {
         eq(before,leaf(r,ids(s)),"refusal leaf");eq(old.nextLong(),seed.nextLong(),"refusal RNG");
         System.out.println("native horizontal reservoir: "+handled+" exact stock planes, "+scalarNative+" native-handled scalar fallbacks, "+declined+" native declines, "+follow+" next-RNG/last/follow receipts plus unchanged stock refusals");
     }
+    private static Object ringField(Object owner,String name)throws Exception{
+        var field=owner.getClass().getDeclaredField(name);field.setAccessible(true);return field.get(owner);
+    }
     private static void rings(Path assets)throws Exception{
         byte[] nativeRaw;
         try(var in=new GZIPInputStream(Objects.requireNonNull(NativeStockHorizontalBiomeTest.class.getResourceAsStream("native-stock-horizontal-rings.bin.gz")))){nativeRaw=in.readAllBytes();}
@@ -100,6 +103,7 @@ public final class NativeStockHorizontalBiomeTest {
         var bundle=VerifiedVanillaBundle.open(assets.resolve("server-26.4.1.jar"));
         var structures=StructureAssets.open(assets.resolve("structures.json.gz"),bundle);
         var surfaces=SurfaceAssets.open(assets.resolve("surface.json.gz"));var pools=JigsawPools.openStock(bundle);
+        var templates=StockStructureTemplates.open(bundle);var carvers=CarverAssets.open(assets.resolve("carvers.json.gz"));
         var root=Files.createTempDirectory("stock-horizontal-rings");
         int count=0,pieces=0;
         try{
@@ -113,12 +117,26 @@ public final class NativeStockHorizontalBiomeTest {
                 byte[] raw=new byte[buffer.getInt()];buffer.get(raw);
                 var nativeStart=(CompoundTag)NbtCodec.readNamed(raw,NbtCodec.DEFAULT_LIMITS).tag();
                 var at=positions.getFirst();
+                // Actual ordinary stock noise cohort, scalar resolver, Ring jobs
+                // before any terrain. Compare its entire completed cache to the
+                // independent native witness and its eventual physical start.
+                var cohort=FreshStockDecoration.withStructures(at,preset,42,new NoiseTerrain.Level(-64,384),source,
+                        surfaces,carvers,assets.resolve("features.gz"),structures,pools,templates);
+                cohort.stageCpuRings();
+                for(int i=0;i<n;i++)check(cohort.hasPendingStage()&&cohort.nextDecoration()==null&&cohort.advance(),"missing ring stage "+i);
+                eq(0,cohort.generatedTerrainSteps(),"ring search must not advance terrain");
+                var stagedStarts=(StructureStarts)ringField(ringField(cohort,"structureCheck"),"starts");
+                var stagedPlacements=(StructurePlacements)ringField(stagedStarts,"placement");
+                check(((Map<?,?>)ringField(stagedPlacements,"ringLocations")).containsKey(entry.name()),"missing completed staged rings");
+                eq(positions,stagedPlacements.ringPositions(stagedPlacements.concentricSets().getFirst()),preset+" staged native rings");
+                var staged=stagedStarts.startsAt(at.x(),at.z()).stream().filter(v->v.id().equals("minecraft:stronghold")).findFirst().orElseThrow();
+                eq(nativeStart,staged.tag(),preset+" staged native structure start");
                 var starts=new StructureStarts(surfaces,structures,placements,42,preset,new NoiseTerrain.Level(-64,384),source,pools)
                         .startsAt(at.x(),at.z());
                 var start=starts.stream().filter(v->v.id().equals("minecraft:stronghold")).findFirst().orElseThrow();
                 eq(nativeStart,start.tag(),preset+" actual native structure start");
                 pieces+=start.pieces().size();
-                var tag=new CompoundTag(Map.of("starts",StructureStarts.keyedTags(List.of(start)),"References",new CompoundTag(Map.of())));
+                var tag=new CompoundTag(Map.of("starts",StructureStarts.keyedTags(List.of(staged)),"References",new CompoundTag(Map.of())));
                 var doc=ChunkNbtDocument.createStructureStarts(at,-4,24,tag);
                 Path folder=Files.createDirectory(root.resolve(preset));
                 try(var file=AnvilRegionFile.open(folder,at.regionX(),at.regionZ(),true)){doc.writeTo(file,AnvilCompression.DEFLATE,1);}

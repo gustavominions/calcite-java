@@ -69,6 +69,8 @@ final class StructureStarts {
     private boolean nativeBlockSpreads;
     private final StructureChunkBits referenceWindows=new StructureChunkBits();
 
+    StructurePlacements.RingStages prepareStockRingStages(){return placement.prepareStockRingStages();}
+
     StructureStarts(SurfaceAssets surfaces,StructureAssets assets,StructurePlacements placement,long seed,String settings,
                     NoiseTerrain.Level level,ClimateBiomeSource source) {
         this(surfaces,assets,placement,seed,settings,level,source,null);

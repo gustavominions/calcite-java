@@ -80,6 +80,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     // saved/provider/shared input is acquired.
     private java.util.Set<ChunkPos> stockBiomeBlockJobs=Set.of();
     private int stockBiomeBlockSteps;
+    private StructurePlacements.RingStages roomRings;
     private final Map<ChunkPos,ChunkNbtDocument> saved;
     private final boolean savedTerrain, savedRetroDecorated;
     private final java.util.Set<ChunkPos> lateInputs, retainedDecoratedInputs, ordinaryFullInputs;
@@ -518,6 +519,15 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 ||savedRetroDecorated&&center.equals(pos));
     }
 
+    /** Split only the actual fresh stock ring owner before its first terrain job.
+     * No other generator, legacy completion or comparison lane is changed. */
+    public void stageCpuRings(){
+        if(!narrowFreshBodies||!placesStructures())return;
+        if(failed||taken||terrainNext!=0||decorationNext!=0||roomRings!=null)
+            throw new IllegalStateException("ring stages require an untouched cohort");
+        roomRings=structureCheck.prepareStockRingStages();
+    }
+
     /** Read by the owning worker only; a retained pass is still a real cursor step. */
     public boolean hasPendingStage(){
         return !failed&&!taken&&(terrainNext<terrainPlan.size()||decorationNext<decorationPlan.size());
@@ -527,6 +537,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     public boolean advance() {
         if(failed||taken) return false;
         try {
+            if(roomRings!=null&&roomRings.pending()){roomRings.advance();return true;}
             if(terrainNext<terrainPlan.size()) {
                 var pos=terrainPlan.get(terrainNext);
                 if(!positiveGap&&structureCheck!=null&&templates==null&&structureCheck.hasStructureInfluence(pos))

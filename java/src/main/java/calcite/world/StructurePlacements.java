@@ -191,26 +191,65 @@ public final class StructurePlacements {
         };
     }
 
-    private List<ChunkPos> rings(Concentric placement) {
-        var result=new ArrayList<ChunkPos>();
-        var rng=new WorldgenRandom.Legacy(ringSeed);
-        double angle=rng.nextDouble()*Math.PI*2.0;
-        int circle=0,slot=0,spread=placement.spread;
-        for(int i=0;i<placement.count;i++) {
+    /** Native searches_of + ring_search. One cursor retains the existing ordered
+     * search draws, resolver's last leaf, and the original ring/world seed split. */
+    private final class RingCursor {
+        private final Concentric placement;
+        private final ArrayList<ChunkPos> result=new ArrayList<>();
+        private final WorldgenRandom.Legacy rng=new WorldgenRandom.Legacy(ringSeed);
+        private double angle=rng.nextDouble()*Math.PI*2.0;
+        private int circle,slot,spread;
+        private RingCursor(Concentric placement){this.placement=placement;spread=placement.spread;}
+        boolean pending(){return result.size()<placement.count;}
+        void search(){
+            int i=result.size();
+            if(!pending())throw new IllegalStateException("ring search exhausted");
             int distance=placement.distance;
             double radius=(4*distance+distance*circle*6)+(rng.nextDouble()-.5)*(distance*2.5);
             int x=(int)Math.round(Math.cos(angle)*radius),z=(int)Math.round(Math.sin(angle)*radius);
             var search=rng.fork();
             result.add(preferred(x,z,placement.preferred,search));
             angle+=Math.PI*2.0/spread;
-            if(++slot==spread) {
-                circle++; slot=0;
+            if(++slot==spread){
+                circle++;slot=0;
                 spread+=2*spread/(circle+1);
                 spread=Math.min(spread,placement.count-i);
                 angle+=rng.nextDouble()*Math.PI*2.0;
             }
         }
-        return List.copyOf(result);
+        List<ChunkPos> complete(){
+            if(pending())throw new IllegalStateException("unfinished ring search list");
+            return List.copyOf(result);
+        }
+    }
+
+    private List<ChunkPos> rings(Concentric placement){
+        var cursor=new RingCursor(placement);
+        while(cursor.pending())cursor.search();
+        return cursor.complete();
+    }
+
+    /** A single existing fresh stock cohort owns these searches. No starts
+     * or partial ring list is installed; all consumers see the completed cache. */
+    final class RingStages {
+        private final Entry entry;
+        private final RingCursor cursor;
+        private RingStages(Entry entry,Concentric placement){this.entry=entry;cursor=new RingCursor(placement);}
+        boolean pending(){return cursor.pending();}
+        void advance(){
+            cursor.search();
+            if(!cursor.pending()&&ringLocations.putIfAbsent(entry.name,cursor.complete())!=null)
+                throw new IllegalStateException("staged ring list already owned");
+        }
+    }
+
+    RingStages prepareStockRingStages(){
+        var sets=concentricSets();
+        if(sets.size()!=1)return null;
+        var entry=sets.getFirst();
+        if(!entry.name.equals("minecraft:strongholds")||!(entry.placement instanceof Concentric ring)
+                ||ring.count!=128||ringLocations.containsKey(entry.name))return null;
+        return new RingStages(entry,ring);
     }
 
     private ChunkPos preferred(int x,int z,Set<String> choices,WorldgenRandom.Legacy random) {

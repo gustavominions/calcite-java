@@ -64,6 +64,10 @@ public final class FreshWorldTerrain {
                 seed,settings,level,source,pools);
     }
 
+    StructurePlacements.RingStages prepareStockRingStages(){
+        return freshStructureOwner&&starts!=null?starts.prepareStockRingStages():null;
+    }
+
     /** Generate starts and references before applying their density contribution to the surface and carvers. */
     public Column generate(ChunkPos position) {
         requireBounds(position);

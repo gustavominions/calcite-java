@@ -161,21 +161,21 @@ final class StockWorldRescue implements AutoCloseable {
         return rotation.ordinaryReadySavedData();
     }
 
-    /** Only the three existing fixed typed ordinary Save.Data images, in
-     * the current Java checkpoint order. All actual forced private stage
+    /** Only a two- or three-row ordered subset of the three existing fixed
+     * typed ordinary Save.Data images. All actual forced private stage
      * bytes are checked before one complete durable named receipt. */
     synchronized void ordinaryReadySavedData(List<WorldTimeFiles.OrdinaryReadySavedData> rows)throws IOException{
         var expected=List.of(WorldTimeFiles.RetrySavedKind.SCHEDULE,WorldTimeFiles.RetrySavedKind.RANDOM_SEQUENCES,
                 WorldTimeFiles.RetrySavedKind.STOPWATCHES);
-        if(rows.size()!=expected.size()||!ordinaryReadySavedData())
+        if(rows.size()<2||rows.size()>expected.size()||!ordinaryReadySavedData())
             throw new IOException("ordinary ready saved-data journal owner changed");
-        var entries=new ArrayList<RescueJournalRotation.Entry>(3);
-        for(int i=0;i<expected.size();i++){
-            var row=rows.get(i);var kind=expected.get(i);var key=kind.key();var stage=row.intent();
-            if(row.kind()!=kind||!stage.target().equals(world.resolve(key))||stage.temporary().equals(stage.target())
+        var entries=new ArrayList<RescueJournalRotation.Entry>(rows.size());int last=-1;
+        for(var row:rows){
+            var kind=row.kind();int selected=expected.indexOf(kind);var key=kind.key();var stage=row.intent();
+            if(selected<=last||!stage.target().equals(world.resolve(key))||stage.temporary().equals(stage.target())
                     ||!stage.temporary().getParent().equals(stage.target().getParent()))
                 throw new IOException("ordinary ready saved-data physical target differs");
-            row.verify();byte[] actual;
+            last=selected;row.verify();byte[] actual;
             try(var input=Files.newInputStream(stage.temporary(),NOFOLLOW_LINKS)){
                 actual=AnvilCompression.readBounded(input,256*1024);
             }

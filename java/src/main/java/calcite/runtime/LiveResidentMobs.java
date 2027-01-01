@@ -1226,13 +1226,36 @@ final class LiveResidentMobs {
             "NoAI","NoGravity","PersistenceRequired","OnGround","Silent","variant","sound_variant","Type","Color","Sheared",
             "Age","ForcedAge","InLove","AgeLocked","DeathTime","HurtTime","Fire","Invulnerable","fall_distance",
             "current_impulse_context_reset_grace_time","Air","PortalCooldown","EggLayTime","IsChickenJockey");
+    /** Existing ordinary adult cooldown is a late age step, not a
+     * distinct skeleton/dimension/selector lifetime. Keep the restored
+     * closed stock cooldown in the same headless grounded body stream,
+     * including the expiry turn and subsequent uninterrupted movement. */
+    private boolean ordinaryFarmAdultClock(Mob m){
+        if(m.growth==null)return false;
+        var saved=m.original.children();
+        if(!(saved.get("Age") instanceof IntTag age)||age.value()<=0)
+            return m.growth.age()==0;
+        var state=m.growth.saved();
+        // Positive saved age is the existing ordinary breeding cooldown.
+        // It grants neither a new Breed/Tempt authority nor an extension
+        // to player-facing, terrain-changing or novel movement owners.
+        return age.value()<=6000&&state.age()>=0&&state.age()<=age.value()
+                &&state.forcedAge()==0&&state.inLove()==0&&state.loveCause()==null
+                &&savedAmbientDefault(saved.get("ForcedAge"),new IntTag(0))
+                &&savedAmbientDefault(saved.get("InLove"),new IntTag(0))&&!saved.containsKey("LoveCause")
+                &&m.ground&&!m.noGravity&&m.fallDistance==0&&m.equipment.isEmpty()
+                &&plainLifecycle(saved)&&!m.farmTempt&&m.farmLookRoster==null
+                &&players.isEmpty()&&nearbyPlayers.isEmpty()&&naturalPlayers.isEmpty()
+                &&world.headlessFrameAudienceFree()
+                &&(!m.name.equals("minecraft:sheep")||!world.mobGriefing());
+    }
     private boolean canonicalChickenTravel(Mob m){
         var fields=m.original.children();
         return m.name.equals("minecraft:chicken")&&m.appearance!=null&&m.appearance.sound().equals("minecraft:classic")
                 &&(!fields.containsKey("sound_variant")||fields.get("sound_variant") instanceof StringTag
                 &&m.appearance.sound().equals(Appearance.key(fields.get("sound_variant"),"")))
                 &&stockEggVariant(m)&&m.persistent()&&!m.noAi()&&!m.baby()&&!m.jockey&&m.eggTime>1
-                &&m.growth!=null&&m.growth.age()==0&&!m.growth.locked()&&m.growth.inLove()==0
+                &&m.growth!=null&&ordinaryFarmAdultClock(m)&&!m.growth.locked()&&m.growth.inLove()==0
                 &&m.growth.forcedAgeTimer()==0&&m.growth.lockParticleTicks()==0
                 &&m.health==m.type.health()&&m.hurtTime==0&&m.damageCooldown==0&&m.death==0&&m.fireTicks==0
                 &&m.air==300&&m.frozenTicks==0&&m.impulse==null&&m.lastLivingAttacker==null&&m.lastPlayer==null
@@ -1348,7 +1371,7 @@ final class LiveResidentMobs {
                 ||!Set.of("red","brown").contains(type.value())))return false;
         return !fields.containsKey("Saddle")&&!fields.containsKey("saddle")&&!fields.containsKey("saddle_item")
                 &&m.persistent()&&!m.noAi()&&m.followRange==16
-                &&m.growth!=null&&m.growth.age()==0&&!m.growth.locked()&&(allowLove||m.growth.inLove()==0)
+                &&m.growth!=null&&(allowLove?m.growth.age()==0:ordinaryFarmAdultClock(m))&&!m.growth.locked()&&(allowLove||m.growth.inLove()==0)
                 &&m.growth.forcedAgeTimer()==0&&m.growth.lockParticleTicks()==0
                 &&m.health==m.type.health()&&m.hurtTime==0&&m.damageCooldown==0&&m.death==0&&m.fireTicks==0
                 &&m.air==300&&m.frozenTicks==0&&m.impulse==null&&m.lastLivingAttacker==null&&m.lastPlayer==null
@@ -1912,6 +1935,10 @@ final class LiveResidentMobs {
             }
             if(m.chickenTravel!=null){
                 if(tickNativeChickenTravel(m,from,owner,gameTime)){
+                    // Its existing movement owner already decrements the
+                    // ordinary egg clock; run only the independent late
+                    // cooldown age owner, never a second chicken egg tick.
+                    if(m.growth.age()>0)tickAnimalGrowth(m,activate);
                     world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
                 }
                 m.chickenTravel=null;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
