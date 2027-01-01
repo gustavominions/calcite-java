@@ -142,20 +142,38 @@ public final class NativeStockStructuredCohortTest {
         var nativeRoot=ChunkNbtDocument.read(nativeFull).tag();var actualRoot=actual.document().tag();
         check(nativeRoot.equals(actualRoot)&&nativeFull.length==actual.document().bytes().length,"native structured FULL values changed");
         var order=new TreeSet<String>();orderDifferences(nativeRoot,actualRoot,"",order);
-        check(Set.of("","/structures","/Heightmaps").containsAll(order),"new native FULL ordering difference "+order);
+        check(order.isEmpty()&&Arrays.equals(nativeFull,actual.document().bytes()),"native structured FULL byte order differs "+order);
+        check(center.nativeStructuredFullOrder(),"actual generated structured provenance");
+        // A caller-reconstructed column with the same data is not an
+        // issued fresh structured serializer receipt. Its earlier raw
+        // representation and packet are intentionally unchanged.
+        var rebuilt=new LinkedHashMap<>(columns);
+        rebuilt.put(AT,new FreshStockDecoration.Column(center.terrain(),center.ticks(),center.structures(),
+                center.blockEntities(),center.entities(),center.pois()));
+        check(!rebuilt.get(AT).nativeStructuredFullOrder(),"reconstructed column acquired provenance");
+        var historical=FreshStockLighting.finish(AT,rebuilt,true,SavedChunkTicks.WORLDGEN,0);
+        check(hash(historical.document().bytes()).equals("07f965a631a179be3af82df7010b6017a3fe11343cf2843a00101e8480016a09")
+                &&historical.document().tag().equals(actualRoot)&&Arrays.equals(nativePacket,historical.full().packet().encode()),
+                "nonordinary reconstructed FULL changed");
         check(Arrays.equals(nativePacket,actual.full().packet().encode()),"native light/packet changed");
+        var storage=FreshStockLighting.finishStorage(AT,columns,true,SavedChunkTicks.WORLDGEN,0,GeneratedBlockRegistry.stock());
+        var storageWithoutOrder=FreshStockLighting.finishStorage(AT,rebuilt,true,SavedChunkTicks.WORLDGEN,0,GeneratedBlockRegistry.stock());
+        check(Arrays.equals(storage.document().bytes(),storageWithoutOrder.document().bytes()),"separate storage owner changed");
         check(actual.entities().isEmpty()&&actual.pois().isEmpty()&&center.blockEntities().isEmpty(),"unexpected sidecars");
         var generic=(FreshStockDecoration)src.begin(AT);while(generic.advance()){}
-        var old=FreshStockLighting.finish(AT,generic.take().orElseThrow(),true,SavedChunkTicks.WORLDGEN,0);
-        check(Arrays.equals(old.document().bytes(),actual.document().bytes())&&Arrays.equals(old.full().packet().encode(),nativePacket),
+        var priorColumns=generic.take().orElseThrow();
+        check(priorColumns.get(AT).nativeStructuredFullOrder(),"ordinary generic stock provenance absent");
+        var old=FreshStockLighting.finish(AT,priorColumns,true,SavedChunkTicks.WORLDGEN,0);
+        check(Arrays.equals(old.document().bytes(),nativeFull)&&Arrays.equals(old.full().packet().encode(),nativePacket),
                 "prior ordinary structured FULL/packet changed");
         Path disk=Files.createTempDirectory("native-structured-cold-");
         try{
             cold(AT,actual.document().bytes(),Files.createDirectory(disk.resolve("actual")));
             cold(AT,nativeFull,Files.createDirectory(disk.resolve("native")));
         }finally{try(var walk=Files.walk(disk)){for(var f:walk.sorted(Comparator.reverseOrder()).toList())Files.delete(f);}}
-        System.out.printf("native structured 417 planned / %d real jobs, 72 real STARTS / %d exact rows / %d positives / %d pieces, %d biome blocks / %d retained rows verified, 225 TERRAIN, 94 DECORATE, native semantic FULL %d and exact packet %d, old raw exact, two cold physical rows; fixed/far/replay fallback%n",
+        System.out.printf("native structured 417 planned / %d real jobs, 72 real STARTS / %d exact rows / %d positives / %d pieces, %d biome blocks / %d retained rows verified, 225 TERRAIN, 94 DECORATE, native raw FULL %d and exact packet %d, generic raw native exact, reconstructed historical raw exact, two cold physical rows; fixed/far/replay fallback%n",
                 steps,startRows,positive,pieces,biomeBlocks,retainedRows,nativeFull.length,nativePacket.length);
-        System.out.println("existing native FULL key-order differences only: "+order+"; current Java raw "+hash(actual.document().bytes()));
+        System.out.println("zero native FULL key-order differences; native/Java raw "+hash(actual.document().bytes())
+                +"; historical reconstructed "+hash(historical.document().bytes()));
     }
 }

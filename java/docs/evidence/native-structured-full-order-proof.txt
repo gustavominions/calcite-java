@@ -1,0 +1,15 @@
+mineshaft-proof.log
+native structured 417 planned / 416 real jobs, 72 real STARTS / 1152 exact rows / 6 positives / 801 pieces, 25 biome blocks / 289 retained rows verified, 225 TERRAIN, 94 DECORATE, native raw FULL 94442 and exact packet 57886, generic raw native exact, reconstructed historical raw exact, two cold physical rows; fixed/far/replay fallback
+zero native FULL key-order differences; native/Java raw dce0e38f5f294c910828ff87528b5038fda170179e320123666752dfdc24b439; historical reconstructed 07f965a631a179be3af82df7010b6017a3fe11343cf2843a00101e8480016a09
+
+stronghold-proof.log
+native ring overlap 410 planned / 409 real jobs, one actual RING, 64 real STARTS / 1024 exact rows / 12 positives / 777 pieces, 25 biome blocks / 289 retained rows verified, 225 TERRAIN, 94 DECORATE, native raw FULL 59197 and exact packet 46438, generic raw native exact, reconstructed historical raw exact, two cold physical rows; fixed/far/replay fallback and 127 unrelated rings unresolved
+zero native FULL key-order differences; native/Java raw fe827eafd93ab1f8278f8f9272eca4edf6b51f5e42d8c3b9ef01b04f51bea22f; historical reconstructed 1ab147f29925af263d0388a8ac9167a470a7a68151456dc759eccb0d8cd2ad0b
+
+unstructured-A.log
+A fresh JVM Map.of control [starts, References]; native unlit 47684 exact, lit 62144 8f7c813486204ce407d7065ac4b5a6caf7dba818a5cd86c25df894932ef222e0, packet 52770 48233205dd9ce4bb17dfd3c50cc25b9995e17618b121ed051c7dbaaf709c9013, cold exact
+
+unstructured-B.log
+B fresh JVM Map.of control [References, starts]; native unlit 47684 exact, lit 62144 8f7c813486204ce407d7065ac4b5a6caf7dba818a5cd86c25df894932ef222e0, packet 52770 48233205dd9ce4bb17dfd3c50cc25b9995e17618b121ed051c7dbaaf709c9013, cold exact
+
+Unstructured A/B raw FULL and packet cmp passed.

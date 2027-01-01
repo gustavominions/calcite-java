@@ -85,3 +85,12 @@ belongs to the actual container lifecycle, not a replacement worldgen roll.
 Current Linux component evidence does not establish native Windows/GPU,
 official-client, dynamic provider or whole-server parity. The upstream
 revision pin remains unchanged.
+
+Subsequent structured FULL serialization validation closed those three
+compound-order differences for provenance-bound fresh canonical structured
+columns. The two actual native mineshaft and ring-overlap FULLs and packets
+are byte-identical, including physical cold reopens; existing historical
+reconstructed and unstructured controls remain unchanged. See
+[JAVA-NATIVE-STRUCTURED-FULL-ORDER](../JAVA-NATIVE-STRUCTURED-FULL-ORDER.md).
+The broader dynamic provider/world and live split-owner dependencies above
+remain open.

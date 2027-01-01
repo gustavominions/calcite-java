@@ -1,5 +1,9 @@
 # Native ordinary structured STARTS ring dependency
 
+The earlier semantic FULL and three historical ordering differences
+recorded below are now closed for actual ordinary fresh structured
+FULL by [the provenance-bound exact writer](JAVA-NATIVE-STRUCTURED-FULL-ORDER.md).
+
 The existing canonical fresh-stock structured cohort now plans
 actual native ring waits, only inside the already admitted
 mathematical 4×4 STARTS owner. This follows

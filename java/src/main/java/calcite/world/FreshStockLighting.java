@@ -427,6 +427,11 @@ public final class FreshStockLighting {
     private static ChunkNbtDocument save(FreshStockDecoration.Column column,SettledLight light,
                                          SavedChunkTicks ticks,long gameTime,GeneratedBlockRegistry registry,boolean keepNoiseBiomes) {
         var terrain=column.terrain();var world=terrain.column();var pos=terrain.position();
+        // Native ChunkData metadata order for actual ordinary generated
+        // canonical structured FULL. Retained, managed, provider or other
+        // caller-created columns keep their previous serialization owner.
+        boolean nativeOrder=column.nativeStructuredFullOrder()&&light!=null
+                &&registry==GeneratedBlockRegistry.stock()&&!keepNoiseBiomes;
         var sections=new ArrayList<Tag>();
         int bottom=world.minY()>>4;
         for(int y=bottom-1;y<=bottom+world.sectionCount();y++){
@@ -440,7 +445,10 @@ public final class FreshStockLighting {
             }
         }
         var heights=new LinkedHashMap<String,Tag>();
-        for(var kind:List.of(WorldChunk.Heightmap.WORLD_SURFACE,WorldChunk.Heightmap.OCEAN_FLOOR,
+        // Native write_metadata_before_sections, not enum declaration order.
+        for(var kind:nativeOrder?List.of(WorldChunk.Heightmap.OCEAN_FLOOR,WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES,
+                WorldChunk.Heightmap.MOTION_BLOCKING,WorldChunk.Heightmap.WORLD_SURFACE)
+                :List.of(WorldChunk.Heightmap.WORLD_SURFACE,WorldChunk.Heightmap.OCEAN_FLOOR,
                 WorldChunk.Heightmap.MOTION_BLOCKING,WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES))
             heights.put(kind.name(),new LongArrayTag(world.heightWords(kind)));
         var post=new ArrayList<Tag>();
@@ -450,7 +458,17 @@ public final class FreshStockLighting {
             post.add(new ListTag(values.isEmpty()?0:2,values));
         }
         var fields=new LinkedHashMap<String,Tag>(ChunkNbtDocument.createFull(pos,bottom).tag().children());
-        fields.put("structures",column.structures());
+        if(nativeOrder){
+            // Native structures_tag constructs a JavaHashMap with exactly
+            // these two keys. Preserve its References→starts serialized
+            // order, without reconstructing either nested compound.
+            var original=column.structures().children();
+            if(original.size()!=2||!(original.get("References") instanceof CompoundTag)||!(original.get("starts") instanceof CompoundTag))
+                throw new IllegalStateException("unexpected generated structured FULL metadata");
+            var structures=new LinkedHashMap<String,Tag>();
+            structures.put("References",original.get("References"));structures.put("starts",original.get("starts"));
+            fields.put("structures",new CompoundTag(structures));
+        }else fields.put("structures",column.structures());
         fields.put("block_entities",new ListTag(column.blockEntities().isEmpty()?0:10,
                 new ArrayList<Tag>(column.blockEntities())));
         fields.put("Heightmaps",new CompoundTag(heights));
@@ -458,6 +476,17 @@ public final class FreshStockLighting {
         fields.put("PostProcessing",new ListTag(9,post));
         if(light!=null)fields.put("isLightOn",new ByteTag((byte)1));
         fields.putAll(ticks.pack(gameTime,column.ticks()).children());
+        if(nativeOrder){
+            // Native write_metadata_after_sections writes isLightOn
+            // before block_ticks/PostProcessing/DataVersion/fluid_ticks/status.
+            var ordered=new LinkedHashMap<String,Tag>();
+            for(var entry:fields.entrySet()){
+                if(entry.getKey().equals("isLightOn"))continue;
+                ordered.put(entry.getKey(),entry.getValue());
+                if(entry.getKey().equals("sections"))ordered.put("isLightOn",fields.get("isLightOn"));
+            }
+            fields=ordered;
+        }
         return ChunkNbtDocument.createFull(pos,bottom).withTag(new CompoundTag(fields));
     }
 }

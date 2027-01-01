@@ -1,5 +1,9 @@
 # Ordinary fresh structured stock scheduler
 
+The earlier semantic FULL and three historical ordering differences
+recorded below are now closed for actual ordinary fresh structured
+FULL by [the provenance-bound exact writer](JAVA-NATIVE-STRUCTURED-FULL-ORDER.md).
+
 This records the original independent cut. The subsequent
 [bounded actual overlapping ring owner](JAVA-NATIVE-STOCK-RING-OVERLAP.md)
 adds the native STARTS wait only when the same existing stock

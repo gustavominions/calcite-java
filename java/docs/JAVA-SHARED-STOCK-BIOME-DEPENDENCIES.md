@@ -77,3 +77,73 @@ CALCITE_TEST_PLAY_ASSETS pinned stock bundle. Logs in
 evidence/shared-stock-biome-dependencies-proof.txt. No timing,
 default promotion, native cross-worker ordering or full mutable
 global scheduler parity claim.
+
+## Isolated two-worker cost comparison (5143964)
+
+Same real structured fixture, seed 42, centers `(4,0),(5,0)`, two
+actual admitted workers, two native Finish stages and two physical
+cold Anvil reads. A disables the comparison property, B enables it.
+Each fresh JVM computes both generic raw reference bodies once before
+any measured trial. Timing starts at the first actual `advance`, and
+ends after both completed physical FULL publications, cold reads and
+receipt retirement. Exact raw packet encoding/comparison against the
+reference and native witness occurs outside the measured window. The
+existing real overlapping stage meter/worker counts remain enabled
+in both routes. Process CPU includes both workers and JVM overhead;
+allocation is the JDK's cumulative approximate **all Java-thread**
+allocated bytes delta, not main-thread allocation or retained RSS.
+
+AMD EPYC 9V74 VM, fixed affinity CPUs 7 and 8, Debian OpenJDK
+21.0.13.1+2-1-deb13u1, `-ea -Xms768m -Xmx2048m
+-XX:ActiveProcessorCount=2`. Six independent fresh interleaved forks
+`ABBAAB`, 2 warm + 3 measured per fork. One isolated run only, no JFR
+or flag search. All timings are seconds per **two-column** workload;
+allocation uses decimal GB. Pooled p95 is nearest rank over nine
+measured trials per lane (thus the maximum); fork-median pairs are
+also shown instead of treating a pooled median as a consistent win.
+
+| Metric | A off | B on | B relative |
+|---|---:|---:|---:|
+| Pooled wall p50 | 4.799144 | 4.781529 | -0.37% |
+| Pooled wall p95 | 5.162497 | 5.049346 | -2.19% |
+| Pooled process CPU p50 | 9.220 | 8.930 | -3.15% |
+| Pooled process CPU p95 | 9.860 | 9.510 | -3.55% |
+| Pooled allocation p50 | 2.782957 | 2.743256 | -1.43% |
+| Pooled allocation p95 | 2.794242 | 2.743813 | -1.80% |
+| Median of fork wall medians | 4.682594 | 4.896400 | +4.57% |
+| Median of fork CPU medians | 8.940 | 9.150 | +2.35% |
+
+| Adjacent interleaved pair | Wall A | Wall B | Process CPU A | Process CPU B | B wall | B CPU |
+|---|---:|---:|---:|---:|---:|---:|
+| 1A/2B | 4.682594 | 4.896400 | 8.940 | 9.150 | +4.57% | +2.35% |
+| 4A/3B | 4.555709 | 4.580331 | 8.790 | 8.890 | +0.54% | +1.14% |
+| 5A/6B | 5.062098 | 4.975250 | 9.570 | 9.290 | -1.72% | -2.93% |
+
+All 30 warm/measured trials pass the 1,088 real generation stage +
+two Finish checks; 60 raw prior FULL/packet/sidecar comparisons and
+60 physical cold records exact, native center A semantic FULL and
+raw packet exact on each trial. B always uses 25 producers, 22 shared
+reuses, three different semantic-leaf fallbacks, three direct cases;
+all leases, entries, references and in-flight dependencies zero at
+retirement. Java raw FULL NBT bytes for A and B are unchanged versus
+the generic reference, and native A packet is byte-exact, while the
+native FULL compound tag is semantically equal (the stored raw native
+order is different). Every fork retained the same Java raw body and
+packet bytes (full SHA-256 in the evidence). No extra source demand or
+ticket appears.
+
+Allocation is modestly better in every adjacent pair, but wall and
+CPU are favorable in only one of three pairs. **Keep the shared lane
+optional/default false.** No robust meaningful elapsed improvement,
+whole-server, native cross-worker ordering or Calx-versus-Java timing
+claim. The cost of repeating some pure biome work is not yet shown to
+exceed the synchronization, palette copies and scheduling variance in
+this full workload.
+
+Reproduce with assertions, compiled current production+test classes
+and the same hash-verified official stock assets from the original
+fixture. `python3 java/tools/bench_shared_stock_biomes.py --classpath
+"$CLASSPATH" --assets "$ASSETS" --output "$NEW_RUN" --cpus 7,8
+--warm 2 --measured 3`. Raw per-trial and fork measurements, pinned
+asset/output SHA-256 and protocol metadata (no local paths):
+`evidence/shared-stock-biome-dependencies-performance.json`.
