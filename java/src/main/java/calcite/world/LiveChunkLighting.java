@@ -321,7 +321,7 @@ public final class LiveChunkLighting {
             var local=new ArrayList<StockWorldGeneration.RetainedSectionSet>();
             for(var set:event.decoration().sets()){
                 var target=new ChunkPos(set.x()>>4,set.z()>>4);
-                if(stream.input(target)==null)return Optional.empty();
+                if(stream.input(target)==null||stream.input(target).use()!=StockWorldGeneration.RetainedUse.TERRAIN)return Optional.empty();
                 if(target.equals(held.position()))local.add(set);
             }
             if(!local.isEmpty())turns.add(new StockWorldGeneration.RetainedDecorationSets(event.decoration().decoration(),local));
@@ -330,30 +330,87 @@ public final class LiveChunkLighting {
     }
     private static Optional<GeneratedSectionPlan> prepareGeneratedSections(LoadedChunk held,
             List<StockWorldGeneration.RetainedDecorationSets> edits,ChunkNbtDocument expected,long version){
-        var w=held.world();var facts=ChunkProperties.vanilla26_4_1();var lights=LightStates.vanilla26_4_1();
+        var w=held.world();
         var overlay=new HashMap<BlockPos,Integer>();
         var ordered=new ArrayList<StockWorldGeneration.RetainedSectionSet>();
         if(w.minY()!=-64||w.sectionCount()!=24||w.blockVersion()!=version||held.originalDocument()!=expected)return Optional.empty();
         for(var turn:edits)for(var set:turn.sets()){
             var pos=new BlockPos(set.x(),set.y(),set.z());int state=set.state();
             if(!pos.chunk().equals(held.position())||pos.y()<w.minY()||pos.y()>=w.maxYExclusive()
-                    ||state<0||state>=lights.stateCount()||held.entityPositions().contains(pos)||ordered.size()>=65536)
-                return Optional.empty();
+                    ||held.entityPositions().contains(pos)||ordered.size()>=65536)return Optional.empty();
             int previous=overlay.getOrDefault(pos,w.block(pos.x()&15,pos.y(),pos.z()&15));
-            // Only the exact opaque, non-ticking, dry solid transition in the
-            // admitted ore source. Changing shape or saved light requires a
-            // distinct source validation, not an ordinary block edit here.
-            if(lights.dampening(previous)!=15||lights.dampening(state)!=15
-                    ||lights.properties(previous)!=lights.properties(state)
-                    ||facts.heightMask(previous)!=facts.heightMask(state)
-                    ||facts.air(previous)||facts.air(state)||facts.fluid(previous)||facts.fluid(state)
-                    ||facts.ticking(previous)||facts.ticking(state)||facts.tickingFluid(previous)||facts.tickingFluid(state)
-                    ||BlockEntityStates.hasBlockEntity(previous)||BlockEntityStates.hasBlockEntity(state)
-                    ||StockPoiStates.type(previous)>=0||StockPoiStates.type(state)>=0)return Optional.empty();
+            if(!generatedTransition(previous,state))return Optional.empty();
             overlay.put(pos,state);ordered.add(set);
         }
         return Optional.of(new GeneratedSectionPlan(held,ordered));
     }
+    private static boolean generatedTransition(int previous,int state){
+        var facts=ChunkProperties.vanilla26_4_1();var lights=LightStates.vanilla26_4_1();
+        // Keep the same dry, opaque, light/height/BE/POI-neutral gate for
+        // a held body and for a still absent physical source.
+        return previous>=0&&previous<lights.stateCount()&&state>=0&&state<lights.stateCount()
+                &&lights.dampening(previous)==15&&lights.dampening(state)==15
+                &&lights.properties(previous)==lights.properties(state)&&facts.heightMask(previous)==facts.heightMask(state)
+                &&!facts.air(previous)&&!facts.air(state)&&!facts.fluid(previous)&&!facts.fluid(state)
+                &&!facts.ticking(previous)&&!facts.ticking(state)&&!facts.tickingFluid(previous)&&!facts.tickingFluid(state)
+                &&!BlockEntityStates.hasBlockEntity(previous)&&!BlockEntityStates.hasBlockEntity(state)
+                &&StockPoiStates.type(previous)<0&&StockPoiStates.type(state)<0;
+    }
+
+    /** An absent physical source has no live body or ticket. Prove its
+     * pending section changes against the exact original palettes plus the
+     * accepted sparse prefix, without installing or mutating a WorldChunk. */
+    public static final class PendingGeneratedSections{
+        private final StockWorldGeneration.RetainedInput input;
+        private final ChunkNbtDocument original;
+        private final Map<Integer,RuntimePalette> palettes=new HashMap<>();
+        private final Map<BlockPos,Integer> accepted=new HashMap<>();
+        private final Set<BlockPos> blockEntities=new java.util.HashSet<>();
+        private int revision;
+        private PendingGeneratedSections(StockWorldGeneration.RetainedInput input)throws java.io.IOException{
+            if(input.use()!=StockWorldGeneration.RetainedUse.TERRAIN)throw new IllegalArgumentException("not an imposter source");
+            this.input=input;original=input.sourceDocument();
+            var rows=(calcite.wire.NbtCodec.ListTag)original.tag().children().get("block_entities");
+            for(var element:rows.elements()){
+                var fields=((calcite.wire.NbtCodec.CompoundTag)element).children();
+                blockEntities.add(new BlockPos(((calcite.wire.NbtCodec.IntTag)fields.get("x")).value(),
+                    ((calcite.wire.NbtCodec.IntTag)fields.get("y")).value(),((calcite.wire.NbtCodec.IntTag)fields.get("z")).value()));
+            }
+        }
+        private int originalState(BlockPos p){
+            var palette=palettes.computeIfAbsent(p.sectionY(),section->original.section(section)
+                .flatMap(row->row.palette(RuntimePalette.Kind.BLOCK_STATES,VanillaWorldRegistries.v26_4_1().blockStates())).orElseThrow());
+            return palette.get(p.x()&15,p.y()&15,p.z()&15);
+        }
+        public Optional<PendingGeneratedPlan> prepare(StockWorldGeneration.RetainedDecorationCompletion event){
+            if(event.stream().input(input.retainedPosition())!=input)return Optional.empty();
+            var overlay=new HashMap<BlockPos,Integer>();
+            for(var row:event.decoration().sets()){
+                var pos=new BlockPos(row.x(),row.y(),row.z());
+                if(!pos.chunk().equals(input.retainedPosition()))continue;
+                if(pos.y()< -64||pos.y()>=320||blockEntities.contains(pos))return Optional.empty();
+                Integer before=overlay.get(pos);if(before==null)before=accepted.get(pos);
+                int previous=before==null?originalState(pos):before;
+                if(!generatedTransition(previous,row.state()))return Optional.empty();
+                overlay.put(pos,row.state());
+            }
+            return overlay.isEmpty()?Optional.empty():Optional.of(new PendingGeneratedPlan(this,revision,Map.copyOf(overlay)));
+        }
+        public void accept(PendingGeneratedPlan plan){
+            if(plan.owner!=this||plan.revision!=revision)throw new IllegalStateException("pending retained proof changed");
+            accepted.putAll(plan.overlay);revision++;
+        }
+    }
+    public static final class PendingGeneratedPlan{
+        private final PendingGeneratedSections owner;private final int revision;private final Map<BlockPos,Integer> overlay;
+        private PendingGeneratedPlan(PendingGeneratedSections owner,int revision,Map<BlockPos,Integer> overlay){
+            this.owner=owner;this.revision=revision;this.overlay=overlay;
+        }
+    }
+    public static PendingGeneratedSections pendingGeneratedSections(StockWorldGeneration.RetainedInput input)throws java.io.IOException{
+        return new PendingGeneratedSections(input);
+    }
+
     /** Consume in the column owner's barrier, never a worker or a gameplay
      * replacement. The mutable world is shared with the existing simulation
      * and light readers, so its block/palette/group/tick cache version advances.
@@ -361,7 +418,7 @@ public final class LiveChunkLighting {
     public LoadedChunk generatedSections(GeneratedSectionPlan plan){
         return generatedSections(List.of(plan),plan.sets,Set.of()).get(plan.held.position());
     }
-    /** An actual decoration may cross two imposter sections. Validate every
+    /** An actual decoration may cross several imposter sections. Validate every
      * held plan and the global subsequence before changing any, then perform
      * those live writes in the exact supplied native order. Absent targets
      * have already been independently accepted for the level waiting queue. */

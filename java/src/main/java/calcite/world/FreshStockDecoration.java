@@ -127,6 +127,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private boolean retainedStreaming;
     private StockWorldGeneration.RetainedDecorationSets retainedCompleted;
     private Map<ChunkPos,RetainedStockWhole> retainedReads=Map.of();
+    private NativeStockBiomeSchedule.RetainedPlan retainedPlan;
     private final Map<ChunkPos,List<RuntimePalette>> readReady=new HashMap<>();
     private int nativeBiomeNext,nativeBiomeBlocks,nativeStartBlocks;
     private StockWorldGeneration ordinarySource;
@@ -227,7 +228,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
      * publication halo. A READ binds saved quarts before adjacent TERRAIN;
      * the same bounded terrain uses the saved blocks and pending BE rows. */
     boolean scheduleRetainedWholes(){
-        if(saved.isEmpty()||saved.size()>2||structureCheck!=null||!biomes.stockBlockEligible()||!NativeStockBiomeSchedule.blockBounds(terrainPlan))return false;
+        if(saved.isEmpty()||saved.size()>terrainPlan.size()-outputPositions.size()||structureCheck!=null||!biomes.stockBlockEligible()||!NativeStockBiomeSchedule.blockBounds(terrainPlan))return false;
         var selected=new HashMap<ChunkPos,RetainedStockWhole>();
         for(var entry:saved.entrySet()){
             if(outputPositions.contains(entry.getKey())||!terrainPlan.contains(entry.getKey()))return false;
@@ -235,17 +236,20 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
             if(whole==null)return false;
             selected.put(entry.getKey(),whole);
         }
-        List<NativeStockBiomeSchedule.Job> plan;
-        try{plan=NativeStockBiomeSchedule.plan(center,terrainPlan,decorationPlan,null,selected.keySet());}
+        NativeStockBiomeSchedule.RetainedPlan plan;
+        try{plan=NativeStockBiomeSchedule.retainedPlan(center,terrainPlan,decorationPlan,selected.keySet());}
         catch(UnsupportedOperationException otherCut){return false;}
-        retainedReads=Map.copyOf(selected);nativeBiomeSchedule=plan;
-        nativeBiomeRelease=NativeStockBiomeSchedule.pureHaloRelease(plan,terrainPlan);
+        retainedReads=Map.copyOf(selected);retainedPlan=plan;nativeBiomeSchedule=plan.jobs();
+        nativeBiomeRelease=NativeStockBiomeSchedule.pureHaloRelease(plan.jobs(),List.copyOf(plan.terrain()));
         liveNativeBiomeSchedule=true;nativeUnstructuredFullOrder=true;
-        // The saved FULL's decorator is already done: no new job or mutation.
-        for(var p:decorationPlan)if(selected.containsKey(p))decorationNext++;
+        // Only actual native mutable work counts. A FULL can complete its
+        // own decoration and prune its predecessors without running either.
         skipEmptyNativeMarkers();
         return true;
     }
+    Map<ChunkPos,StockWorldGeneration.RetainedUse> retainedUses(){return retainedPlan==null?Map.of():retainedPlan.uses();}
+    private int expectedTerrain(){return retainedPlan==null?terrainPlan.size():retainedPlan.terrain().size();}
+    private int expectedDecorations(){return retainedPlan==null?decorationPlan.size():retainedPlan.decorate().size();}
 
     /** The ordinary canonical all-fresh structured cohort already
      * owns its geometry and mutable dependency cut. Schedule the existing
@@ -1042,7 +1046,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     int provedStructureBases(){return provedStructureBases;}
     int adaptedBases(){return adaptedBases;}
     int verifiedStructureBases(){return verifiedStructureBases;}
-    int requiredTerrainSteps(){return terrainPlan.size();}
+    int requiredTerrainSteps(){return expectedTerrain();}
 
     /** A read-only union refuses known structures or an actual feature write.
      * Keep only immutable pre-decoration terrain and return independent normal owners.
@@ -1088,7 +1092,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         return take(true,finished?center:null);
     }
     private Optional<Map<ChunkPos,Column>> take(boolean managedPartWay,ChunkPos fullCenter) {
-        if(failed||taken||terrainNext!=terrainPlan.size()||decorationNext!=decorationPlan.size()
+        if(failed||taken||terrainNext!=expectedTerrain()||decorationNext!=expectedDecorations()
                 ||nativeBiomeSchedule!=null&&nativeBiomeNext!=nativeBiomeSchedule.size()) return Optional.empty();
         try {
             for(var chunk:chunks.values()) if(templates==null&&chunk.hasRealBlockEntities()

@@ -544,13 +544,14 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private final java.util.ArrayDeque<LiveChunkEditor.Edit> lightPublications=new java.util.ArrayDeque<>();
     private final Map<ChunkPos,Work> work=new HashMap<>();
     private final Map<ChunkPos,StockWorldGeneration.DetachedRetained> retainedSetsWaiting=new LinkedHashMap<>();
-    /** One global decoration acknowledgment owns at most two independent
-     * retained bodies. Each accepted pending prefix has its own original
+    /** One global decoration acknowledgment owns its complete bounded
+     * set of independent physical retained inputs. Each accepted pending prefix has its own original
      * source/holder lifetime; one sibling never substitutes for another. */
     private static final class RetainedTarget{
         final StockWorldGeneration.RetainedInput input;
         final java.util.ArrayList<StockWorldGeneration.RetainedDecorationCompletion> waiting=new java.util.ArrayList<>();
         int waitingSets;
+        LiveChunkLighting.PendingGeneratedSections pendingProof;
         Work held;
         ChunkNbtDocument document;
         long version;
@@ -659,24 +660,30 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 !retainedBarrierSettled()||!tickets.fullDemand(stream.center().pack()).filter(run.demand::equals).isPresent())return false;
         var writes=event.decoration().sets();
         if(writes.size()>65536-run.sets||!retainedColdAreaClear(stream,run.centerOwner)||
-                !writes.isEmpty()&&!storage.proveRetainedStreamCut(stock,stream))return false;
-        // First prove complete input identities, including an untouched
-        // sibling, before accepting a single effect of this native turn.
-        for(var target:run.targets.values())
-            if(target.refused||!storage.proveRetainedSectionSource(stock,target.input))return false;
+                !storage.proveRetainedStreamCut(stock,stream))return false;
+        // A single physical span verifies every original source and absence
+        // before accepting any effect, including untouched seed-only inputs.
+        // No independent N-times reopening of the same MCA per event.
+        for(var target:run.targets.values())if(target.refused)return false;
         var counts=new HashMap<ChunkPos,Integer>();
         for(var set:writes){
             var at=new ChunkPos(set.x()>>4,set.z()>>4);
-            if(!run.targets.containsKey(at))return false;
+            if(!run.targets.containsKey(at)||run.targets.get(at).input.use()!=StockWorldGeneration.RetainedUse.TERRAIN)return false;
             counts.merge(at,1,Integer::sum);
         }
-        var plans=new java.util.ArrayList<LiveChunkLighting.GeneratedSectionPlan>(2);
+        var plans=new java.util.ArrayList<LiveChunkLighting.GeneratedSectionPlan>(Math.min(counts.size(),9));
         var pending=new LinkedHashSet<ChunkPos>();
+        var pendingPlans=new LinkedHashMap<ChunkPos,LiveChunkLighting.PendingGeneratedPlan>();
         for(var row:run.targets.entrySet()){
             var at=row.getKey();var target=row.getValue();var current=work.get(at);int count=counts.getOrDefault(at,0);
             if(current==null||current.editable==null){
                 if(target.held!=null)return false;
-                if(count!=0)pending.add(at);
+                if(count!=0){
+                    if(target.pendingProof==null)target.pendingProof=LiveChunkLighting.pendingGeneratedSections(target.input);
+                    var plan=target.pendingProof.prepare(event).orElse(null);
+                    if(plan==null)return false;
+                    pending.add(at);pendingPlans.put(at,plan);
+                }
             }else{
                 if(!retainedHeld(current,at)||!target.waiting.isEmpty())return false;
                 if(target.held==null){
@@ -691,7 +698,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 }
             }
         }
-        // Exactly one claim for the entire event, after both per-source
+        // Exactly one claim for the entire event, after all per-source
         // preflights. No earlier sibling mutation can survive a later refusal.
         if(!event.claimFor(stock))return false;
         if(!plans.isEmpty()){
@@ -704,7 +711,8 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         // Absent bodies keep only their own subsequences, in native event
         // order. The global event is immutable; neither source can claim it twice.
         for(var at:pending){
-            var target=run.targets.get(at);target.waiting.add(event);target.waitingSets+=counts.get(at);
+            var target=run.targets.get(at);target.pendingProof.accept(pendingPlans.get(at));
+            target.waiting.add(event);target.waitingSets+=counts.get(at);
         }
         run.accepted++;run.sets+=writes.size();return true;
     }
@@ -771,7 +779,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         int total=0;for(var target:run.targets.values())total+=target.waitingSets;return total;
     }
     private void retireWaitingTarget(RetainedRun run,RetainedTarget target){
-        target.refused=true;target.waiting.clear();target.waitingSets=0;
+        target.refused=true;target.waiting.clear();target.waitingSets=0;target.pendingProof=null;
         if(run.job!=null)run.job.cancel();
         if(run.centerOwner!=null)run.centerOwner.permitted.set(false);
         if(run.terminal&&run.centerOwner==null&&!run.hasWaiting())retainedRuns.remove(run.stream.center(),run);
@@ -795,7 +803,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     }
     private void applyStreamArrival(ChunkPos at,Work holder,StreamArrival arrival){
         var run=arrival.run();var target=arrival.target();applyRetainedSectionSets(at,holder,arrival.plan());
-        bindRetained(target,holder);target.waiting.clear();target.waitingSets=0;
+        bindRetained(target,holder);target.waiting.clear();target.waitingSets=0;target.pendingProof=null;
         if(run.terminal&&run.centerOwner==null&&!run.hasWaiting())retainedRuns.remove(run.stream.center(),run);
     }
     private boolean retainedReserved(ChunkPos at,boolean full){
@@ -1265,7 +1273,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 if(existing.isPresent())return CompletableFuture.completedFuture(prepareHalo(position,existing,demand,created.permitted,created.permitted,mayAwaitHalo));
                 var neighbors=storage.neighbors(position);
                 if(!created.permitted.get())return CompletableFuture.completedFuture(Optional.empty());
-                if(tryRetained&&!neighbors.isEmpty()&&neighbors.size()<=2){
+                if(tryRetained&&!neighbors.isEmpty()&&neighbors.size()<=StockWorldGeneration.retainedSourceBound(position)){
                     var retained=storage.prepareRetainedForTicket(position,(StockWorldGeneration)generate,neighbors,created.permitted);
                     if(retained.isPresent()&&created.permitted.get())
                         return CompletableFuture.completedFuture(Optional.of(new HaloRead(demand,null,0,Map.of(),Set.of(),

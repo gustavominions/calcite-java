@@ -90,7 +90,9 @@ public final class StockRetainedMultiProductionTest {
             return real.proveRetainedSectionSource(source,receipt);
         }
         public boolean proveRetainedStreamCut(StockWorldGeneration source,StockWorldGeneration.RetainedStream stream)throws IOException{
-            if(++proofs==2){
+            // One start proof and one complete source-set proof for
+            // each native event; first nonempty mixed turn is ordinal 5.
+            if(++proofs==6){
                 var input=ChunkNbtDocument.read(physical(root,SECOND).orElseThrow());var fields=new LinkedHashMap<>(input.tag().children());
                 fields.put("LastUpdate",new LongTag(12345L));replacement=input.withTag(new CompoundTag(fields)).bytes();
                 try(var file=AnvilRegionFile.open(region(root),0,0,true)){file.write(SECOND,replacement,AnvilCompression.DEFLATE,43);}

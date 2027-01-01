@@ -3873,7 +3873,7 @@ requireKnownSave();
                 int limit=30_000_000>>4;
                 int x0=Math.max(-limit,center.x()-16),x1=Math.min(limit-1,center.x()+16);
                 int z0=Math.max(-limit,center.z()-16),z1=Math.min(limit-1,center.z()+16);
-                if(!stream.belongsTo(stock)||retained.isEmpty()||retained.size()>2)return false;
+                if(!stream.belongsTo(stock)||retained.isEmpty()||retained.size()>StockWorldGeneration.retainedSourceBound(center))return false;
                 for(var at:retained)if(!retainedSectionScope(stock,at)||
                         at.x()<x0||at.x()>x1||at.z()<z0||at.z()>z1||center.equals(at))return false;
                 var found=new HashSet<ChunkPos>();
@@ -3905,7 +3905,7 @@ requireKnownSave();
             @Override public Optional<StockWorldGeneration.RetainedWorker> prepareRetainedForTicket(ChunkPos at,
                     StockWorldGeneration stock,List<ChunkNbtDocument> neighbors,
                     java.util.concurrent.atomic.AtomicBoolean permitted)throws IOException{
-                if(!permitted.get()||neighbors.isEmpty()||neighbors.size()>2)return Optional.empty();
+                if(!permitted.get()||neighbors.isEmpty()||neighbors.size()>StockWorldGeneration.retainedSourceBound(at))return Optional.empty();
                 synchronized(SavedWorldStart.this){
                     // Do not build the private retained dependency cursor
                     // for an already unsupported normal storage profile.

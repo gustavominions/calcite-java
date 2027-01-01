@@ -14,7 +14,7 @@ import java.util.Set;
 /**
  * The native single-worker cold Generator.full order with bounded existing ring waits.
  * PEEK readiness here is purely mathematical: the caller has admitted a
- * detached fresh cut or supplied one canonical retained document. No extra
+ * detached fresh cut or supplied the exact canonical retained seed set. No extra
  * storage read, holder, demand or ticket is acquired.
  * STARTS are empty markers only for the structure-free owner; the
  * structured owner executes each actual admitted block. BIOMES are
@@ -54,12 +54,29 @@ final class NativeStockBiomeSchedule {
         return plan(center,terrain,decorate,rings,Set.of());
     }
     static List<Job> plan(ChunkPos center,List<ChunkPos> terrain,List<ChunkPos> decorate,StructurePlacements.RingStages rings,Set<ChunkPos> retained){
+        return build(center,terrain,decorate,rings,retained,false).jobs();
+    }
+
+    /** A saved FULL can prune an earlier decoration dependency entirely.
+     * Distinguish physical seed/peek, quart READ, and actual imposter
+     * TERRAIN; none of those is a second decoration or new authority. */
+    record RetainedPlan(List<Job> jobs,Set<ChunkPos> terrain,Set<ChunkPos> decorate,
+                        Map<ChunkPos,StockWorldGeneration.RetainedUse> uses){}
+    static RetainedPlan retainedPlan(ChunkPos center,List<ChunkPos> terrain,List<ChunkPos> decorate,Set<ChunkPos> retained){
+        if(retained.isEmpty()||!Set.copyOf(terrain).containsAll(retained))
+            throw new UnsupportedOperationException("retained seed outside admitted terrain baseline");
+        return build(center,terrain,decorate,null,retained,true);
+    }
+
+    private static RetainedPlan build(ChunkPos center,List<ChunkPos> terrain,List<ChunkPos> decorate,
+                                      StructurePlacements.RingStages rings,Set<ChunkPos> retained,boolean mayPrune){
         var builder=new NativeStockBiomeSchedule(rings,retained);
         var end=new Job(Kind.FINISH,center);
         builder.need(end);
         var out=new ArrayList<Job>();
         var actualTerrain=new HashSet<ChunkPos>();
         var actualDecorate=new HashSet<ChunkPos>();
+        Set<ChunkPos> reads=retained.isEmpty()?Set.of():new HashSet<>();
         var blocks=new HashSet<ChunkPos>();
         while(!builder.nodes.get(end).done){
             var peek=builder.queues.get(Kind.PEEK.ordinal()).pollFirst();
@@ -76,6 +93,8 @@ final class NativeStockBiomeSchedule {
             if(job.kind==Kind.TERRAIN&&!actualTerrain.add(job.pos)
                     ||job.kind==Kind.DECORATE&&!actualDecorate.add(job.pos))
                 throw new IllegalStateException("duplicate mutable stock job");
+            if(job.kind==Kind.READ&&(!retained.contains(job.pos)||!reads.add(job.pos)))
+                throw new IllegalStateException("unowned or duplicate saved READ");
             if(job.kind==Kind.BIOMES){
                 var p=job.pos;
                 if((long)p.x()*4< -LIMIT||(long)p.z()*4< -LIMIT
@@ -86,9 +105,29 @@ final class NativeStockBiomeSchedule {
             builder.complete(next);
         }
         var expected=new HashSet<>(decorate);expected.removeAll(retained);
-        if(!actualTerrain.equals(Set.copyOf(terrain))||!actualDecorate.equals(expected))
-            throw new UnsupportedOperationException("native cold order would change admitted mutable closure");
-        return List.copyOf(out);
+        if(mayPrune){
+            // A retained seed can only remove dependencies; never materialize
+            // an extra terrain/decoration, and keep all nine output bodies.
+            if(!Set.copyOf(terrain).containsAll(actualTerrain)||!expected.containsAll(actualDecorate)
+                    ||!actualTerrain.containsAll(FeatureDependencyPlan.window(center,1))
+                    ||!actualDecorate.containsAll(FeatureDependencyPlan.window(center,1))
+                    ||!builder.peeked.containsAll(retained))
+                throw new UnsupportedOperationException("retained cold order escaped admitted closure");
+            for(var at:actualDecorate)if(!actualTerrain.containsAll(FeatureDependencyPlan.window(at,1)))
+                throw new IllegalStateException("native decoration without its whole local terrain");
+        }else{
+            if(!actualTerrain.equals(Set.copyOf(terrain))||!actualDecorate.equals(expected))
+                throw new UnsupportedOperationException("native cold order would change admitted mutable closure");
+            // Ordinary fresh workers have no retained role tables to copy.
+            return new RetainedPlan(List.copyOf(out),Set.of(),Set.of(),Map.of());
+        }
+        var uses=new HashMap<ChunkPos,StockWorldGeneration.RetainedUse>();
+        for(var at:retained){
+            boolean imposter=actualTerrain.contains(at),read=reads.contains(at);
+            if(imposter&&!read)throw new IllegalStateException("retained terrain without its READ");
+            uses.put(at,imposter?StockWorldGeneration.RetainedUse.TERRAIN:read?StockWorldGeneration.RetainedUse.READ:StockWorldGeneration.RetainedUse.NONE);
+        }
+        return new RetainedPlan(List.copyOf(out),Set.copyOf(actualTerrain),Set.copyOf(actualDecorate),Map.copyOf(uses));
     }
 
     private boolean need(Job j){

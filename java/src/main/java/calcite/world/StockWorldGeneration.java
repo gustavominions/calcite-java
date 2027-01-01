@@ -829,11 +829,22 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     }
     /** Exact physical identity of one actual saved READ. Separate from
      * the shared generation cursor so a body never accepts another input. */
+    /** The native scheduler's actual role for a verified physical FULL:
+     * seed-only, biome read, or retained imposter terrain body. */
+    public enum RetainedUse { NONE, READ, TERRAIN }
+    public static int retainedSourceBound(ChunkPos center){
+        return FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(center,1)).size()-9;
+    }
     public static final class RetainedInput implements RetainedSource{
         private final ChunkPos position;
         private final byte[] physical;
-        private RetainedInput(ChunkNbtDocument source)throws IOException{position=source.position();physical=source.bytes();}
+        private final RetainedUse use;
+        private RetainedInput(ChunkNbtDocument source,RetainedUse use)throws IOException{
+            position=source.position();physical=source.bytes();this.use=Objects.requireNonNull(use);
+        }
         public ChunkPos retainedPosition(){return position;}
+        public RetainedUse use(){return use;}
+        ChunkNbtDocument sourceDocument()throws IOException{return ChunkNbtDocument.read(physical);}
         public boolean matchesSource(ChunkNbtDocument now)throws IOException{
             return now!=null&&position.equals(now.position())&&matchesPhysical(now.bytes());
         }
@@ -845,13 +856,20 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         private final StockWorldGeneration owner;
         private final ChunkPos center;
         private final Map<ChunkPos,RetainedInput> inputs;
-        private RetainedStream(StockWorldGeneration owner,ChunkPos center,List<ChunkNbtDocument> sources)throws IOException{
+        private RetainedStream(StockWorldGeneration owner,ChunkPos center,List<ChunkNbtDocument> sources,
+                               Map<ChunkPos,RetainedUse> uses)throws IOException{
             this.owner=owner;this.center=center;
             var rows=new java.util.LinkedHashMap<ChunkPos,RetainedInput>();
+            long total=0;
             for(var source:sources){
-                var input=new RetainedInput(source);
+                var input=new RetainedInput(source,uses.get(source.position()));
+                // A real bounded dependency can be large, but cannot keep
+                // unlimited exact image bytes waiting for the level owner.
+                total+=input.physical.length;
+                if(total>64L*1024*1024)throw new UnsupportedOperationException("retained physical input byte budget");
                 if(rows.putIfAbsent(input.retainedPosition(),input)!=null)throw new IllegalArgumentException("duplicate retained READ");
             }
+            if(!rows.keySet().equals(uses.keySet()))throw new IllegalArgumentException("retained dependency role set");
             inputs=java.util.Collections.unmodifiableMap(rows);
         }
         public ChunkPos center(){return center;}
@@ -862,7 +880,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         // The original diagnostic single-input source interface remains
         // exact. A multi-read cannot be mistaken for that single source.
         private RetainedInput only(){
-            if(inputs.size()!=1)throw new IllegalStateException("retained source has two physical identities");
+            if(inputs.size()!=1)throw new IllegalStateException("retained source has multiple physical identities");
             return inputs.values().iterator().next();
         }
         public ChunkPos retainedPosition(){return only().retainedPosition();}
@@ -949,13 +967,14 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     public RetainedWorker beginRetainedStream(ChunkPos pos,ChunkNbtDocument saved)throws IOException{
         return beginRetainedStream(pos,List.of(Objects.requireNonNull(saved)));
     }
-    /** At most two actual READ inputs, with no duplicate source or final
-     * publication-halo input. The native plan itself proves the closure. */
+    /** Every physical FULL in the existing bounded dependency cut, with
+     * no duplicate source or final publication-halo input. The native
+     * plan itself proves whether the image is READ, TERRAIN or seed only. */
     public RetainedWorker beginRetainedStream(ChunkPos pos,List<ChunkNbtDocument> sources)throws IOException{
         return retainedWorker(pos,List.copyOf(sources),true);
     }
     private RetainedWorker retainedWorker(ChunkPos pos,List<ChunkNbtDocument> neighbors,boolean streamed)throws IOException{
-        if(neighbors.isEmpty()||neighbors.size()>2||!streamed&&neighbors.size()!=1||
+        if(neighbors.isEmpty()||neighbors.size()>retainedSourceBound(pos)||!streamed&&neighbors.size()!=1||
                 neighbors.stream().map(ChunkNbtDocument::position).distinct().count()!=neighbors.size())
             throw new UnsupportedOperationException("invalid retained READ set");
         if(!guardedPreTerrainOwner()||!source.stockNearestSource(noise))
@@ -963,7 +982,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         var result=begin(pos,neighbors);
         if(!(result instanceof FreshStockDecoration fresh)||!fresh.scheduleRetainedWholes())
             throw new UnsupportedOperationException("retained source requires unsupported materialization");
-        var stream=streamed?new RetainedStream(this,pos,neighbors):null;
+        var stream=streamed?new RetainedStream(this,pos,neighbors,fresh.retainedUses()):null;
         if(streamed)fresh.streamRetainedDecorations();
         return new RetainedWorker(fresh.ordinarySource(this),stream);
     }
