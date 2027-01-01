@@ -3237,8 +3237,47 @@ final class LiveResidentMobs {
         }finally{world.discardNativeResidentReads();}
     }
     StockChickenTravel nativeChickenTravel(UUID id){var m=mobs.get(id);return m==null?null:m.chickenTravel;}
+    /** A small cohort of already admitted ordinary adult farm bodies
+     * may retain each private source stream in the existing tick-list
+     * order. This proves only one current same-column, same-height
+     * stock roster; the actual swept peer exclusion still runs for
+     * every individual candidate, with current peer positions. */
+    private boolean ordinaryFarmCohort(Mob m,ChunkPos from,LiveItemEntities owner){
+        if(mobs.size()==1)return true;
+        if(mobs.size()>5||uncertainCarryPeers!=0||!players.isEmpty()||!nearbyPlayers.isEmpty()||!naturalPlayers.isEmpty()
+                ||!world.headlessFrameAudienceFree()||!world.residentSearchAccessible(from)
+                ||!owner.simpleVerticalResidents(from)||!owner.noSlimeReceivers(m.pos)
+                ||!owner.views().isEmpty()||!owner.orbViews().isEmpty()||!owner.fireworkViews().isEmpty()
+                ||!owner.snowballViews().isEmpty()||!owner.blazeFireballViews().isEmpty()||!owner.embeddedArrowViews().isEmpty())return false;
+        for(var peer:mobs.values()){
+            // A lost receipt, unknown/airborne or other-height body,
+            // active kin/target or changing sheep terrain cannot share
+            // the closed disjoint grounded cohort. No cooldown peer
+            // admission or new roster/phase reconstruction.
+            if(!peer.column().equals(from)||peer.pos.y()!=m.pos.y()||!peer.ground||peer.noGravity
+                    ||peer.fallDistance!=0||peer.growth==null||peer.growth.age()!=0
+                    ||!savedAmbientDefault(peer.original.children().get("Age"),new IntTag(0))
+                    ||!savedAmbientDefault(peer.original.children().get("CanPickUpLoot"),new ByteTag((byte)0))
+                    ||peer.original.children().containsKey("LoveCause")
+                    ||peer.growth.saved().forcedAge()!=0||peer.growth.saved().loveCause()!=null
+                    ||peer.target!=null||peer.parent!=null||peer.mate!=null||peer.tempt.player()!=null
+                    ||peer.panicTicks!=0||peer.wanderTarget!=null||peer.movementEmissionLost
+                    ||peer.farmTempt||peer.farmLookRoster!=null||peer.look==null||inRain(peer))return false;
+            if(peer.chickenTravel!=null){if(!canonicalChickenTravel(peer))return false;}
+            else if(peer.sheepTravel!=null){if(!canonicalSheepTravel(peer)||world.mobGriefing())return false;}
+            else if(peer.pigStroll!=null){if(!canonicalFarmStroll(peer))return false;}
+            else {
+                // A later cow/mooshroom still on its untouched precise
+                // constructor may take its existing first-turn transfer
+                // to Stroll. Never recreate a used/withdrawn stream.
+                if(peer.groundMotion==null||peer.age!=0||peer.groundMotion.quiet()!=0
+                        ||peer.motionObserver!=null||peer.groundFollow!=null||!canonicalFarmStroll(peer))return false;
+            }
+        }
+        return true;
+    }
     private boolean tickNativeChickenTravel(Mob m,ChunkPos from,LiveItemEntities owner,long gameTime)throws IOException{
-        if(owner==null||ambientSounds==null||m.look==null||!canonicalChickenTravel(m)||mobs.size()!=1
+        if(owner==null||ambientSounds==null||m.look==null||!canonicalChickenTravel(m)||!ordinaryFarmCohort(m,from,owner)
                 ||!nearbyPlayers.isEmpty()||!players.isEmpty()||!naturalPlayers.isEmpty()||m.panicTicks!=0
                 ||m.target!=null||m.parent!=null||m.mate!=null||m.tempt.player()!=null||m.wanderTarget!=null
                 ||inRain(m)||m.movementEmissionLost||!owner.simpleVerticalResidents(from))return false;
@@ -3363,7 +3402,7 @@ final class LiveResidentMobs {
         if(m.farmTempt&&(observer==null||!observer.equals(m.farmLookRoster))
                 ||m.farmLookRoster!=null&&observer==null||!noPlayers&&observer==null)return false;
         if(owner==null||ambientSounds==null||m.look==null||!(sheep?canonicalSheepTravel(m):canonicalFarmStroll(m))
-                ||mobs.size()!=1||!owner.simpleVerticalResidents(from)
+                ||!ordinaryFarmCohort(m,from,owner)||!owner.simpleVerticalResidents(from)
                 ||m.panicTicks!=0||m.target!=null||m.parent!=null||m.mate!=null||!m.farmTempt&&m.tempt.player()!=null
                 ||m.wanderTarget!=null||inRain(m)||m.movementEmissionLost)return false;
         var before=sheep?sheepBefore.stroll():m.pigStroll;
