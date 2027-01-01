@@ -41,15 +41,17 @@ final class StockEmptyRaidsData {
     private final int nextId;
     private int ticks;
     private boolean dirty;
+    private long dirtyEpoch;
     StockEmptyRaidsData(Saved state,boolean fresh){
         nextId=state.nextId;ticks=state.ticks;dirty=fresh;
     }
     // Native Raids.tick uses wrapping_add, and marks even an empty raid
     // map every 200 actual running dimension turns (not global time).
     void tick(boolean runs){
-        if(runs&&++ticks%200==0)dirty=true;
+        if(runs&&++ticks%200==0){dirty=true;dirtyEpoch++;}
     }
     boolean dirty(){return dirty;}
     CompoundTag pack(){return new Saved(nextId,ticks).pack();}
-    void checkpointed(){dirty=false;}
+    long dirtyEpoch(){return dirtyEpoch;}
+    void checkpointed(long captured){if(dirtyEpoch==captured)dirty=false;}
 }

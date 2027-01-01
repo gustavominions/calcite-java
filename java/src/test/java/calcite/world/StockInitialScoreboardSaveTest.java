@@ -96,6 +96,9 @@ public final class StockInitialScoreboardSaveTest {
         try(var save=open(f)){
             var board=save.stockScoreboard();var before=board.data();var owner=owner(save,f);
             publish(f,save,owner,20,packed);proof(f,out,"positive");
+            var nativeRaw=AnvilCompression.GZIP.decompress(Files.readAllBytes(f.file()));
+            check(nativeRaw.length==689&&SavedWorldWritePlan.digest(nativeRaw).equals("40a36dac85c52fa650424bcf75d72ea036a25240f60fe6d756037fd11e7f6464"),
+                    "native frozen exact saved body changed");
             check(board.data()==before&&before.equals(input),"initial reorder altered actual immutable logical command snapshot");
             check(save.checkpointDrainedRescue(),"positive initial scoreboard did not retire");
         }
@@ -168,6 +171,24 @@ public final class StockInitialScoreboardSaveTest {
             check(Arrays.equals(expected,Files.readAllBytes(f.file())),"exact cold scoreboard replay failed");
         }
     }
+    private static void captureOnly(Fixture f)throws Exception{
+        try(var save=open(f)){
+            var owner=owner(save,f);var board=save.stockScoreboard();var before=board.data();save.rescueTick(2);
+            List<Path> names;try(var files=Files.list(f.file().getParent())){names=files.sorted().toList();}
+            var cut=owner.captureCheckpoint();var other=owner.captureCheckpoint();
+            check(cut!=null&&other!=null&&cut.tick()==2&&cut.hasIntent(),"scoreboard exact capture");
+            try(var files=Files.list(f.file().getParent())){
+                check(files.sorted().toList().equals(names)&&batches(f).isEmpty()&&!Files.exists(f.file())&&board.data()==before,"scoreboard capture touched owner/disk");
+            }
+            owner.publishCheckpoint(cut);
+            check(Arrays.equals(cut.exact(),Files.readAllBytes(f.file()))&&board.data()==before&&owner.captureCheckpoint()==null,"scoreboard exact capture acknowledgment");
+            try{owner.publishCheckpoint(other);throw new AssertionError("scoreboard duplicate accepted");}catch(IOException expected){}
+            check(batches(f).size()==1,"stale scoreboard cut journaled");
+        }
+        try(var cold=open(f)){check(maybe(cold,f).isEmpty(),"scoreboard accepted capture lost cold");}
+        System.out.println("scoreboard capture: no stage/write/ack, logical snapshot unchanged, duplicate refused, cold clean");
+    }
+
     public static void main(String[] args)throws Exception{
         if(args.length==2){child(new Fixture(Path.of(args[0]),Path.of(args[1])));return;}
         var temp=Files.createTempDirectory("ordinary-initial-scoreboard");
@@ -178,6 +199,7 @@ public final class StockInitialScoreboardSaveTest {
                 try(var save=open(f)){check(maybe(save,f).isEmpty(),"unsupported physical identity selected");}
                 check(Files.notExists(f.file()),"unsupported initial scoreboard manufactured");return;
             }
+            captureOnly(setup(temp.resolve("capture-only")));
             fresh(f,out);positive(setup(temp.resolve("positive")),out);
             younger(setup(temp.resolve("before")),true);younger(setup(temp.resolve("after")),false);
             var active=new CompoundTag(Map.of("Name",new StringTag("trigger"),"DisplayName",new StringTag("Trigger"),"CriteriaName",new StringTag("trigger")));

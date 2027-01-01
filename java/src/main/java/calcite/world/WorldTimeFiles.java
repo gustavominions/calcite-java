@@ -827,10 +827,117 @@ final class WorldTimeFiles {
         return writeSingleSavedData(source,data,()->{},observer,beforeMove);
     }
 
+    /** A complete immutable saved-data image of one of the existing fixed
+     * ordinary banks. Capturing encodes and verifies only; it creates no
+     * slot, private file, journal record or live dirty acknowledgement.
+     * The particular typed source supplies all subsequent identity checks. */
+    sealed interface FixedOrdinarySource<S> permits OrdinaryTraderSource,OrdinaryEmptyRaidSource,OrdinaryPlainBossSource,OrdinaryInitialScoreSource {
+        Image image();
+        void verify()throws IOException;
+        void verifyParents()throws IOException;
+        S replacement(Image image,ExactRandomSequenceFile identity);
+    }
+    @FunctionalInterface interface FixedOrdinaryJournal {
+        void durable(OrdinaryPlainBossWitness witness,byte[] exact)throws IOException;
+    }
+    static final class FixedOrdinaryCapture<S extends FixedOrdinarySource<S>> {
+        private final S source;
+        private final byte[] exact;
+        private final boolean changed,journalUnchanged;
+        private boolean prepared,acknowledged;
+        private FixedOrdinaryCapture(S source,CompoundTag data,boolean freshEnvelope,boolean journalUnchanged)throws IOException {
+            this.source=source;this.journalUnchanged=journalUnchanged;
+            var before=source.image();
+            var envelope=freshEnvelope?new Image(before.path(),null,null):before;
+            exact=AnvilCompression.GZIP.compress(savedDataBytes(envelope,data));
+            source.verify();changed=!Arrays.equals(before.bytes(),exact);
+        }
+        S source(){return source;}
+        Path target(){return source.image().path();}
+        byte[] exact(){return exact.clone();}
+        boolean changed(){return changed;}
+        boolean hasIntent(){return changed()||journalUnchanged;}
+        /** Staging is a subsequent step, not part of capture. An actual
+         * existing saver can stage all its captured images before lending
+         * any of their journal intents; this path still owns its old CAS. */
+        PreparedFixedOrdinary<S> prepare()throws IOException{
+            if(prepared)throw new IOException("ordinary fixed saved data capture already prepared");
+            prepared=true;
+            if(!changed())return new PreparedFixedOrdinary<>(this,null,null);
+            source.verify();
+            var stage=Stage.copyExisting(target(),exact);
+            try{
+                var identity=ExactRandomSequenceFile.capture(stage.temporary(),exact);
+                if(identity==null||!identity.key().equals(stage.heldKey())
+                        ||StockMapCheckpointCut.Identity.file(stage.temporary())==null)
+                    throw new IOException("ordinary fixed saved data stage identity missing");
+                return new PreparedFixedOrdinary<>(this,stage,identity);
+            }catch(IOException|RuntimeException failure){
+                try{stage.close();}catch(IOException cleanup){failure.addSuppressed(cleanup);}
+                throw failure;
+            }
+        }
+        FixedOrdinaryReceipt<S> publish(FixedOrdinaryJournal journal)throws IOException{
+            try(var stage=prepare()){return stage.publish(journal);}
+        }
+        /** Only the exact physical result from this captured image is
+         * accepted once; neither snapshot equality nor a journal callback
+         * alone is a live owner acknowledgement. */
+        S accept(FixedOrdinaryReceipt<S> receipt)throws IOException{
+            if(acknowledged||receipt==null||receipt.capture!=this)
+                throw new IOException("ordinary fixed saved data receipt differs");
+            acknowledged=true;return receipt.saved;
+        }
+    }
+    static final class FixedOrdinaryReceipt<S extends FixedOrdinarySource<S>> {
+        private final FixedOrdinaryCapture<S> capture;
+        private final S saved;
+        private FixedOrdinaryReceipt(FixedOrdinaryCapture<S> capture,S saved){this.capture=capture;this.saved=saved;}
+    }
+    static final class PreparedFixedOrdinary<S extends FixedOrdinarySource<S>> implements AutoCloseable {
+        private final FixedOrdinaryCapture<S> capture;
+        private final Stage stage;
+        private final ExactRandomSequenceFile identity;
+        private boolean used,closed;
+        private PreparedFixedOrdinary(FixedOrdinaryCapture<S> capture,Stage stage,ExactRandomSequenceFile identity){
+            this.capture=capture;this.stage=stage;this.identity=identity;
+        }
+        private void verify()throws IOException{
+            capture.source.verify();
+            if(stage!=null)identity.verify(stage.temporary(),capture.exact);
+        }
+        OrdinaryPlainBossWitness intent()throws IOException{
+            if(used||closed)throw new IOException("ordinary fixed saved data stage already used");
+            verify();
+            if(!capture.hasIntent())return null;
+            return new OrdinaryPlainBossWitness(capture.target(),stage==null?capture.target():stage.temporary(),stage==null);
+        }
+        FixedOrdinaryReceipt<S> publish(FixedOrdinaryJournal journal)throws IOException{
+            var intent=intent();used=true;
+            if(intent!=null)journal.durable(intent,capture.exact());
+            // Same exact original and staged identity checks before move.
+            // An already named boss intent does not replace the file.
+            if(stage==null){
+                if(intent!=null)capture.source.verify();
+                return new FixedOrdinaryReceipt<>(capture,capture.source);
+            }
+            verify();
+            stage.publish(ignored->{});
+            capture.source.verifyParents();identity.verify(stage.target(),capture.exact);
+            if(!Files.notExists(stage.temporary(),NOFOLLOW_LINKS)||StockMapCheckpointCut.Identity.file(stage.target())==null)
+                throw new IOException("ordinary fixed saved data moved identity changed");
+            var next=new Image(stage.target(),capture.exact(),SavedWorldWritePlan.digest(capture.exact));
+            return new FixedOrdinaryReceipt<>(capture,capture.source.replacement(next,identity));
+        }
+        @Override public void close()throws IOException{
+            if(!closed){closed=true;if(stage!=null)stage.close();}
+        }
+    }
+
     /** Only the native ordinary trader bank: hold its actual existing
      * parent identities and either its exact original regular source or
      * the witnessed absent name. No generic save-data behavior changes. */
-    record OrdinaryTraderSource(Image image,RandomSequenceParents parents,ExactRandomSequenceFile identity){
+    record OrdinaryTraderSource(Image image,RandomSequenceParents parents,ExactRandomSequenceFile identity) implements FixedOrdinarySource<OrdinaryTraderSource>{
         static OrdinaryTraderSource capture(Path world)throws IOException{
             Path target=world.resolve("data/minecraft/wandering_trader.dat");
             var parents=RandomSequenceParents.capture(world);
@@ -846,7 +953,9 @@ final class WorldTimeFiles {
             var source=new OrdinaryTraderSource(image,parents,identity);
             source.verify();return source;
         }
-        void verify()throws IOException{
+        public void verifyParents()throws IOException{parents.verify();}
+        public OrdinaryTraderSource replacement(Image next,ExactRandomSequenceFile held){return new OrdinaryTraderSource(next,parents,held);}
+        public void verify()throws IOException{
             try{
                 parents.verify();
                 if(identity!=null){
@@ -860,36 +969,15 @@ final class WorldTimeFiles {
             }catch(IOException changed){throw new IOException("ordinary wandering trader source identity changed",changed);}
         }
     }
-    @FunctionalInterface interface OrdinaryTraderJournal {void durable(Staged stage,byte[] exact)throws IOException;}
 
-    /** Force and bind the single typed trader stage across its complete
-     * optional durable journal receipt and exact original name replacement. */
-    static OrdinaryTraderSource writeOrdinaryTraderData(OrdinaryTraderSource source,CompoundTag data,
-            OrdinaryTraderJournal journal)throws IOException{
-        var before=source.image;
-        var encoded=AnvilCompression.GZIP.compress(savedDataBytes(before,data));
-        source.verify();
-        if(Arrays.equals(before.bytes(),encoded))return source;
-        try(var stage=Stage.copyExisting(before.path(),encoded)){
-            var identity=ExactRandomSequenceFile.capture(stage.temporary(),encoded);
-            if(identity==null||!identity.key().equals(stage.heldKey())
-                    ||StockMapCheckpointCut.Identity.file(stage.temporary())==null)
-                throw new IOException("ordinary wandering trader stage identity missing");
-            source.verify();identity.verify(stage.temporary(),encoded);
-            journal.durable(new Staged(stage.target(),stage.temporary()),encoded.clone());
-            source.verify();identity.verify(stage.temporary(),encoded);
-            stage.publish(ignored->{});
-            source.parents.verify();identity.verify(stage.target(),encoded);
-            if(!Files.notExists(stage.temporary(),NOFOLLOW_LINKS)
-                    ||StockMapCheckpointCut.Identity.file(stage.target())==null)
-                throw new IOException("ordinary wandering trader moved identity changed");
-            return new OrdinaryTraderSource(new Image(stage.target(),encoded,SavedWorldWritePlan.digest(encoded)),source.parents,identity);
-        }
+    /** Capture only the already bound typed trader bank. */
+    static FixedOrdinaryCapture<OrdinaryTraderSource> captureOrdinaryTraderData(OrdinaryTraderSource source,CompoundTag data)throws IOException{
+        return new FixedOrdinaryCapture<>(source,data,false,false);
     }
 
     /** Exact ordinary empty raid dimension source; no writable path is
      * accepted from data or a plugin. Attest the actual name and parents. */
-    record OrdinaryEmptyRaidSource(Image image,StockMapCheckpointCut.Parents parents,ExactRandomSequenceFile identity){
+    record OrdinaryEmptyRaidSource(Image image,StockMapCheckpointCut.Parents parents,ExactRandomSequenceFile identity) implements FixedOrdinarySource<OrdinaryEmptyRaidSource>{
         static OrdinaryEmptyRaidSource capture(Path world,String dimension)throws IOException{
             var target=world.resolve(StockEmptyRaidsData.key(dimension));
             var parents=StockMapCheckpointCut.Parents.capture(world,target.getParent());
@@ -901,7 +989,9 @@ final class WorldTimeFiles {
             var source=new OrdinaryEmptyRaidSource(image,parents,identity);
             source.verify();return source;
         }
-        void verify()throws IOException{
+        public void verifyParents()throws IOException{parents.verify();}
+        public OrdinaryEmptyRaidSource replacement(Image next,ExactRandomSequenceFile held){return new OrdinaryEmptyRaidSource(next,parents,held);}
+        public void verify()throws IOException{
             parents.verify();
             if(identity!=null){
                 if(StockMapCheckpointCut.Identity.file(image.path())==null)throw new IOException("empty raids source lacks unique identity");
@@ -912,33 +1002,14 @@ final class WorldTimeFiles {
             parents.verify();
         }
     }
-    @FunctionalInterface interface OrdinaryEmptyRaidJournal {void durable(Staged stage,byte[] exact)throws IOException;}
 
-    static OrdinaryEmptyRaidSource writeOrdinaryEmptyRaidData(OrdinaryEmptyRaidSource source,CompoundTag data,
-            OrdinaryEmptyRaidJournal journal)throws IOException{
-        var before=source.image;
-        var encoded=AnvilCompression.GZIP.compress(savedDataBytes(before,data));
-        source.verify();
-        if(Arrays.equals(before.bytes(),encoded))return source;
-        try(var stage=Stage.copyExisting(before.path(),encoded)){
-            var identity=ExactRandomSequenceFile.capture(stage.temporary(),encoded);
-            if(identity==null||!identity.key().equals(stage.heldKey())
-                    ||StockMapCheckpointCut.Identity.file(stage.temporary())==null)
-                throw new IOException("empty raids stage identity missing");
-            source.verify();identity.verify(stage.temporary(),encoded);
-            journal.durable(new Staged(stage.target(),stage.temporary()),encoded.clone());
-            source.verify();identity.verify(stage.temporary(),encoded);
-            stage.publish(ignored->{});
-            source.parents.verify();identity.verify(stage.target(),encoded);
-            if(!Files.notExists(stage.temporary(),NOFOLLOW_LINKS)||StockMapCheckpointCut.Identity.file(stage.target())==null)
-                throw new IOException("empty raids moved identity changed");
-            return new OrdinaryEmptyRaidSource(new Image(stage.target(),encoded,SavedWorldWritePlan.digest(encoded)),source.parents,identity);
-        }
+    static FixedOrdinaryCapture<OrdinaryEmptyRaidSource> captureOrdinaryEmptyRaidData(OrdinaryEmptyRaidSource source,CompoundTag data)throws IOException{
+        return new FixedOrdinaryCapture<>(source,data,false,false);
     }
 
     /** Fixed world-level plaintext boss data name only, with the
      * complete original parent/source and replacement identity. */
-    record OrdinaryPlainBossSource(Image image,RandomSequenceParents parents,ExactRandomSequenceFile identity){
+    record OrdinaryPlainBossSource(Image image,RandomSequenceParents parents,ExactRandomSequenceFile identity) implements FixedOrdinarySource<OrdinaryPlainBossSource>{
         static OrdinaryPlainBossSource capture(Path world)throws IOException{
             var target=world.resolve(StockPlainBossBarsData.KEY);
             var parents=RandomSequenceParents.capture(world);
@@ -949,7 +1020,9 @@ final class WorldTimeFiles {
             if(image.bytes()!=null&&(identity==null||StockMapCheckpointCut.Identity.file(target)==null))return null;
             var result=new OrdinaryPlainBossSource(image,parents,identity);result.verify();return result;
         }
-        void verify()throws IOException{
+        public void verifyParents()throws IOException{parents.verify();}
+        public OrdinaryPlainBossSource replacement(Image next,ExactRandomSequenceFile held){return new OrdinaryPlainBossSource(next,parents,held);}
+        public void verify()throws IOException{
             parents.verify();
             if(identity!=null){
                 if(StockMapCheckpointCut.Identity.file(image.path())==null)throw new IOException("plaintext boss source lacks unique identity");
@@ -961,40 +1034,14 @@ final class WorldTimeFiles {
         }
     }
     record OrdinaryPlainBossWitness(Path target,Path physical,boolean alreadyNamed){}
-    @FunctionalInterface interface OrdinaryPlainBossJournal {void durable(OrdinaryPlainBossWitness witness,byte[] exact)throws IOException;}
 
-    static OrdinaryPlainBossSource writeOrdinaryPlainBossData(OrdinaryPlainBossSource source,CompoundTag data,
-            OrdinaryPlainBossJournal journal)throws IOException{
-        var before=source.image;
-        // Native encoder always constructs a fresh canonical two-field
-        // envelope, even when loaded tags arrived in a different order.
-        var encoded=AnvilCompression.GZIP.compress(savedDataBytes(new Image(before.path(),null,null),data));
-        source.verify();
-        // Native take_save of every nonempty cleanly-loaded bank produces
-        // an intent even if replace_file subsequently keeps its inode.
-        if(Arrays.equals(before.bytes(),encoded)){
-            journal.durable(new OrdinaryPlainBossWitness(before.path(),before.path(),true),encoded.clone());
-            source.verify();return source;
-        }
-        try(var stage=Stage.copyExisting(before.path(),encoded)){
-            var identity=ExactRandomSequenceFile.capture(stage.temporary(),encoded);
-            if(identity==null||!identity.key().equals(stage.heldKey())
-                    ||StockMapCheckpointCut.Identity.file(stage.temporary())==null)
-                throw new IOException("plaintext boss stage identity missing");
-            source.verify();identity.verify(stage.temporary(),encoded);
-            journal.durable(new OrdinaryPlainBossWitness(stage.target(),stage.temporary(),false),encoded.clone());
-            source.verify();identity.verify(stage.temporary(),encoded);
-            stage.publish(ignored->{});
-            source.parents.verify();identity.verify(stage.target(),encoded);
-            if(!Files.notExists(stage.temporary(),NOFOLLOW_LINKS)||StockMapCheckpointCut.Identity.file(stage.target())==null)
-                throw new IOException("plaintext boss moved identity changed");
-            return new OrdinaryPlainBossSource(new Image(stage.target(),encoded,SavedWorldWritePlan.digest(encoded)),source.parents,identity);
-        }
+    static FixedOrdinaryCapture<OrdinaryPlainBossSource> captureOrdinaryPlainBossData(OrdinaryPlainBossSource source,CompoundTag data)throws IOException{
+        return new FixedOrdinaryCapture<>(source,data,true,true);
     }
 
     /** Fixed existing local initial scoreboard source. Only its bounded
      * dummy/fake-holder projection may replace the original exact file. */
-    record OrdinaryInitialScoreSource(Image image,RandomSequenceParents parents,ExactRandomSequenceFile identity){
+    record OrdinaryInitialScoreSource(Image image,RandomSequenceParents parents,ExactRandomSequenceFile identity) implements FixedOrdinarySource<OrdinaryInitialScoreSource>{
         static OrdinaryInitialScoreSource capture(Path world)throws IOException{
             var target=world.resolve("data/minecraft/scoreboard.dat");
             var parents=RandomSequenceParents.capture(world);
@@ -1005,7 +1052,9 @@ final class WorldTimeFiles {
             if(image.bytes()!=null&&(identity==null||StockMapCheckpointCut.Identity.file(target)==null))return null;
             var source=new OrdinaryInitialScoreSource(image,parents,identity);source.verify();return source;
         }
-        void verify()throws IOException{
+        public void verifyParents()throws IOException{parents.verify();}
+        public OrdinaryInitialScoreSource replacement(Image next,ExactRandomSequenceFile held){return new OrdinaryInitialScoreSource(next,parents,held);}
+        public void verify()throws IOException{
             parents.verify();
             if(identity!=null){
                 if(StockMapCheckpointCut.Identity.file(image.path())==null)throw new IOException("initial scoreboard source lacks unique identity");
@@ -1032,28 +1081,9 @@ final class WorldTimeFiles {
         calcite.runtime.StockInitialScoreboardData.packed(data);
         return data;
     }
-    @FunctionalInterface interface OrdinaryInitialScoreJournal {void durable(Staged stage,byte[] exact)throws IOException;}
 
-    static OrdinaryInitialScoreSource writeOrdinaryInitialScoreData(OrdinaryInitialScoreSource source,CompoundTag next,
-            OrdinaryInitialScoreJournal journal)throws IOException{
-        var before=source.image;
-        var encoded=AnvilCompression.GZIP.compress(savedDataBytes(new Image(before.path(),null,null),next));
-        source.verify();
-        if(Arrays.equals(before.bytes(),encoded))return source;
-        try(var stage=Stage.copyExisting(before.path(),encoded)){
-            var identity=ExactRandomSequenceFile.capture(stage.temporary(),encoded);
-            if(identity==null||!identity.key().equals(stage.heldKey())
-                    ||StockMapCheckpointCut.Identity.file(stage.temporary())==null)
-                throw new IOException("initial scoreboard stage identity missing");
-            source.verify();identity.verify(stage.temporary(),encoded);
-            journal.durable(new Staged(stage.target(),stage.temporary()),encoded.clone());
-            source.verify();identity.verify(stage.temporary(),encoded);
-            stage.publish(ignored->{});
-            source.parents.verify();identity.verify(stage.target(),encoded);
-            if(!Files.notExists(stage.temporary(),NOFOLLOW_LINKS)||StockMapCheckpointCut.Identity.file(stage.target())==null)
-                throw new IOException("initial scoreboard moved identity changed");
-            return new OrdinaryInitialScoreSource(new Image(stage.target(),encoded,SavedWorldWritePlan.digest(encoded)),source.parents,identity);
-        }
+    static FixedOrdinaryCapture<OrdinaryInitialScoreSource> captureOrdinaryInitialScoreData(OrdinaryInitialScoreSource source,CompoundTag next)throws IOException{
+        return new FixedOrdinaryCapture<>(source,next,true,false);
     }
 
     /** Narrow current ordinary terminal ticket source; no creation or

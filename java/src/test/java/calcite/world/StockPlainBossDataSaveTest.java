@@ -89,6 +89,9 @@ public final class StockPlainBossDataSaveTest {
         var data=positive();raw(f,data);proof(f,out,"before");
         try(var save=open(f)){
             var owner=owner(save,f);cut(save,owner,f,data,20);proof(f,out,"first");
+            var nativeRaw=AnvilCompression.GZIP.decompress(Files.readAllBytes(f.file()));
+            check(nativeRaw.length==654&&SavedWorldWritePlan.digest(nativeRaw).equals("2230540f8103d422309cb34d9975efe47ab2fecd4a5d169c8c667608958f0cb1"),
+                    "native frozen exact saved body changed");
             check((Files.readAllBytes(f.file())[0]&255)==31,"native positive loaded bank did not physically gzip");
             int count=batches(f).size();owner.checkpoint();check(batches(f).size()==count,"positive bank dirty twice");
         }
@@ -144,6 +147,27 @@ public final class StockPlainBossDataSaveTest {
             save.rescueTick(20);owner.checkpoint();
         }
     }
+    private static void captureOnly(Fixture f)throws Exception{
+        try(var save=open(f)){
+            var owner=owner(save,f);save.rescueTick(3);
+            List<Path> names;try(var files=Files.list(f.file().getParent())){names=files.sorted().toList();}
+            var cut=owner.captureCheckpoint();var other=owner.captureCheckpoint();
+            check(cut!=null&&other!=null&&cut.tick()==3&&cut.hasIntent(),"boss exact capture");
+            try(var files=Files.list(f.file().getParent())){
+                check(files.sorted().toList().equals(names)&&batches(f).isEmpty()&&!Files.exists(f.file()),"boss capture touched disk");
+            }
+            save.rescueTick(4);
+            try{owner.publishCheckpoint(cut);throw new AssertionError("boss old scalar tick accepted");}catch(IOException expected){}
+            check(batches(f).isEmpty()&&!Files.exists(f.file()),"boss stale journal tick touched disk");
+            var next=owner.captureCheckpoint();owner.publishCheckpoint(next);
+            check(Arrays.equals(next.exact(),journal(f,4))&&Arrays.equals(next.exact(),Files.readAllBytes(f.file()))&&owner.captureCheckpoint()==null,"boss exact acknowledged capture");
+            try{owner.publishCheckpoint(other);throw new AssertionError("boss duplicate accepted");}catch(IOException expected){}
+            check(batches(f).size()==1,"stale boss cut journaled");
+        }
+        try(var cold=open(f)){check(owner(cold,f).captureCheckpoint()==null,"boss captured cold empty is dirty");}
+        System.out.println("boss capture: no stage/write/ack, changed scalar tick and duplicate refused, cold clean");
+    }
+
     public static void main(String[] args)throws Exception{
         if(args.length==2){child(new Fixture(Path.of(args[0]),Path.of(args[1])));return;}
         var temp=Files.createTempDirectory("ordinary-plain-boss");
@@ -154,6 +178,7 @@ public final class StockPlainBossDataSaveTest {
                 try(var save=open(probe)){check(maybe(save,probe).isEmpty(),"unsupported physical source selected");}
                 check(Files.notExists(probe.file()),"unsupported boss source manufactured");return;
             }
+            captureOnly(setup(temp.resolve("capture-only")));
             fresh(probe,out);existing(setup(temp.resolve("loaded")),out);
             refused(setup(temp.resolve("players")),new CompoundTag(Map.of("test:bar",bar("saved player",Map.of("Players",new ListTag(11,List.of(new IntArrayTag(new int[]{1,2,3,4}))))))));
             refused(setup(temp.resolve("component")),new CompoundTag(Map.of("test:bar",new CompoundTag(Map.of("Name",new CompoundTag(Map.of("text",new StringTag("styled"),"bold",new ByteTag((byte)1))))))));

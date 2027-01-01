@@ -146,6 +146,31 @@ public final class StockEmptyRaidsSaveTest {
             step(owner,20,true);save.rescueTick(20);owner.checkpoint();
         }
     }
+    private static void captureOnly(Fixture f)throws Exception{
+        try(var save=open(f)){
+            var owner=owner(save,f);step(owner,200,true);save.rescueTick(200);
+            List<Path> before;try(var files=Files.list(f.file().getParent())){before=files.sorted().toList();}
+            var first=owner.captureCheckpoint();var duplicate=owner.captureCheckpoint();
+            check(first!=null&&first.tick()==200&&first.hasIntent(),"raid exact capture");
+            try(var files=Files.list(f.file().getParent())){
+                check(files.sorted().toList().equals(before)&&batches(f).isEmpty()&&!Files.exists(f.file()),"raid capture touched disk");
+            }
+            step(owner,200,true);owner.publishCheckpoint(first);
+            check(Arrays.equals(first.exact(),journal(f,200))&&Arrays.equals(first.exact(),Files.readAllBytes(f.file()))&&
+                    StockEmptyRaidsData.canonical(WorldTimeFiles.Image.capture(f.file())).ticks()==200,"raid older captured image drifted");
+            try{owner.publishCheckpoint(duplicate);throw new AssertionError("raid duplicate accepted");}catch(IOException expected){}
+            check(batches(f).size()==1,"stale raid cut journaled");
+            save.rescueTick(400);var younger=owner.captureCheckpoint();check(younger!=null,"raid younger dirty epoch lost");
+            step(owner,1,true);owner.publishCheckpoint(younger);
+            check(Arrays.equals(younger.exact(),journal(f,400))&&StockEmptyRaidsData.canonical(WorldTimeFiles.Image.capture(f.file())).ticks()==400&&
+                    owner.captureCheckpoint()==null,"raid non-dirty live turn dirtied accepted epoch");
+        }
+        try(var cold=open(f)){
+            owner(cold,f);check(StockEmptyRaidsData.canonical(WorldTimeFiles.Image.capture(f.file())).ticks()==400,"raid captured latest not cold");
+        }
+        System.out.println("dimension raid capture: no stage/write/ack; younger dirty epoch retained, non-dirty running turn unchanged, cold latest");
+    }
+
     public static void main(String[] args)throws Exception{
         if(args.length==3){child(new Fixture(Path.of(args[0]),Path.of(args[1]),args[2]));return;}
         Path temp=Files.createTempDirectory("ordinary-empty-raids");
@@ -157,6 +182,7 @@ public final class StockEmptyRaidsSaveTest {
                 check(Files.notExists(probe.file()),"unsupported raid source manufactured");
                 return;
             }
+            captureOnly(setup(temp.resolve("capture-only"),NETHER));
             fresh(probe,out==null?null:out.resolve("overworld"));
             existing(setup(temp.resolve("end"),END),out==null?null:out.resolve("the_end"),7,199,1,200);
             existing(setup(temp.resolve("nether"),NETHER),out==null?null:out.resolve("the_nether"),22,Integer.MAX_VALUE-1,50,-2147483600);

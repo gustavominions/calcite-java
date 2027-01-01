@@ -45,6 +45,7 @@ final class StockWanderingTraderData {
     private int delay,chance,until=MINUTE;
     private final WorldgenRandom.Legacy ownRandom;
     private boolean dirty;
+    private long dirtyEpoch;
     StockWanderingTraderData(Saved source,long seed){
         delay=source.delay;chance=source.chance;ownRandom=new WorldgenRandom.Legacy(seed);
     }
@@ -52,7 +53,7 @@ final class StockWanderingTraderData {
         if(!normal||!spawnMobs||!spawnTraders)return;
         if(--until>0)return;
         until=MINUTE;
-        delay-=MINUTE;dirty=true;
+        delay-=MINUTE;dirty=true;dirtyEpoch++;
         if(delay>0)return;
         delay=DAY;
         int before=chance;
@@ -64,5 +65,6 @@ final class StockWanderingTraderData {
     }
     boolean dirty(){return dirty;}
     CompoundTag pack(){return new Saved(delay,chance).pack();}
-    void checkpointed(){dirty=false;}
+    long dirtyEpoch(){return dirtyEpoch;}
+    void checkpointed(long captured){if(dirtyEpoch==captured)dirty=false;}
 }

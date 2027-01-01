@@ -152,6 +152,30 @@ public final class StockWanderingTraderSaveTest {
         }
     }
 
+    private static void captureOnly(Fixture f)throws Exception{
+        try(var save=SavedWorldStart.openWithRescueJournal(f.world,f.logs,"world",16L<<20)){
+            var owner=owner(save,f,22);normal(owner,1200);save.rescueTick(1200);
+            List<Path> before;try(var files=Files.list(f.file.getParent())){before=files.sorted().toList();}
+            var first=owner.captureCheckpoint();var duplicate=owner.captureCheckpoint();
+            check(first!=null&&first.tick()==1200&&first.hasIntent()&&first.target().equals(f.file),"trader exact captured cut");
+            byte[] exact=first.exact();var external=first.exact();external[0]^=1;
+            try(var files=Files.list(f.file.getParent())){
+                check(files.sorted().toList().equals(before)&&batches(f).isEmpty()&&!Files.exists(f.file),"trader capture touched disk");
+            }
+            normal(owner,1200);owner.publishCheckpoint(first);
+            check(Arrays.equals(exact,Files.readAllBytes(f.file))&&Arrays.equals(exact,journal(f,1200))&&state(f).delay()==22800,"trader older captured image drifted");
+            try{owner.publishCheckpoint(duplicate);throw new AssertionError("trader duplicate capture accepted");}catch(IOException expected){}
+            check(batches(f).size()==1,"stale trader cut journaled");
+            save.rescueTick(2400);var younger=owner.captureCheckpoint();check(younger!=null,"trader younger dirty epoch lost");
+            owner.publishCheckpoint(younger);
+            check(Arrays.equals(younger.exact(),Files.readAllBytes(f.file))&&state(f).delay()==21600&&owner.captureCheckpoint()==null,"trader younger cut not retired");
+        }
+        try(var cold=SavedWorldStart.openWithRescueJournal(f.world,f.logs,"world",16L<<20)){
+            owner(cold,f,22);check(state(f).delay()==21600,"trader captured latest not cold");
+        }
+        System.out.println("trader capture: no stage/write/ack; exact older and younger receipts, duplicate refused, cold latest");
+    }
+
     public static void main(String[] args)throws Exception{
         if(args.length==2){child(Path.of(args[0]),Path.of(args[1]));return;}
         Path root=Files.createTempDirectory("stock-wandering-trader-save");
@@ -167,6 +191,7 @@ public final class StockWanderingTraderSaveTest {
             }
             Path out=args.length==1?Files.createDirectories(Path.of(args[0])):null;
             if(out!=null)Files.writeString(out.resolve("seed.txt"),Long.toString(StockLevelRandom.dimensionSeed(47,"minecraft:wandering_trader")));
+            captureOnly(prepare(root.resolve("capture-only")));
             absence(prepare(root.resolve("absence")),out==null?null:out.resolve("absence"));
             reset(prepare(root.resolve("reset")),out==null?null:out.resolve("reset"));
             refused(prepare(root.resolve("explicit-default")),new CompoundTag(Map.of("spawn_delay",new IntTag(24000))));

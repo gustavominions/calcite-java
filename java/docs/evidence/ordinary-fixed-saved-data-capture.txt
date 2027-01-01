@@ -1,0 +1,12 @@
+trader capture: no stage/write/ack; exact older and younger receipts, duplicate refused, cold latest
+ordinary empty Overworld trader: six exact typed native saves, gated minute/independent RNG, fresh cold counter, dirty unsupported scope retired; actual journal-before-move halt, substituted stage refusal and cold restore
+dimension raid capture: no stage/write/ack; younger dirty epoch retained, non-dirty running turn unchanged, cold latest
+ordinary empty raids: 3 dimensions, exact native first/periodic/cold envelopes; signed wrap, 4 source refusals, disabled owner, real halt and foreign stage identity, healthy retirement
+scoreboard capture: no stage/write/ack, logical snapshot unchanged, duplicate refused, cold clean
+ordinary initial dummy scoreboard: native fresh+positive stable order, six objectives/nine scores, logical snapshot retained, two younger guards, four refusals, actual halt and same-byte stage, cold exact
+boss capture: no stage/write/ack, changed scalar tick and duplicate refused, cold clean
+ordinary plaintext boss saved bank: native fresh/positive/no-op, eight canonical rows, no viewers or commands, four refusals, actual halt, foreign same-byte stage, intact cold retirement
+actual peer-free ordinary online Overworld: gated countdown, independent seed 22, periodic full reset, another dirty minute saved on stop, typed journal retired and cold exact
+actual peer-free stock level turns: 3 dimensions, raids gamerule off, paused 21, clean before 200, periodic 207 / stop 403, physical typed journal cold exact
+actual ordinary initial dummy scoreboard: 6 objectives/9 fake scores, native physical periodic order, preexisting command snapshot retained, exact cold/retired
+actual ordinary local plaintext boss load: eight saved rows converted to canonical gzip by periodic save, cold stop exact inode/mtime/bytes, journal retired; no command/viewer path

@@ -1633,12 +1633,41 @@ public final class SavedWorldStart implements AutoCloseable {
             return Optional.of(new StockInitialScoreboardSave(board,source,board.image,board.data,packed));
         }catch(IOException|IllegalArgumentException unsuitable){return Optional.empty();}
     }
+    /** Exact cut of a particular already-owned fixed ordinary bank. It
+     * neither claims a new live owner nor retires a dirty generation. The
+     * accepted ordinal also invalidates a duplicate cut when publication
+     * kept the same physical source (native saved-data no-op). */
+    static final class OrdinaryFixedSave<S extends WorldTimeFiles.FixedOrdinarySource<S>> {
+        private final Object owner;
+        private final long ordinal,dirtyEpoch,tick;
+        private final StockWorldRescue journal;
+        private final WorldTimeFiles.FixedOrdinaryCapture<S> file;
+        private OrdinaryFixedSave(Object owner,long ordinal,long dirtyEpoch,StockWorldRescue journal,long tick,WorldTimeFiles.FixedOrdinaryCapture<S> file){
+            this.owner=owner;this.ordinal=ordinal;this.dirtyEpoch=dirtyEpoch;this.journal=journal;this.tick=tick;this.file=file;
+        }
+        Path target(){return file.target();}
+        long tick(){return tick;}
+        byte[] exact(){return file.exact();}
+        boolean hasIntent(){return file.hasIntent();}
+        private void require(Object current,long generation,S source)throws IOException{
+            if(owner!=current||ordinal!=generation||file.source()!=source)
+                throw new IOException("stale ordinary fixed saved data capture");
+        }
+        private void requireScalarJournal(StockWorldRescue current,long currentTick)throws IOException{
+            if(journal!=current||tick!=currentTick)throw new IOException("ordinary fixed saved data scalar journal cut changed");
+        }
+        private S accepted(WorldTimeFiles.FixedOrdinaryReceipt<S> receipt)throws IOException{
+            return file.accept(receipt);
+        }
+    }
+
     public final class StockInitialScoreboardSave{
         private final StockScoreboardSave board;
         private final WorldTimeFiles.OrdinaryInitialScoreSource source;
         private final WorldTimeFiles.Image beforeImage;
         private final CompoundTag beforeData,packed;
         private boolean disabled;
+        private long acceptedOrdinal;
         private WorldTimeFiles.StagedWitness stagedWitness;
         private StockInitialScoreboardSave(StockScoreboardSave board,WorldTimeFiles.OrdinaryInitialScoreSource source,
                 WorldTimeFiles.Image beforeImage,CompoundTag beforeData,CompoundTag packed){
@@ -1651,24 +1680,46 @@ public final class SavedWorldStart implements AutoCloseable {
             }
         }
         public void disable(){synchronized(SavedWorldStart.this){disabled=true;}}
-        public void checkpoint()throws IOException{
+        private boolean current(){
+            return !disabled&&ordinaryEmptyTraderScope()&&!board.changedSinceLoad&&board.data==beforeData&&board.image==beforeImage;
+        }
+        OrdinaryFixedSave<WorldTimeFiles.OrdinaryInitialScoreSource> captureCheckpoint()throws IOException{
             synchronized(SavedWorldStart.this){
                 active();requireKnownSave();
-                if(disabled||!ordinaryEmptyTraderScope()||board.changedSinceLoad||board.data!=beforeData||board.image!=beforeImage){
-                    disabled=true;return;
-                }
+                if(!current())return null;
                 board.check();
+                return new OrdinaryFixedSave<>(this,acceptedOrdinal,0,rescue,capturedRescueTick(),WorldTimeFiles.captureOrdinaryInitialScoreData(source,packed));
+            }
+        }
+        private void acceptCheckpoint(OrdinaryFixedSave<WorldTimeFiles.OrdinaryInitialScoreSource> cut,
+                WorldTimeFiles.FixedOrdinaryReceipt<WorldTimeFiles.OrdinaryInitialScoreSource> receipt)throws IOException{
+            if(!current())throw new IOException("initial scoreboard capture owner changed");
+            cut.require(this,acceptedOrdinal,source);
+            // Only physical row order (or absence) changes. The logical
+            // command snapshot and its existing indexed view stay owned.
+            board.image=cut.accepted(receipt).image();acceptedOrdinal++;disabled=true;
+        }
+        public void checkpoint()throws IOException{
+            synchronized(SavedWorldStart.this){
+                var cut=captureCheckpoint();
+                if(cut==null){disabled=true;return;}
+                publishCheckpoint(cut);
+            }
+        }
+        void publishCheckpoint(OrdinaryFixedSave<WorldTimeFiles.OrdinaryInitialScoreSource> cut)throws IOException{
+            synchronized(SavedWorldStart.this){
+                active();requireKnownSave();
+                if(cut==null||!(current()))throw new IOException("ordinary fixed saved data capture no longer owned");
+                cut.require(this,acceptedOrdinal,source);cut.requireScalarJournal(rescue,capturedRescueTick());
                 var publication=new SavePublication();
                 try{
-                    var written=WorldTimeFiles.writeOrdinaryInitialScoreData(source,packed,(stage,exact)->{
+                    var receipt=cut.file.publish((witness,exact)->{
+                        var stage=new WorldTimeFiles.Staged(witness.target(),witness.physical());
                         publication.part=SaveWriteUncertain.Part.SCOREBOARD;
                         if(rescue!=null)rescue.ordinaryInitialScoreboard(stage,exact);
                         if(stagedWitness!=null)stagedWitness.staged(List.of(stage));
                     });
-                    // Only physical row order (or absence) changed. The
-                    // established logical command snapshot and all its
-                    // existing equality/stale-write checks remain intact.
-                    board.image=written.image();disabled=true;
+                    acceptCheckpoint(cut,receipt);
                 }catch(IOException|RuntimeException failure){
                     if(publication.part==null)throw failure;
                     var uncertain=new SaveWriteUncertain(publication.part,failure);uncertainSave=uncertain;throw uncertain;
@@ -6440,6 +6491,7 @@ public final class SavedWorldStart implements AutoCloseable {
         private WorldTimeFiles.OrdinaryTraderSource source;
         private final StockWanderingTraderData data;
         private boolean disabled;
+        private long acceptedOrdinal;
         private WorldTimeFiles.StagedWitness stagedWitness;
         void observeStage(WorldTimeFiles.StagedWitness witness)throws IOException{
             synchronized(SavedWorldStart.this){
@@ -6458,21 +6510,44 @@ public final class SavedWorldStart implements AutoCloseable {
                 data.tickEmpty(normal,mobs,traders);
             }
         }
+        OrdinaryFixedSave<WorldTimeFiles.OrdinaryTraderSource> captureCheckpoint()throws IOException{
+            synchronized(SavedWorldStart.this){
+                active();requireKnownSave();
+                if(disabled||!ordinaryEmptyTraderScope()||!data.dirty())return null;
+                var expected=directory("data/minecraft",true).resolve("wandering_trader.dat");
+                if(!source.image().path().equals(expected))throw new IOException("ordinary fixed saved data source changed");
+                return new OrdinaryFixedSave<>(this,acceptedOrdinal,data.dirtyEpoch(),rescue,capturedRescueTick(),WorldTimeFiles.captureOrdinaryTraderData(source,data.pack()));
+            }
+        }
+        private void acceptCheckpoint(OrdinaryFixedSave<WorldTimeFiles.OrdinaryTraderSource> cut,
+                WorldTimeFiles.FixedOrdinaryReceipt<WorldTimeFiles.OrdinaryTraderSource> receipt)throws IOException{
+            if(disabled||!ordinaryEmptyTraderScope())throw new IOException("ordinary fixed saved data capture owner changed");
+            cut.require(this,acceptedOrdinal,source);
+            source=cut.accepted(receipt);acceptedOrdinal++;
+            data.checkpointed(cut.dirtyEpoch);
+        }
         public void checkpoint()throws IOException{
             synchronized(SavedWorldStart.this){
                 active();requireKnownSave();
                 if(disabled||!ordinaryEmptyTraderScope()){disabled=true;return;}
-                if(!data.dirty())return;
+                var cut=captureCheckpoint();if(cut==null)return;
+                publishCheckpoint(cut);
+            }
+        }
+        void publishCheckpoint(OrdinaryFixedSave<WorldTimeFiles.OrdinaryTraderSource> cut)throws IOException{
+            synchronized(SavedWorldStart.this){
+                active();requireKnownSave();
+                if(cut==null||!(!disabled&&ordinaryEmptyTraderScope()&&data.dirty()))throw new IOException("ordinary fixed saved data capture no longer owned");
+                cut.require(this,acceptedOrdinal,source);cut.requireScalarJournal(rescue,capturedRescueTick());
                 var publication=new SavePublication();
-                Path expected=directory("data/minecraft",true).resolve("wandering_trader.dat");
-                if(!source.image().path().equals(expected))throw new IOException("ordinary wandering trader source changed");
                 try{
-                    source=WorldTimeFiles.writeOrdinaryTraderData(source,data.pack(),(stage,exact)->{
+                    var receipt=cut.file.publish((witness,exact)->{
+                        var stage=new WorldTimeFiles.Staged(witness.target(),witness.physical());
                         publication.part=SaveWriteUncertain.Part.TRADER_DATA;
                         if(rescue!=null)rescue.ordinaryTraderData(stage,exact);
                         if(stagedWitness!=null)stagedWitness.staged(List.of(stage));
                     });
-                    data.checkpointed();
+                    acceptCheckpoint(cut,receipt);
                 }catch(IOException|RuntimeException failure){
                     if(publication.part==null)throw failure;
                     var uncertain=new SaveWriteUncertain(publication.part,failure);uncertainSave=uncertain;throw uncertain;
@@ -6512,6 +6587,7 @@ public final class SavedWorldStart implements AutoCloseable {
         private WorldTimeFiles.OrdinaryEmptyRaidSource source;
         private final StockEmptyRaidsData data;
         private boolean disabled;
+        private long acceptedOrdinal;
         private WorldTimeFiles.StagedWitness stagedWitness;
         private StockEmptyRaidSave(String dimension,WorldTimeFiles.OrdinaryEmptyRaidSource source,StockEmptyRaidsData data){
             this.dimension=dimension;this.source=source;this.data=data;
@@ -6530,21 +6606,44 @@ public final class SavedWorldStart implements AutoCloseable {
                 data.tick(runs);
             }
         }
+        OrdinaryFixedSave<WorldTimeFiles.OrdinaryEmptyRaidSource> captureCheckpoint()throws IOException{
+            synchronized(SavedWorldStart.this){
+                active();requireKnownSave();
+                if(disabled||!ordinaryEmptyRaidScope(dimension)||!data.dirty())return null;
+                var expected=directory(dimensionPath(dimension)+"/data/minecraft",true).resolve("raids.dat");
+                if(!source.image().path().equals(expected))throw new IOException("ordinary fixed saved data source changed");
+                return new OrdinaryFixedSave<>(this,acceptedOrdinal,data.dirtyEpoch(),rescue,capturedRescueTick(),WorldTimeFiles.captureOrdinaryEmptyRaidData(source,data.pack()));
+            }
+        }
+        private void acceptCheckpoint(OrdinaryFixedSave<WorldTimeFiles.OrdinaryEmptyRaidSource> cut,
+                WorldTimeFiles.FixedOrdinaryReceipt<WorldTimeFiles.OrdinaryEmptyRaidSource> receipt)throws IOException{
+            if(disabled||!ordinaryEmptyRaidScope(dimension))throw new IOException("ordinary fixed saved data capture owner changed");
+            cut.require(this,acceptedOrdinal,source);
+            source=cut.accepted(receipt);acceptedOrdinal++;
+            data.checkpointed(cut.dirtyEpoch);
+        }
         public void checkpoint()throws IOException{
             synchronized(SavedWorldStart.this){
                 active();requireKnownSave();
                 if(disabled||!ordinaryEmptyRaidScope(dimension)){disabled=true;return;}
-                if(!data.dirty())return;
+                var cut=captureCheckpoint();if(cut==null)return;
+                publishCheckpoint(cut);
+            }
+        }
+        void publishCheckpoint(OrdinaryFixedSave<WorldTimeFiles.OrdinaryEmptyRaidSource> cut)throws IOException{
+            synchronized(SavedWorldStart.this){
+                active();requireKnownSave();
+                if(cut==null||!(!disabled&&ordinaryEmptyRaidScope(dimension)&&data.dirty()))throw new IOException("ordinary fixed saved data capture no longer owned");
+                cut.require(this,acceptedOrdinal,source);cut.requireScalarJournal(rescue,capturedRescueTick());
                 var publication=new SavePublication();
-                var expected=directory(dimensionPath(dimension)+"/data/minecraft",true).resolve("raids.dat");
-                if(!source.image().path().equals(expected))throw new IOException("empty raids source changed");
                 try{
-                    source=WorldTimeFiles.writeOrdinaryEmptyRaidData(source,data.pack(),(stage,exact)->{
+                    var receipt=cut.file.publish((witness,exact)->{
+                        var stage=new WorldTimeFiles.Staged(witness.target(),witness.physical());
                         publication.part=SaveWriteUncertain.Part.EMPTY_RAIDS;
                         if(rescue!=null)rescue.ordinaryEmptyRaids(dimension,stage,exact);
                         if(stagedWitness!=null)stagedWitness.staged(List.of(stage));
                     });
-                    data.checkpointed();
+                    acceptCheckpoint(cut,receipt);
                 }catch(IOException|RuntimeException failure){
                     if(publication.part==null)throw failure;
                     var uncertain=new SaveWriteUncertain(publication.part,failure);uncertainSave=uncertain;throw uncertain;
@@ -6571,6 +6670,7 @@ public final class SavedWorldStart implements AutoCloseable {
         private WorldTimeFiles.OrdinaryPlainBossSource source;
         private final StockPlainBossBarsData data;
         private boolean disabled;
+        private long acceptedOrdinal;
         private WorldTimeFiles.StagedWitness stagedWitness;
         private StockPlainBossSave(WorldTimeFiles.OrdinaryPlainBossSource source,StockPlainBossBarsData data){this.source=source;this.data=data;}
         void observeStage(WorldTimeFiles.StagedWitness witness)throws IOException{
@@ -6580,22 +6680,44 @@ public final class SavedWorldStart implements AutoCloseable {
             }
         }
         public void disable(){synchronized(SavedWorldStart.this){disabled=true;}}
+        OrdinaryFixedSave<WorldTimeFiles.OrdinaryPlainBossSource> captureCheckpoint()throws IOException{
+            synchronized(SavedWorldStart.this){
+                active();requireKnownSave();
+                if(disabled||!ordinaryEmptyTraderScope()||!data.dirty())return null;
+                var expected=directory("data/minecraft",true).resolve("custom_boss_events.dat");
+                if(!source.image().path().equals(expected))throw new IOException("ordinary fixed saved data source changed");
+                return new OrdinaryFixedSave<>(this,acceptedOrdinal,0,rescue,capturedRescueTick(),WorldTimeFiles.captureOrdinaryPlainBossData(source,data.pack()));
+            }
+        }
+        private void acceptCheckpoint(OrdinaryFixedSave<WorldTimeFiles.OrdinaryPlainBossSource> cut,
+                WorldTimeFiles.FixedOrdinaryReceipt<WorldTimeFiles.OrdinaryPlainBossSource> receipt)throws IOException{
+            if(disabled||!ordinaryEmptyTraderScope())throw new IOException("ordinary fixed saved data capture owner changed");
+            cut.require(this,acceptedOrdinal,source);
+            source=cut.accepted(receipt);acceptedOrdinal++;
+            data.checkpointed();
+        }
         public void checkpoint()throws IOException{
             synchronized(SavedWorldStart.this){
                 active();requireKnownSave();
                 if(disabled||!ordinaryEmptyTraderScope()){disabled=true;return;}
-                if(!data.dirty())return;
+                var cut=captureCheckpoint();if(cut==null)return;
+                publishCheckpoint(cut);
+            }
+        }
+        void publishCheckpoint(OrdinaryFixedSave<WorldTimeFiles.OrdinaryPlainBossSource> cut)throws IOException{
+            synchronized(SavedWorldStart.this){
+                active();requireKnownSave();
+                if(cut==null||!(!disabled&&ordinaryEmptyTraderScope()&&data.dirty()))throw new IOException("ordinary fixed saved data capture no longer owned");
+                cut.require(this,acceptedOrdinal,source);cut.requireScalarJournal(rescue,capturedRescueTick());
                 var publication=new SavePublication();
-                var expected=directory("data/minecraft",true).resolve("custom_boss_events.dat");
-                if(!source.image().path().equals(expected))throw new IOException("plaintext boss source changed");
                 try{
-                    source=WorldTimeFiles.writeOrdinaryPlainBossData(source,data.pack(),(witness,exact)->{
+                    var receipt=cut.file.publish((witness,exact)->{
                         publication.part=SaveWriteUncertain.Part.PLAIN_BOSS_DATA;
                         if(rescue!=null)rescue.ordinaryPlainBossData(witness,exact);
                         if(stagedWitness!=null&&!witness.alreadyNamed())
                             stagedWitness.staged(List.of(new WorldTimeFiles.Staged(witness.target(),witness.physical())));
                     });
-                    data.checkpointed();
+                    acceptCheckpoint(cut,receipt);
                 }catch(IOException|RuntimeException failure){
                     if(publication.part==null)throw failure;
                     var uncertain=new SaveWriteUncertain(publication.part,failure);uncertainSave=uncertain;throw uncertain;
