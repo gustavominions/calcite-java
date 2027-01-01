@@ -106,6 +106,113 @@ final class StockFiveGrid {
         if(faces!=null){main.retain(v);trigger.retain(v);gap.retain(v);a.retain(v);b.retain(v);}
     }
 
+    record EarlyStats(int solid,int negative,int filled){}
+    // Native sampler_ops.corner_bounds: the aligned 4x8x4 cell's
+    // eight-corner hull is exact f32->f64 without widening. Widen at
+    // the arithmetic operations in sampler.calx, not at raw samples.
+    private record Bound(double lo,double hi){
+        static final Bound UNBOUNDED=new Bound(Double.NEGATIVE_INFINITY,Double.POSITIVE_INFINITY);
+        static Bound widen(double lo,double hi){
+            if(Double.isNaN(lo)||Double.isNaN(hi))return UNBOUNDED;
+            return new Bound(Math.abs(lo)>1e30?Double.NEGATIVE_INFINITY:lo-(Math.abs(lo)*1e-5+1e-6),
+                    Math.abs(hi)>1e30?Double.POSITIVE_INFINITY:hi+(Math.abs(hi)*1e-5+1e-6));
+        }
+        Bound abs(){
+            if(lo>=0)return this;
+            if(hi<=0)return new Bound(-hi,-lo);
+            return new Bound(0,Math.max(-lo,hi));
+        }
+        Bound max(Bound b){return new Bound(Math.max(lo,b.lo),Math.max(hi,b.hi));}
+        Bound min(Bound b){return new Bound(Math.min(lo,b.lo),Math.min(hi,b.hi));}
+        Bound add(Bound b){return widen(lo+b.lo,hi+b.hi);}
+        Bound mul(double gain){
+            double a=lo*gain,b=hi*gain;return widen(Math.min(a,b),Math.max(a,b));
+        }
+        Bound squeeze(){return widen(squeezed(lo),squeezed(hi));}
+        private static double squeezed(double v){
+            double c=Math.clamp(v,-1.0,1.0);return c/2.0-c*c*c/24.0;
+        }
+        Bound union(Bound b){return new Bound(Math.min(lo,b.lo),Math.max(hi,b.hi));}
+    }
+
+    /** Native prove over the authenticated stock DAG. The first filled
+     * tile retains its actually-used grids. Missing noodle grids are
+     * unbounded for the proof; they remain lazy for the exact fallback. */
+    static EarlyStats earlyFill(Plan plan,int bx,int by,int bz,int height,Corner source,float[][] out,int[] rows,TerrainAquifer aq){
+        var main=new Lattice(bx,by,bz,height,plan.main(),source);
+        var trigger=new Lattice(bx,by,bz,height,plan.trigger(),source);
+        var gap=new Lattice(bx,by,bz,height,plan.gap(),source);
+        var a=new Lattice(bx,by,bz,height,plan.a(),source);
+        var b=new Lattice(bx,by,bz,height,plan.b(),source);
+        java.util.Arrays.fill(rows,TerrainAquifer.UNKNOWN_ROW);
+        int layers=height>>3,solid=0,negative=0;
+        // The first tile is filled without density bounds, as native.
+        fillTile(plan,main,trigger,gap,a,b,0,0,height,out,rows);
+        boolean noodleKept=gap.hasSamples()&&a.hasSamples()&&b.hasSamples();
+        // Native prove visits the remaining tile boxes in Z, X, Y order.
+        // Only branch-local complete bounds can skip actual f32 evaluation.
+        for(int tz=0;tz<4;tz++)for(int tx=0;tx<4;tx++){
+            int tile=tz*4+tx;if(tile==0)continue;
+            int base=(tx*5+tz)*main.planes;
+            for(int layer=0;layer<layers;layer++){
+                int p=base+layer,at=tile*height+(layer<<3),y=by+(layer<<3);
+                Bound d=main.hull(p).squeeze(),tr=trigger.hull(p),noodle;
+                Bound inside=Bound.widen(plan.inside(),plan.inside());
+                // Native choice_side uses exclusive upper bound.
+                if(tr.lo>=plan.min()&&tr.hi<plan.max())noodle=inside;
+                else{
+                    Bound outside=noodleKept?gap.hull(p).add(a.hull(p).abs().max(b.hull(p).abs()).mul(plan.gain())):Bound.UNBOUNDED;
+                    noodle=tr.hi<plan.min()||tr.lo>=plan.max()?outside:inside.union(outside);
+                }
+                d=d.min(noodle).add(new Bound(0,0)); // native final beard zero
+                if(d.lo>0.0001){
+                    java.util.Arrays.fill(rows,at,at+8,TerrainAquifer.SOLID_ROW);solid++;
+                }else if(d.hi< -0.0001&&aq.proveEarlyNegative(rows,at,bx+tx*4,y,bz+tz*4,y+8))negative++;
+            }
+        }
+        // Only unknown positive/negative runs have real densities; no
+        // synthetic values are written for a proved solid or fluid row.
+        for(int tz=0;tz<4;tz++)for(int tx=0;tx<4;tx++)
+            if(tx!=0||tz!=0)fillTile(plan,main,trigger,gap,a,b,tx,tz,height,out,rows);
+        return new EarlyStats(solid,negative,16*layers-solid-negative);
+    }
+
+    private static void fillTile(Plan plan,Lattice main,Lattice trigger,Lattice gap,Lattice a,Lattice b,
+                                 int tx,int tz,int height,float[][] out,int[] rows){
+        int tile=(tz*4+tx)*height,base=(tx*5+tz)*main.planes;
+        for(int x=tx*4;x<tx*4+4;x++)for(int z=tz*4;z<tz*4+4;z++){
+            float fx=(x&3)*.25f,fz=(z&3)*.25f,m0=0,t0=0,m1=0,t1=0;
+            int previous=-2;
+            for(int layer=0;layer<(height>>3);layer++){
+                int local=layer<<3;
+                if(TerrainAquifer.earlyRow(rows[tile+local]))continue;
+                int p=base+layer;
+                m0=layer==previous+1?m1:main.plane(p,fx,fz);
+                t0=layer==previous+1?t1:trigger.plane(p,fx,fz);
+                m1=main.plane(p+1,fx,fz);t1=trigger.plane(p+1,fx,fz);previous=layer;
+                float ms=(m1-m0)*.125f,ts=(t1-t0)*.125f;
+                boolean branch=false;float g0=0,gs=0,a0=0,as=0,b0=0,bs=0;
+                int part=local/192,n=Math.min(192,height-part*192),off=(x*16+z)*n+local%192;
+                float[] dst=out[part];
+                for(int dy=0;dy<8;dy++){
+                    float solid=DensityUnary.SQUEEZE.sample(m0+ms*dy),decision=t0+ts*dy;
+                    float noodle=plan.inside();
+                    if(!DensitySelector.inRange(decision,plan.min(),plan.max())){
+                        if(!branch){
+                            g0=gap.plane(p,fx,fz);gs=(gap.plane(p+1,fx,fz)-g0)*.125f;
+                            a0=a.plane(p,fx,fz);as=(a.plane(p+1,fx,fz)-a0)*.125f;
+                            b0=b.plane(p,fx,fz);bs=(b.plane(p+1,fx,fz)-b0)*.125f;
+                            branch=true;
+                        }
+                        float peak=Math.max(Math.abs(a0+as*dy),Math.abs(b0+bs*dy));
+                        noodle=(g0+gs*dy)+(peak==0f?0f:peak*plan.gain());
+                    }
+                    dst[off+dy]=Math.min(solid,noodle)+0f;
+                }
+            }
+        }
+    }
+
     static boolean columnEligible(TerrainNoise.Volume v) {
         return v.width()==1&&v.depth()==1&&v.stepX()==1&&v.stepY()==1&&v.stepZ()==1
                 && v.height()>=16&&v.height()<=384&&(v.height()&7)==0&&(v.y()&7)==0
@@ -187,6 +294,20 @@ final class StockFiveGrid {
             values=new float[25*planes];present=new boolean[25*planes];
             face=faces==null?null:faces.table(node);
             if(face!=null)face.read(v,values,present);
+        }
+        Lattice(int bx,int by,int bz,int height,int node,Corner sample){
+            this.bx=bx;this.by=by;this.bz=bz;this.node=node;this.sample=sample;
+            planes=(height>>3)+1;values=new float[25*planes];present=new boolean[25*planes];face=null;
+        }
+        boolean hasSamples(){for(boolean live:present)if(live)return true;return false;}
+        Bound hull(int p){
+            double lo=Double.POSITIVE_INFINITY,hi=Double.NEGATIVE_INFINITY;
+            for(int dx=0;dx<2;dx++)for(int dz=0;dz<2;dz++)for(int dy=0;dy<2;dy++){
+                float v=corner(p+(dx*5+dz)*planes+dy);
+                if(!Float.isFinite(v))return Bound.UNBOUNDED;
+                lo=Math.min(lo,v);hi=Math.max(hi,v);
+            }
+            return new Bound(lo,hi);
         }
         void retain(TerrainNoise.Volume v){face.write(v,values,present);}
 

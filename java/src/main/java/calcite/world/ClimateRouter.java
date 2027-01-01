@@ -519,6 +519,30 @@ public final class ClimateRouter {
         }
     }
 
+    /** Ordinary material-only CPU cut. No public raw-density call can
+     * use proved-but-unwritten output words. The explicit full lattice
+     * is a bounded corner volume, not a larger public block volume. */
+    StockFiveGrid.EarlyStats terrainEarlyTiles(Context context,int bx,int low,int bz,int height,float[][] out,int[] rows,TerrainAquifer aq){
+        if(context.router!=this||context.blendAccess!=null||!data.stockTerrain||legacy||fiveGrid==null||!aq.ordinaryBoxProofs()
+                ||(bx&15)!=0||(bz&15)!=0||(low&15)!=0||(height&15)!=0||height<=0||height>384||low<-64||low+height>320
+                ||bx< -30_000_000||bz< -30_000_000||bx>29_999_984||bz>29_999_984||rows.length!=16*height)return null;
+        int parts=(height+191)/192;
+        if(out.length<parts)return null;
+        for(int p=0;p<parts;p++)
+            if(out[p]==null||out[p].length<256*Math.min(192,height-p*192))return null;
+        var whole=new TerrainNoise.Volume(5,(height>>3)+1,5,bx,low,bz,4,8,4);
+        var previous=context.corners;var previousBox=context.bulk;var previousAxes=context.axes;
+        boolean previousFiveGrid=context.fiveGridCorners;
+        try{
+            begin(context);
+            context.corners=new StockCornerGrid.Scope(whole,gridSlots);
+            context.axes=axisFields.scope(whole);context.bulk=null;context.fiveGridCorners=true;
+            return StockFiveGrid.earlyFill(fiveGrid,bx,low,bz,height,context::asVolume,out,rows,aq);
+        }finally{
+            context.corners=previous;context.bulk=previousBox;context.axes=previousAxes;context.fiveGridCorners=previousFiveGrid;
+        }
+    }
+
     /** Stock base-height band evaluation with the exact original whole
      * column boundary; changing the volume per band changes interpolation
      * at singleton/aligned axes. No interval/sign approximation. */

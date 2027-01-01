@@ -33,7 +33,8 @@ final class TerrainAquifer {
     private final int sea,air,water,lava,solid,skipAbove;
     private final Status globalWater, globalLava;
     private final int maxSurface;
-    private final boolean preseeded;
+    private final boolean preseeded,chunkCut;
+    private final int cutX,cutY,cutZ,cutTop;
     // Native cell_status/locations: a bounded dense Y/Z/X bank for
     // ordinary generation volumes. Retain the scalar map for unusual
     // packed-int diagnostics/out-of-cut internal probes.
@@ -71,6 +72,8 @@ final class TerrainAquifer {
                    int minX,int minY,int minZ,int maxX,int maxY,int maxZ,ClimateRouter.BlendAccess blend,
                    NativeTerrainFill given) {
         preseeded=given!=null;
+        cutX=minX;cutY=minY;cutZ=minZ;cutTop=maxY+1;
+        chunkCut=(long)maxX-minX==15&&(long)maxZ-minZ==15;
         this.fields=fields; this.sea=sea;
         this.air=air; this.water=water; this.lava=lava; this.solid=solid;
         globalWater=new Status(sea,water); globalLava=new Status(-54,lava);
@@ -137,9 +140,29 @@ final class TerrainAquifer {
     boolean marksFluid() { return marked; }
     void clearMark(){marked=false;}
     boolean ordinaryBoxProofs(){return bandState!=null&&!preseeded;}
+    boolean ownsEarlyCut(TerrainDensity owner,int bx,int low,int bz,int height){
+        return fields==owner&&chunkCut&&ordinaryBoxProofs()&&cutX==bx&&cutY==low&&cutZ==bz
+                &&height>0&&(long)low+height<=cutTop;
+    }
     // Native filled-row global/lava overrides; only the selected stock
     // water aquifer can use this ordinary branch.
-    static final int UNKNOWN_ROW=-1,SOLID_ROW=-2;
+    static final int UNKNOWN_ROW=-1,SOLID_ROW=-2,EARLY_FLUID_ROW=1<<30;
+    static boolean earlyRow(int row){return row==SOLID_ROW||row>=0&&(row&EARLY_FLUID_ROW)!=0;}
+    /** Native prove: negative bound is not sufficient for a local
+     * aquifer unless the whole tile has an identical FluidStatus;
+     * exclude both lava-adjacent heights at the lower boundary. */
+    boolean proveEarlyNegative(int[] rows,int at,int wx,int bottom,int wz,int top){
+        if(!ordinaryBoxProofs())return false;
+        if(bottom>skipAbove){
+            for(int y=bottom;y<top;y++)rows[at+y-bottom]=EARLY_FLUID_ROW|global(y).at(y,air);
+            return true;
+        }
+        if(global(bottom).at(bottom,air)==lava||global(bottom-1).at(bottom-1,air)==lava)return false;
+        BoxProof found=boxUniformOrMax(wx,bottom,wz,wx+3,top-1,wz+3);
+        if(found.kind!=2)return false;
+        for(int y=bottom;y<top;y++)rows[at+y-bottom]=EARLY_FLUID_ROW|(y<found.level?found.fluid:air);
+        return true;
+    }
     record BoxProof(int kind,int level,int fluid){}
     private static final BoxProof NO_BOX=new BoxProof(0,0,0);
 

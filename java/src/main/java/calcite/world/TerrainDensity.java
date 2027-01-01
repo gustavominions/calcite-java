@@ -111,6 +111,12 @@ public final class TerrainDensity {
         graph.terrainBulkVolume(context,FINAL,v,out);
     }
 
+    StockFiveGrid.EarlyStats writeEarlyTiles(ClimateRouter.Context context,int bx,int low,int bz,int height,
+                                                float[][] out,int[] rows,TerrainAquifer aq){
+        return aq.ownsEarlyCut(this,bx,low,bz,height)
+                ?graph.terrainEarlyTiles(context,bx,low,bz,height,out,rows,aq):null;
+    }
+
     float[] densityWithFaces(ClimateRouter.Context context,TerrainNoise.Volume v,StockCornerFaces faces) {
         float[] out=new float[v.size()];
         graph.terrainBulkVolume(context,FINAL,v,out,null,faces);

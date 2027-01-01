@@ -1,0 +1,34 @@
+/// Temporary exact stock pre-density native proof trace.
+module native_early_tile_trace
+import json.tree.{Json}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import world.states.{StateCodec}
+import worldgen.density.{Functions,data_json}
+import worldgen.terrain.{read_shape,precompile_shape,fill_noise_with_program,SurfaceLevels}
+import worldgen.sampler.{Context}
+pub fn main(){
+    var logs=List<Entry>()
+    let reg=load_registries(vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!),none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let states=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let data=Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    for name in ["overworld","amplified","large_biomes"]{
+        let Json.Object(members)=data_json(data,"minecraft:{name}",String("noise_settings"))! else panic("missing stock shape")
+        for (seed,cx,cz) in [(0i64,-3,5),(42i64,75,-75),(7691288805808601729i64,1256,1257)]{
+            var functions=Functions.new(false,seed)
+            var s=read_shape(mut functions,data,members.copy(),StateCodec.new(blocks.copy()),states)!
+            precompile_shape(mut functions,mut s)
+            var ctx=Context.new(true)
+            println("case|{name}|{seed}|{cx}|{cz}")
+            let (_, _) = fill_noise_with_program(functions.program,s,states,mut ctx,cx,cz,s.min_y,s.height,SurfaceLevels.new(),none)!
+        }
+    }
+}
