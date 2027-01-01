@@ -1,0 +1,69 @@
+module test.stock_mooshroom_shear_fixture
+import world.uuids.{uuid_tag}
+import server.log.{Entry}
+import server.counters.{Seeds}
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry,Tag as RegistryTag}
+import resources.identifier.{Identifier}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import world.entity_facts.{path_block_tag_blocks,path_block_tag_names,path_fluid_tag_fluids,path_fluid_tag_names}
+import world.living.{LivingFacts}
+import world.mob.{Mob,COW}
+import world.variants.{MobFacts}
+import world.item_entity.{ItemEntity}
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+fn facts()->Facts{
+    var blocks=registry(5,"block")
+    let names=path_block_tag_names();let held=path_block_tag_blocks()
+    for i in 0..names.len(){blocks.tags.push(RegistryTag{name:full(names[i].copy()),values:held[i].copy()})}
+    var fluids=registry(2,"fluid")
+    let fnames=path_fluid_tag_names();let fheld=path_fluid_tag_fluids()
+    for i in 0..fnames.len(){fluids.tags.push(RegistryTag{name:full(fnames[i].copy()),values:fheld[i].copy()})}
+    fluids.tags.push(RegistryTag{name:full("entity_floatable"),values:[1]})
+    return Facts.new(blocks,fluids,BlockStates.new([1],[1],1))!
+}
+
+fn hex(t:Tag)->String{var b=List<u8>();t.write_unnamed(mut b);let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f'];var out=String();for v in b{out.push(digits[usize(v/16)]);out.push(digits[usize(v%16)])};return out}
+fn kind(name:str)->u32{for (i,e) in builtin_entries(7).enumerate(){if e==name{return u32.wrap(i)}};panic("kind")}
+pub fn main(){
+let f=facts();let lf=LivingFacts.new(f);let mf=MobFacts.vanilla(4,[1],[2]);var lines=List<Entry>()
+for scene in 0..8 {
+let raw= #"{id:"minecraft:mooshroom",Pos:[8.25d,64.125d,8.75d],Motion:[0.03d,-0.02d,0.04d],Rotation:[25.0f,8.0f],Fire:0s,Air:300s,OnGround:0b,Invulnerable:0b,PortalCooldown:9,fall_distance:0.75d,Health:4.0f,DeathTime:0s,HurtTime:4s,AbsorptionAmount:0.0f,current_impulse_context_reset_grace_time:0,CanPickUpLoot:0b,PersistenceRequired:1b,LeftHanded:1b,NoAI:1b,NoGravity:1b,Age:45,ForcedAge:60,InLove:0,AgeLocked:1b}"#
+let Tag.Compound(given)=parse(String(raw))! else panic("tag")
+var row=given.copy();row.insert(String("UUID"),uuid_tag((179i64,1i64)))
+row.insert(String("Type"),Tag.Str(String(if scene%2==0{"red"}else{"brown"})))
+if scene>=4{row.insert(String("Silent"),Tag.Byte(1i8));row.insert(String("CustomName"),Tag.Str(String("Moo")));row.insert(String("CustomNameVisible"),Tag.Byte(1i8))}
+let seed=i64(scene)*991+76543
+var seeds=Seeds{base:some(seed)}
+var old=Mob.loaded(lf,mf,kind("mooshroom"),1,seeds.take(1,0u64),row,mut lines)!
+let done=old.interact(lf,String("minecraft:shears"),none,none,(0i64,0i64),(8.0,64.0,8.0),0,true,false,false)
+assert(done.shorn and done.wear==1,"native shave")
+var cow=Mob.made(lf,mf,COW,kind("cow"),2,seeds.take(2,0u64),old.living.body.x,old.living.body.y,old.living.body.z)
+cow.converted_from(lf,old,false,false)
+println("{scene}|old|{hex(Tag.Compound(row))}")
+println("{scene}|cow|{hex(cow.saved())}")
+for i in 0..5 {
+let item=if scene%2==0{"red_mushroom"}else{"brown_mushroom"}
+var stack=JavaHashMap<String,Tag>();stack.insert(String("id"),Tag.Str("minecraft:{item}"));stack.insert(String("count"),Tag.Int(1))
+let body=ItemEntity.new(3+i,seeds.take(3+i,0u64),cow.living.body.x,cow.living.body.y+f64(old.living.body.height),cow.living.body.z,Tag.Compound(stack))
+println("{scene}|item|{hex(body.saved())}")
+}
+}
+}

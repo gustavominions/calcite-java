@@ -3074,8 +3074,14 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
          * are selected by the saved-data owner; terrain and entity work
          * must lend their exact complete admitted live captures. */
         public boolean ordinaryMixedMetadataIdle()throws IOException{
+            return ordinaryMixedMetadataIdle(null);
+        }
+        public boolean ordinaryMixedMetadataIdle(SavedWorldStart.MixedPlayerRoster roster)throws IOException{
+            check();return mixedRosterCurrent(roster)&&ordinaryMixedUnselectedIdle();
+        }
+        public boolean ordinaryMixedUnselectedIdle()throws IOException{
             check();
-            if(!emptyPregenRoster()||!managed.isEmpty()||pregen!=null&&pregen.pending()||
+            if(!managed.isEmpty()||pregen!=null&&pregen.pending()||
                     queuedEntityWorld!=null||!queuedTerrainWorlds.isEmpty()||
                     !save.ordinaryMixedMapsIdle())return false;
             for(var world:dimensions.values())
@@ -3083,15 +3089,30 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             return true;
         }
 
+        private boolean mixedRosterCurrent(SavedWorldStart.MixedPlayerRoster roster){
+            check();
+            if(roster==null)return emptyPregenRoster();
+            if(!roster.current(save))return false;
+            var matched=new java.util.HashSet<Integer>();
+            for(var world:dimensions.values()){
+                if(!world.level.matchesMixedRoster(roster.members(world.spec.dimension()),matched))return false;
+            }
+            return matched.size()==roster.size();
+        }
+
         /** Complete selected live ordinary entity sources or no mixed
          * admission. A busy late callback/transfer stays on the old path. */
         public static final class MixedEntitySelection{
             private final MultiDimension owner;
             private final List<LiveItemEntities.MixedEntityImages> selected;
-            private MixedEntitySelection(MultiDimension owner,List<LiveItemEntities.MixedEntityImages> selected){this.owner=owner;this.selected=List.copyOf(selected);}
+            private final SavedWorldStart.MixedPlayerRoster roster;
+            private MixedEntitySelection(MultiDimension owner,List<LiveItemEntities.MixedEntityImages> selected,SavedWorldStart.MixedPlayerRoster roster){
+                this.owner=owner;this.selected=List.copyOf(selected);this.roster=roster;
+            }
+            public boolean forRoster(SavedWorldStart.MixedPlayerRoster expected){return roster==expected;}
             public List<LiveItemEntities.MixedEntityImages> images(){return selected;}
             public boolean current(SavedWorldStart save){
-                owner.check();if(owner.save!=save||!owner.emptyPregenRoster()||!owner.managed.isEmpty()||
+                owner.check();if(owner.save!=save||!owner.mixedRosterCurrent(roster)||!owner.managed.isEmpty()||
                         owner.pregen!=null&&owner.pregen.pending()||owner.queuedEntityWorld!=null)return false;
                 for(var image:selected)if(!image.current())return false;
                 for(var world:owner.dimensions.values())if(world.items!=null){
@@ -3103,7 +3124,11 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             }
         }
         public MixedEntitySelection captureOrdinaryMixedEntities()throws IOException{
-            check();var selected=new ArrayList<LiveItemEntities.MixedEntityImages>();int rows=0;
+            return captureOrdinaryMixedEntities(null);
+        }
+        public MixedEntitySelection captureOrdinaryMixedEntities(SavedWorldStart.MixedPlayerRoster roster)throws IOException{
+            check();if(!mixedRosterCurrent(roster))return null;
+            var selected=new ArrayList<LiveItemEntities.MixedEntityImages>();int rows=0;
             for(var dim:List.of("minecraft:overworld","minecraft:the_end","minecraft:the_nether")){
                 var world=dimensions.get(dim);
                 if(world==null||world.items==null)continue;
@@ -3116,7 +3141,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             }
             for(var world:dimensions.values())if(world.items!=null&&!List.of("minecraft:overworld","minecraft:the_end","minecraft:the_nether").contains(world.spec.dimension())
                     &&world.items.hasEntityCheckpointWork())return null;
-            return new MixedEntitySelection(this,selected);
+            return new MixedEntitySelection(this,selected,roster);
         }
 
         private TicketedStockWorld queuedEntityWorld;
@@ -3155,16 +3180,19 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             private final MultiDimension owner;
             private final long time;
             private final Map<TicketedStockWorld,TicketedStockChunks.PeriodicTerrain> staged;
+            private final SavedWorldStart.MixedPlayerRoster roster;
             private boolean activated;
-            private MixedTerrainSelection(MultiDimension owner,long time,Map<TicketedStockWorld,TicketedStockChunks.PeriodicTerrain> staged){
-                this.owner=owner;this.time=time;this.staged=new LinkedHashMap<>(staged);
+            private MixedTerrainSelection(MultiDimension owner,long time,Map<TicketedStockWorld,TicketedStockChunks.PeriodicTerrain> staged,
+                    SavedWorldStart.MixedPlayerRoster roster){
+                this.owner=owner;this.time=time;this.staged=new LinkedHashMap<>(staged);this.roster=roster;
             }
+            public SavedWorldStart.MixedPlayerRoster roster(){return roster;}
             public List<TicketedStockChunks.Storage.PeriodicReceipt> receipts(){
                 return staged.values().stream().map(TicketedStockChunks.PeriodicTerrain::receipt).toList();
             }
             public boolean current(SavedWorldStart save){
                 owner.check();
-                if(activated||owner.save!=save||owner.timeline.gameTime!=time||!owner.emptyPregenRoster()||
+                if(activated||owner.save!=save||owner.timeline.gameTime!=time||!owner.mixedRosterCurrent(roster)||
                         !owner.managed.isEmpty()||owner.pregen!=null&&owner.pregen.pending()||
                         !owner.queuedTerrainWorlds.isEmpty())return false;
                 try{
@@ -3207,18 +3235,21 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             }
         }
         public MixedTerrainSelection captureOrdinaryMixedTerrain()throws IOException{
-            check();
+            return captureOrdinaryMixedTerrain(null);
+        }
+        public MixedTerrainSelection captureOrdinaryMixedTerrain(SavedWorldStart.MixedPlayerRoster roster)throws IOException{
+            check();if(!mixedRosterCurrent(roster))return null;
             var staged=new LinkedHashMap<TicketedStockWorld,TicketedStockChunks.PeriodicTerrain>();
             int rows=TicketedStockChunks.Storage.PERIODIC_ROW_LIMIT;long bytes=TicketedStockChunks.Storage.PERIODIC_HELD_LIMIT;
             for(var dimension:List.of("minecraft:overworld","minecraft:the_end","minecraft:the_nether")){
                 var world=dimensions.get(dimension);if(world==null||!world.simulation.periodicTerrainWork(timeline.gameTime))continue;
-                var cut=world.simulation.stageMixedTerrain(timeline.gameTime,rows,bytes).orElse(null);
+                var cut=world.simulation.stageMixedTerrain(timeline.gameTime,rows,bytes,roster).orElse(null);
                 if(cut==null)return null;
                 rows-=cut.receipt().rowCount();bytes-=cut.receipt().heldBytes();staged.put(world,cut);
             }
             for(var world:dimensions.values())if(!List.of("minecraft:overworld","minecraft:the_end","minecraft:the_nether").contains(world.spec.dimension())&&
                     world.simulation.periodicTerrainWork(timeline.gameTime))return null;
-            return new MixedTerrainSelection(this,timeline.gameTime,staged);
+            return new MixedTerrainSelection(this,timeline.gameTime,staged,roster);
         }
 
         private List<TicketedStockWorld> queuedTerrainWorlds=List.of();

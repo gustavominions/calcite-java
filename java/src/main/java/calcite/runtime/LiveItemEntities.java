@@ -3022,6 +3022,38 @@ public final class LiveItemEntities {
                 PlaySoundPackets.Position.fromBlocks(at.x(),at.y(),at.z()),1,pitch,seeds.getAsLong()).encode();
         return new ResidentSound(at,packet);
     }
+    ResidentInteractionFeedback shearMooshroom(LiveResidentMobs.Target target,StockBlockLoot loot)throws IOException{
+        check();
+        if(loot==null||!loot.stockMooshroomShearingReady()||!nativeSavedRootSource()||preparedResidents!=null)return null;
+        var cut=mobs.mooshroomConversion(target);if(cut==null)return null;
+        var col=columnOf(target.position());var held=columns.get(col);
+        if(held==null||!world.available(col)||!world.residentSearchAccessible(col)||!completeSelectorCut(Set.of(col),null,Set.of("mooshroom","cow","item")))return null;
+        var at=target.position();var top=new Vec3(at.x(),at.y()+(double)cut.height(),at.z());
+        if(!col.equals(columnOf(top))||world.simpleDryAir(top,.25F,.25F,SavedBodyMotion.REST)==null)return null;
+        var stack=StockMooshroomShear.mushroom(cut.variant());var saved=StockItemData.toSavedPlay(stack);
+        if(saved==null)return null;
+        int cowId=nextConstructorId();long cowSeed=savedRootSeed(cowId);
+        var cow=mobs.summonConstructor("minecraft:cow",cowId,cowSeed);
+        if(!slimeBirthIdentity(cow.uuid(),col))throw new IOException("duplicate converted cow UUID");
+        var distinct=new HashSet<UUID>();distinct.add(cow.uuid());
+        var drops=new ArrayList<Item>(StockMooshroomShear.DROPS);
+        for(int i=0;i<StockMooshroomShear.DROPS;i++){
+            int id=nextConstructorId();var birth=ItemBodyRandom.made(savedRootSeed(id),true);
+            if(!distinct.add(birth.uuid())||!slimeBirthIdentity(birth.uuid(),col))throw new IOException("duplicate mooshroom drop UUID");
+            var initial=new LinkedHashMap<String,Tag>();initial.put("Fire",new ShortTag((short)0));initial.put("Air",new ShortTag((short)300));
+            initial.put("Invulnerable",new ByteTag((byte)0));initial.put("PortalCooldown",new IntTag(0));initial.put("fall_distance",new DoubleTag(0));
+            var item=new Item(id,birth.uuid(),new CompoundTag(initial),new DroppedItem(saved,5,0,0,null,null),top,birth.motion(),
+                    new ResidentRotation(birth.yaw(),0),false,false,birth.random());
+            item.savedEscapeSeed=itemBodySeeds==null;drops.add(item);
+        }
+        if(!stack.equals(loot.stockMooshroomShearing(cut.variant())))throw new IOException("stock mooshroom table changed");
+        var sound=residentSound(target,"minecraft:entity.mooshroom.shear",residentInteractionSoundSeeds);
+        var feedback=ResidentInteractionFeedback.mooshroomShear(sound,at,cut.height());
+        var staged=new BlockDrops(col,drops);
+        if(!mobs.convertMooshroom(cut,cow,staged::commit))throw new IOException("mooshroom conversion owner changed");
+        pendingTransfers=true;
+        return feedback;
+    }
     ResidentSound shearSheep(LiveResidentMobs.Target target)throws IOException{
         return shearSheep(target,null);
     }

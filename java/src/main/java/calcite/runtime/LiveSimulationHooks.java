@@ -1,5 +1,7 @@
 package calcite.runtime;
 
+import calcite.world.SavedWorldStart;
+
 import calcite.game.BlockPos;
 import calcite.game.MovementShapeCatalog;
 import calcite.game.ScheduledBlockTicks.Owned;
@@ -382,9 +384,10 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         }
     }
     boolean groupsPeriodicQueueRegion(){return world.stablePassiveSupport()&&level.groupsPeriodicQueueRegion();}
+    boolean groupsMixedRosterTerrain(SavedWorldStart.MixedPlayerRoster roster){return world.stablePassiveSupport()&&level.groupsMixedRosterTerrain(roster);}
     java.util.Optional<TicketedStockChunks.PeriodicTerrain> stageMixedTerrain(java.util.List<TicketedStockSimulation.QueueSnapshot> snapshots,long time,
-            int remainingRows,long remainingBytes)throws IOException{
-        return level.stageMixedTerrain(snapshots,time,codec,remainingRows,remainingBytes,blocks::unloadBlockEntities);
+            int remainingRows,long remainingBytes,SavedWorldStart.MixedPlayerRoster roster)throws IOException{
+        return level.stageMixedTerrain(snapshots,time,codec,remainingRows,remainingBytes,blocks::unloadBlockEntities,roster);
     }
     java.util.Optional<TicketedStockChunks.PeriodicTerrain> stagePeriodicTerrain(java.util.List<TicketedStockSimulation.QueueSnapshot> snapshots,long time,
             int remainingRows,long remainingBytes)throws IOException{

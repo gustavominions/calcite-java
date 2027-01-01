@@ -332,6 +332,8 @@ public final class LivePlayWorld {
         if(held==null||full==null||full.document()==null||!stablePassiveSupport())return false;
         var source=blockEntity(pos).orElse(null);
         if(source==null||!uniqueBlockEntity(pos,source))return false;
+        if(source.children().get("LootTableSeed")==null||new LongTag(0).equals(source.children().get("LootTableSeed")))
+            if(!level.stockPendingChestSequenceReady())return false;
         var worldAt=position(pos);
         var stored=new calcite.world.SavedChunkFeed.StoredColumn(held.world(),held.sky(),held.block(),full.document());
         var prepared=StockPendingChestPreparation.prepareLive(loot,stored,worldAt).orElse(null);
@@ -346,7 +348,18 @@ public final class LivePlayWorld {
                 !full.packet().blockEntities().contains(prior))return false;
         var notices=blocks.stockChestLootNotices(pos,prepared,items);
         if(notices==null||level.full(at).orElse(null)!=full||!stablePassiveSupport())return false;
-        if(notices.isEmpty())level.save(at,new FreshStockLighting.Full(full.packet(),full.ticks(),prepared.after()));
+        if(prepared.sequence()!=null){
+            if(simulation==null&&simulationSource==null||!prepared.sequence().current())return false;
+            long now=simulation().gameTime();
+            var queues=simulation().stockChestLootQueueAfter(pos.chunk(),now,order,notices);
+            if(queues==null)return false;
+            var fields=new LinkedHashMap<>(prepared.after().tag().children());
+            fields.putAll(SavedChunkTicks.stockOwner().pack(now,queues).children());
+            var next=prepared.after().withTag(new CompoundTag(fields));
+            var cut=new StockPendingChestSequenceCut(pos,prepared,next);
+            if(!level.saveStockPendingChestSequence(at,new FreshStockLighting.Full(full.packet(),queues,next),now,cut))return false;
+            for(var tick:notices)scheduleBlock(tick.kind(),tick.receiver(),2,tick.priority());
+        }else if(notices.isEmpty())level.save(at,new FreshStockLighting.Full(full.packet(),full.ticks(),prepared.after()));
         else{
             long now=simulation().gameTime();
             var queues=simulation().stockChestLootQueueAfter(pos.chunk(),now,order,notices);

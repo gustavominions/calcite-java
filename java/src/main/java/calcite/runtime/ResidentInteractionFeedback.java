@@ -28,6 +28,14 @@ record ResidentInteractionFeedback(List<Effect> effects) {
     }
     // Native Brown MushroomCow flower interaction returns particles even
     // for a silent body or a body already holding a stew effect.
+    static ResidentInteractionFeedback mooshroomShear(LiveItemEntities.ResidentSound sound,Vec3 feet,float height)throws IOException{
+        var middle=new Vec3(feet.x(),feet.y()+(double)height*.5,feet.z());
+        var particle=new PlayParticlePackets.Particle(PlayParticlePackets.Type.EXPLOSION,PlayParticlePackets.Simple.INSTANCE);
+        var burst=new PlayParticlePackets.Update(particle,false,false,middle.x(),middle.y(),middle.z(),0,0,0,0,0,0,1,
+                PlayParticlePackets.Randomization.DEFAULT);
+        return new ResidentInteractionFeedback(List.of(new Effect(sound.position(),16,false,true,sound.packet()),
+                new Effect(middle,32,true,true,burst.encode())));
+    }
     static ResidentInteractionFeedback flower(LiveResidentMobs.MooshroomBody body,boolean fed,LongSupplier seeds)throws IOException{
         var feet=body.position();var at=new Vec3(feet.x(),feet.y()+(double)body.height()*.5,feet.z());
         var particle=fed?new PlayParticlePackets.Particle(PlayParticlePackets.Type.EFFECT,new PlayParticlePackets.Spell(-1,1)):

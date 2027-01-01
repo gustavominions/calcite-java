@@ -1,5 +1,7 @@
 package calcite.runtime;
 
+import calcite.world.SavedWorldStart;
+
 import calcite.game.AuthoritativeMovement;
 import calcite.game.ChunkDistanceManager;
 import calcite.game.Vec3;
@@ -562,6 +564,16 @@ public final class TicketedStockLevel implements AutoCloseable {
     void bindGenerationFarm(StockSpawnSettings settings,LiveItemEntities owner){check();chunks.bindGenerationFarm(settings,owner);}
     void bindPregenRoster(java.util.function.BooleanSupplier empty){check();chunks.bindPregenRoster(empty);}
     boolean hasRegisteredPlayers(){check();return !players.isEmpty();}
+    boolean matchesMixedRoster(List<SavedWorldStart.MixedRosterMember> expected,Set<Integer> matched){
+        check();if(players.size()!=expected.size())return false;
+        for(var member:expected){
+            var actual=players.get(member.entity());
+            if(actual==null||actual.holds()!=member.holds()||!actual.location().equals(member.position())||
+                    !actual.position().equals(new ChunkPos(Math.floorDiv((int)Math.floor(member.position().x()),16),
+                            Math.floorDiv((int)Math.floor(member.position().z()),16)))||!matched.add(member.entity()))return false;
+        }
+        return true;
+    }
 
     // A pending relative teleport can put the body and its ticket in
     // different columns. No exact weather load is asserted across that cut.
@@ -609,6 +621,12 @@ public final class TicketedStockLevel implements AutoCloseable {
     /** A queue snapshot's delays and LastUpdate must share its captured save time. */
     void saveAt(ChunkPos at,FreshStockLighting.Full updated,long saveTime)throws IOException{
         check();try{chunks.save(at,updated,saveTime);}finally{locateEpoch++;locatedStarts.remove(at);}
+    }
+    boolean stockPendingChestSequenceReady()throws IOException{check();return chunks.stockPendingChestSequenceReady();}
+    boolean saveStockPendingChestSequence(ChunkPos at,FreshStockLighting.Full updated,long time,
+            StockPendingChestSequenceCut cut)throws IOException{
+        check();try{return chunks.saveStockPendingChestSequence(at,updated,time,cut);}
+        finally{locateEpoch++;locatedStarts.remove(at);}
     }
     public OptionalInt block(BlockPos at){
         check();Objects.requireNonNull(at);
@@ -952,8 +970,11 @@ public final class TicketedStockLevel implements AutoCloseable {
         check();return chunks.stagePeriodicTerrain(snapshots,time,codec,remainingRows,remainingBytes,at->{locateEpoch++;locatedStarts.remove(at);},accepted);
     }
     java.util.Optional<TicketedStockChunks.PeriodicTerrain> stageMixedTerrain(List<TicketedStockSimulation.QueueSnapshot> snapshots,long time,SavedChunkTicks codec,
-            int remainingRows,long remainingBytes,java.util.function.Consumer<calcite.game.BlockPos.ChunkPos> accepted)throws IOException{
-        check();return chunks.stagePeriodicTerrain(snapshots,time,codec,remainingRows,remainingBytes,at->{locateEpoch++;locatedStarts.remove(at);},accepted,true);
+            int remainingRows,long remainingBytes,java.util.function.Consumer<calcite.game.BlockPos.ChunkPos> accepted,SavedWorldStart.MixedPlayerRoster roster)throws IOException{
+        check();return chunks.stagePeriodicTerrain(snapshots,time,codec,remainingRows,remainingBytes,at->{locateEpoch++;locatedStarts.remove(at);},accepted,true,roster);
+    }
+    boolean groupsMixedRosterTerrain(SavedWorldStart.MixedPlayerRoster roster){
+        check();return roster==null?groupsPeriodicQueueRegion():chunks.groupsMixedRosterTerrain(roster);
     }
     boolean mixedTerrainCurrent(TicketedStockChunks.PeriodicTerrain cut){check();return chunks.mixedTerrainCurrent(cut);}
     void activatePeriodicTerrain(TicketedStockChunks.PeriodicTerrain cut){check();chunks.activatePeriodicTerrain(cut);}

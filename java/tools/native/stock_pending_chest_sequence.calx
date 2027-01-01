@@ -1,0 +1,92 @@
+module stock_pending_chest_sequence
+import nbt.tag.{Tag}
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import stock_loot_empty_level.{EmptyLevel}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import world.loot.{Loot,LootParams,roll_table,random_sequence}
+import world.container_loot.{fill_slots}
+import world.random_sequences.{RandomSequences}
+import std.env.{args}
+import std.bytes.{hex}
+import std.hash.{sha256}
+import protocol.wire.{Writer}
+
+fn witness(w:mut Writer, loot:Loot, item:Tag){
+    let Tag.Compound(stack)=item else panic("stack")
+    let Tag.Str(id)=stack["id"] else panic("item")
+    w.raw_string(id.copy())
+    w.i32(if stack.contains("count"){stack["count"].number_int()!}else{1})
+    var damage = -1
+    var kind=0
+    var es=JavaHashMap<String,Tag>()
+    if stack.contains("components"){
+        let Tag.Compound(c)=stack["components"].copy() else panic("components")
+        for (k,v) in c{
+            if k=="minecraft:damage"{damage=v.number_int()!}
+            else if k=="minecraft:stored_enchantments" or k=="minecraft:enchantments"{
+                kind=if k=="minecraft:stored_enchantments"{2}else{1}
+                let Tag.Compound(e)=v.copy() else panic("enchants")
+                es=e
+            }else{panic("{k}")}
+        }
+    }
+    w.i32(damage); w.i32(kind); w.i32(i32.wrap(es.len()))
+    for i in 0..loot.enchanting.defs.len(){
+        let name=loot.enchanting.name(i32.wrap(i))
+        if es.contains(name.copy()){w.i32(i32.wrap(i));w.i32(es[name].number_int()!)}
+    }
+}
+
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    var logs=List<Entry>()
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)!
+    let facts=Facts.new(regs.builtin[regs.find_builtin(String("block"))!].copy(),regs.builtin[regs.find_builtin(String("fluid"))!].copy(),BlockStates.new([1],[1],1))!
+    let loot=Loot.new(Shared(regs.copy()))
+    let world_seed=42i64
+    var bank=RandomSequences()
+    bank.set_seed_defaults(7,true,true)
+    var unrelated=bank.lend(String("minecraft:quest"),world_seed,none)
+    _=unrelated.next_int_below(1000)
+    bank.give_back(String("minecraft:quest"),unrelated)
+    let tables=[String("chests/end_city_treasure"),String("chests/jungle_temple"),String("chests/stronghold_corridor"),
+        String("chests/stronghold_crossing"),String("chests/stronghold_library"),String("chests/trial_chambers/reward_rare")]
+    for pass in 0..2{
+        for n in 0..tables.len(){
+            let name="minecraft:{tables[n]}"
+            assert(random_sequence(loot,name.copy())==some(name.copy()),"actual stock sequence name")
+            var random=bank.lend(name.copy(),world_seed,none)
+            var missing=List<String>()
+            let given=LootParams{origin:some((8.5,64.5,8.5)),unpacking:some((8,64,8))}
+            let items=roll_table(loot,facts,EmptyLevel{},mut random,given,name.copy(),mut missing)
+            assert(missing.is_empty(),"stock contextual dependency")
+            var filled=List<bool>()
+            for _ in 0..27{filled.push(false)}
+            let (placed,overflow)=fill_slots(items,filled,mut random)
+            assert(not overflow,"stock chest overflow")
+            var w=Writer.new()
+            w.i32(i32.wrap(placed.len()))
+            for (slot,stack) in placed{w.i32(i32.wrap(slot));witness(mut w,loot,stack.copy())}
+            let bytes=w.into_bytes()
+            let (lo,hi)=random.random.seeds()
+            bank.give_back(name.copy(),random)
+            assert(bank.dirty,"native sequence not dirty")
+            // Native packed bank's actual row is the same advanced two words.
+            let Tag.Compound(data)=bank.pack() else panic("bank")
+            let Tag.Compound(rows)=data["sequences"].copy() else panic("rows")
+            let Tag.Compound(row)=rows[name].copy() else panic("source")
+            assert(row["source"]==Tag.LongArray([lo,hi]),"native bank advance")
+            println("{pass}\t{n}\t{placed.len()}\t{bytes.len()}\t{hex(sha256(bytes))}\t{lo}\t{hi}")
+        }
+        let Tag.Compound(saved)=bank.pack() else panic("bank")
+        var root=JavaHashMap<String,Tag>()
+        root.insert(String("data"),Tag.Compound(saved))
+        // Independent cold owner reload between rounds.
+        bank=RandomSequences.load(root,mut logs)
+        assert(not bank.dirty,"cold native bank dirty")
+    }
+}

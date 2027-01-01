@@ -1752,6 +1752,28 @@ final class LiveResidentMobs {
         return mob!=null&&mob.id==target.entity()&&mob.health>0&&!mob.baby()&&mob.name.equals("minecraft:mooshroom")
                 ?new MooshroomBody(mob.pos,(float)mob.height(),mob.presentation.silent()):null;
     }
+    record MooshroomConversion(Target target,CompoundTag source,int variant,float height){}
+    MooshroomConversion mooshroomConversion(Target target)throws IOException{
+        var m=mobs.get(target.uuid());
+        if(m==null||!target.equals(targetRow(m))||!m.name.equals("minecraft:mooshroom")||m.health<=0||m.baby()
+                ||m.growth==null||m.death!=0||m.fireTicks>0||m.impulse!=null||m.frozenTicks!=0
+                ||m.lastLivingAttacker!=null||m.lastPlayer!=null||m.pendingLidMove||m.stuck!=LiveItemEntities.ResidentStuck.NONE
+                ||!plainLifecycle(m.original.children())||!world.available(m.column())||!world.residentSearchAccessible(m.column())
+                ||world.residentInWater(m.box())||world.residentInLava(m.box()))return null;
+        teams.refresh();if(!teams.ordinary(m.uuid))return null;
+        var row=m.save();
+        if(!StockMooshroomShear.ordinary(row.children()))return null;
+        return new MooshroomConversion(target,row,m.mushroomType,(float)m.height());
+    }
+    boolean convertMooshroom(MooshroomConversion cut,NaturalMob identity,Runnable addMushrooms)throws IOException{
+        if(!Objects.equals(cut,mooshroomConversion(cut.target()))||!identity.type().equals("minecraft:cow")||identity.birth()==null)return false;
+        var old=mobs.get(cut.target().uuid());
+        var row=StockMooshroomShear.cow(cut.source(),identity.uuid());
+        var cow=new Mob(identity.entity(),identity.uuid(),identity.type(),type(identity.type()),row,old.pos,old.velocity,10,0,identity.birth());
+        cow.rotation(old.yaw,old.pitch);cow.ground=old.ground;
+        if(!teams.finishSplit(old.uuid,List.of(cow.uuid)))return false;
+        addMushrooms.run();add(cow);remove(old);dirty.add(old.column());return true;
+    }
     boolean ordinaryMushroomStew(Target target){
         var mob=mobs.get(target.uuid());
         return mob!=null&&mob.id==target.entity()&&mob.health>0&&!mob.baby()
@@ -1870,6 +1892,9 @@ final class LiveResidentMobs {
             prepared.open(slot,from);
             try{
                 if(prepareMob(prepared))startPreparedMob(prepared);
+                // Body stages yield an owned outcome. Reduce it at this
+                // exact source turn before visiting another local body.
+                applyBodyEffects(prepared);
                 prepared.require(BodyStage.SETTLED);
             }finally{
                 // Even an existing failed callback leaves the same mutated
@@ -1901,9 +1926,9 @@ final class LiveResidentMobs {
                       int difficulty,LiveItemEntities owner,long gameTime){
             this.ticking=ticking;this.listed=listed;this.activate=activate;this.difficulty=difficulty;this.owner=owner;this.gameTime=gameTime;
         }
-        void effectsChanged(Mob body){
+        void effectsChanged(MobSlot slot){
             if(visibilityChanged==null)visibilityChanged=new ArrayList<>();
-            visibilityChanged.add(body.slot);
+            visibilityChanged.add(slot);
         }
         void publishEffects(){
             // Native updateDirtyEffects is after the body phases, not a
@@ -1911,8 +1936,12 @@ final class LiveResidentMobs {
             if(visibilityChanged!=null)for(var slot:visibilityChanged){var mob=slot.read();mob.effects=mob.wards.effectView();}
         }
     }
-    private enum BodyStage { CLOSED, PREPARING, BASE, TRAVEL, SETTLED }
-    private enum BodyPost { BODY, GROUND, GROUND_MOVED }
+    private enum BodyStage { CLOSED, PREPARING, BASE, TRAVEL, YIELDED, REDUCING, SETTLED }
+    // Native yield_turn/apply_turn keep the completion separate from the
+    // borrowed body. Refused and retired turns are outcomes too, not a
+    // second worker mutation of the live roster.
+    private enum BodyPost { PARK, SAVE, DESPAWN, BODY, GROUND, GROUND_MOVED }
+    private enum BodyTerminal { NONE, DEATH, VOID_SLIME_CHECK }
 
     // Scalar, immutable facts obtained at the actual post-base read boundary.
     // Other body geometry/goal queries stay on the existing live owner.
@@ -1923,6 +1952,12 @@ final class LiveResidentMobs {
         final Thread coordinator=Thread.currentThread();
         MobSlot slot;Mob body;ChunkPos from;
         BodyStage stage=BodyStage.CLOSED;
+        // Reusable, typed owner receipt. Not a history or queue of
+        // mutable callbacks. No allocation per body, no foreign handles.
+        BodyPost post;
+        BodyTerminal terminal=BodyTerminal.NONE;
+        ChunkPos destination;
+        boolean visibilityChanged;
         PreparedMobTurn(ResidentPhase phase){this.phase=phase;}
         void open(MobSlot source,ChunkPos column){
             require(BodyStage.CLOSED);slot=source;body=source.take(this);from=column;stage=BodyStage.PREPARING;
@@ -1932,13 +1967,23 @@ final class LiveResidentMobs {
         }
         void prepared(){require(BodyStage.PREPARING);stage=BodyStage.BASE;}
         void travel(){require(BodyStage.BASE);stage=BodyStage.TRAVEL;}
-        void putBack(){
-            if(stage!=BodyStage.PREPARING&&stage!=BodyStage.BASE)
-                throw new IllegalStateException("body already put back or advanced");
-            stage=BodyStage.SETTLED;
+        void stop(BodyPost result){
+            if((stage!=BodyStage.PREPARING&&stage!=BodyStage.BASE)
+                    ||(result!=BodyPost.PARK&&result!=BodyPost.SAVE&&result!=BodyPost.DESPAWN))
+                throw new IllegalStateException("body already yielded or advanced");
+            post=result;stage=BodyStage.YIELDED;
+        }
+        void complete(BodyPost result,ChunkPos at){complete(result,at,BodyTerminal.NONE);}
+        void complete(BodyPost result,ChunkPos at,BodyTerminal after){
+            if((stage!=BodyStage.BASE&&stage!=BodyStage.TRAVEL)
+                    ||(result!=BodyPost.BODY&&result!=BodyPost.GROUND&&result!=BodyPost.GROUND_MOVED))
+                throw new IllegalStateException("body completion already yielded");
+            post=result;destination=Objects.requireNonNull(at);terminal=Objects.requireNonNull(after);
+            stage=BodyStage.YIELDED;
         }
         void release(){
-            slot.giveBack(this);slot=null;body=null;from=null;stage=BodyStage.CLOSED;
+            slot.giveBack(this);slot=null;body=null;from=null;
+            post=null;destination=null;terminal=BodyTerminal.NONE;visibilityChanged=false;stage=BodyStage.CLOSED;
         }
     }
     /** Native prepare_mob: source acceptance and actual follower-distance
@@ -1948,8 +1993,8 @@ final class LiveResidentMobs {
         var m=turn.body;var from=turn.from;
         var ticking=turn.phase.ticking;var listed=turn.phase.listed;var owner=turn.phase.owner;int difficulty=turn.phase.difficulty;
         if(!ticking.contains(from)){
-            if(listed.contains(from)&&despawn(m,difficulty)){owner.destroyedStockBody(m.uuid);remove(m);dirty.add(from);}
-            turn.putBack();return false;
+            turn.stop(listed.contains(from)&&despawn(m,difficulty)?BodyPost.DESPAWN:BodyPost.PARK);
+            return false;
         }
         // If the known dry body becomes unsupported, hand its last authoritative record
         // back to the held sidecar before any movement, sound or RNG mutation.
@@ -1958,7 +2003,7 @@ final class LiveResidentMobs {
                     &&naturalPlayers.isEmpty()&&world.nativeGroundSlimeHeld(m.pos,m.slime.width(),m.ground))
                 ||!(m.slime.ai==null?(m.invulnerable?isolatedDryCarry(m,SavedBodyMotion.REST):isolatedIdleSlimes(m)):isolatedSlimePursuit(m,m.pos))||!owner.isolatedSavedSlime(m.box())
                 ||m.slime.ai!=null&&(!heldActiveSlimeGroup(m)||!owner.noSlimeReceivers(m.pos)||(!world.stockSlimeRainSupported()||m.fireTicks>0)&&(rain.test(eyesAt(m))||rain.test(new BlockPos((int)Math.floor(m.pos.x()),(int)Math.floor(m.pos.y()),(int)Math.floor(m.pos.z()))))))){
-            owner.returnSavedResident(from,m.save());remove(m);turn.putBack();return false;
+            turn.stop(BodyPost.SAVE);return false;
         }
         // Native Entities.prepare_mob runs checkDespawn before baseTick.
         // A discarded body is already removed for every living-only
@@ -1966,7 +2011,7 @@ final class LiveResidentMobs {
         // Retire only the current admitted row, with no death event,
         // equipment/drop pulse or new constructor on this turn.
         if(despawn(m,difficulty)){
-            owner.destroyedStockBody(m.uuid);remove(m);dirty.add(from);turn.putBack();return false;
+            turn.stop(BodyPost.DESPAWN);return false;
         }
         turn.prepared();
         return true;
@@ -2028,18 +2073,15 @@ final class LiveResidentMobs {
         if(m.wards!=null){
             m.wards.tick(m.age+1,m.id,owner);
             if(m.effects!=m.wards.effectView()){
-                turn.phase.effectsChanged(m);
+                turn.visibilityChanged=true;
             }
         }
         if(m.health<=0){
             if(alreadyDying&&++m.death>=20){
                 if(m.slime!=null&&!splitSlime(m,owner)){
-                    m.death=19;owner.returnSavedResident(from,m.save());remove(m);turn.putBack();return;
+                    m.death=19;turn.stop(BodyPost.SAVE);return;
                 }
-                publishBody(turn,BodyPost.BODY,from);
-                if(m.slime==null)owner.destroyedStockBody(m.uuid);
-                remove(m);deaths.addLast(new Death(m.id,m.uuid));
-                if(deaths.size()>4096)deaths.removeFirst();
+                turn.complete(BodyPost.BODY,from,BodyTerminal.DEATH);
                 return;
             }
             // isImmobile disables AI input, not ordinary residual motion. The
@@ -2049,7 +2091,7 @@ final class LiveResidentMobs {
                     // NoAI still suppresses travel even when dying.
                     m.velocity=new Vec3(snapSmall(m.velocity.x()),snapSmall(m.velocity.y()),snapSmall(m.velocity.z()));
                 }else if(!tickActiveSlime(m,owner,true)){
-                    owner.returnSavedResident(from,m.save());remove(m);turn.putBack();return;
+                    turn.stop(BodyPost.SAVE);return;
                 }
             }else corpseTravel(m,from,activate,owner);
             // Native tick_thinking_on still enters aiStep on a retained
@@ -2058,15 +2100,15 @@ final class LiveResidentMobs {
             // and lock particle clocks (and Animal.step love) still run
             // until baseTick actually removes the body at deathTime 20.
             tickAnimalGrowth(m,activate);
-            publishBody(turn,BodyPost.BODY,from);
+            turn.complete(BodyPost.BODY,from);
             return;
         }
         if(m.slime!=null&&m.slime.ai!=null){
             if(!tickActiveSlime(m,owner,false)){
-                owner.returnSavedResident(from,m.save());remove(m);turn.putBack();return;
+                turn.stop(BodyPost.SAVE);return;
             }
             pushActiveSlime(m);
-            publishBody(turn,BodyPost.GROUND,from);return;
+            turn.complete(BodyPost.GROUND,from);return;
         }
         var facts=prepareTravelCut(turn);
         turn.travel();
@@ -2113,7 +2155,7 @@ final class LiveResidentMobs {
         Aabb sunEntry=cut.sunEntry;double fallAtEntry=cut.fallAtEntry;int darkening=cut.darkening;
         if(m.groundZombie!=null){
             if(!sunDue&&tickNativeGroundZombie(m,from,owner,gameTime,difficulty)){
-                finishResidentAttack(m,owner);finishAlert(m);publishBody(turn,BodyPost.GROUND,from);return;
+                finishResidentAttack(m,owner);finishAlert(m);turn.complete(BodyPost.GROUND,from);return;
             }
             // An unproved turn may run other goals. Do not restart a
             // partial navigation or deliver a duplicate goal strike.
@@ -2123,14 +2165,14 @@ final class LiveResidentMobs {
         }
         if(m.blazeGround!=null){
             if(tickNativeBlazeGround(m,from,owner,blazeWet,gameTime)){
-                publishBody(turn,BodyPost.GROUND,from);return;
+                turn.complete(BodyPost.GROUND,from);return;
             }
             m.blazeGround=null;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
             m.nativeGroundEntityPath=false;m.stockEntityPath=false;
         }
         if(m.blazeAir!=null){
             if(tickNativeBlazeAir(m,from,owner,blazeWet)){
-                finishResidentAttack(m,owner);finishAlert(m);publishBody(turn,BodyPost.GROUND,from);return;
+                finishResidentAttack(m,owner);finishAlert(m);turn.complete(BodyPost.GROUND,from);return;
             }
             m.blazeAir=null;m.ambientUnproved=true;
         }
@@ -2140,27 +2182,27 @@ final class LiveResidentMobs {
                 // a young body's egg clock stays frozen. Run the
                 // independent late age owner, never a second chicken tick.
                 if(m.baby()||m.growth.age()>0)tickAnimalGrowth(m,activate);
-                publishBody(turn,BodyPost.GROUND,from);return;
+                turn.complete(BodyPost.GROUND,from);return;
             }
             m.chickenTravel=null;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
             m.nativeGroundEntityPath=false;m.stockEntityPath=false;
         }
         if(m.airBreed!=null){
             if(tickNativeAirBreed(m,from,owner,gameTime)){
-                publishBody(turn,BodyPost.GROUND,from);return;
+                turn.complete(BodyPost.GROUND,from);return;
             }
             m.airBreed=null;m.ambientUnproved=true;
         }
         if(m.groundBreed!=null){
             if(tickNativeGroundBreed(m,from,owner,gameTime)){
-                publishBody(turn,BodyPost.GROUND,from);return;
+                turn.complete(BodyPost.GROUND,from);return;
             }
             m.groundBreed=null;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
             m.nativeGroundEntityPath=false;m.stockEntityPath=false;
         }
         if(m.nativeParent!=null){
             if(tickNativeFollowParent(m,from,owner,gameTime)){
-                tickAnimal(m,owner,activate);publishBody(turn,BodyPost.GROUND,from);return;
+                tickAnimal(m,owner,activate);turn.complete(BodyPost.GROUND,from);return;
             }
             m.nativeParent=null;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
             m.nativeGroundEntityPath=false;m.stockEntityPath=false;
@@ -2176,21 +2218,21 @@ final class LiveResidentMobs {
         }
         if(m.pigStroll!=null){
             if(tickNativeFarmStroll(m,from,owner,gameTime)){
-                tickAnimal(m,owner,activate);publishBody(turn,BodyPost.GROUND,from);return;
+                tickAnimal(m,owner,activate);turn.complete(BodyPost.GROUND,from);return;
             }
             m.pigStroll=null;m.farmTempt=false;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
             m.nativeGroundEntityPath=false;m.stockEntityPath=false;
         }
         if(m.sheepTravel!=null){
             if(tickNativeFarmStroll(m,from,owner,gameTime)){
-                tickAnimal(m,owner,activate);publishBody(turn,BodyPost.GROUND,from);return;
+                tickAnimal(m,owner,activate);turn.complete(BodyPost.GROUND,from);return;
             }
             m.sheepTravel=null;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
             m.nativeGroundEntityPath=false;m.stockEntityPath=false;
         }
         if(m.sheepEat!=null){
             if(tickNativeSheepEat(m,from,owner)){
-                tickAnimal(m,owner,activate);publishBody(turn,BodyPost.GROUND,from);return;
+                tickAnimal(m,owner,activate);turn.complete(BodyPost.GROUND,from);return;
             }
             m.sheepEat=null;m.ambientUnproved=true;
         }
@@ -2199,13 +2241,13 @@ final class LiveResidentMobs {
         // consumed if its actual held physical candidate succeeds.
         if(m.dryStroll!=null){
             if(tickNativeDryStroll(m,owner)){
-                tickAnimal(m,owner,activate);publishBody(turn,BodyPost.GROUND,from);return;
+                tickAnimal(m,owner,activate);turn.complete(BodyPost.GROUND,from);return;
             }
             m.dryStroll=null;
         }
         if(m.floatGoal!=null){
             if(tickNativeFloatGoal(m,owner)){
-                tickAnimal(m,owner,activate);publishBody(turn,BodyPost.GROUND,from);
+                tickAnimal(m,owner,activate);turn.complete(BodyPost.GROUND,from);
                 return;
             }
             m.floatGoal=null; // unproved movement/look/peer, never restart a partial stream
@@ -2277,15 +2319,15 @@ final class LiveResidentMobs {
             m.velocity=new Vec3(snapSmall(v.x()),snapSmall(vy),snapSmall(v.z()));
             if(freezeContact!=null){
                 finishNativeFreeze(m,owner,freezeContact);
-                tickAnimal(m,owner,activate);publishBody(turn,BodyPost.GROUND,from);return;
+                tickAnimal(m,owner,activate);turn.complete(BodyPost.GROUND,from);return;
             }
             if(cactusContacts>0){
                 finishNativeCactus(m,owner,cactusContacts);
-                tickAnimal(m,owner,activate);publishBody(turn,BodyPost.GROUND,from);return;
+                tickAnimal(m,owner,activate);turn.complete(BodyPost.GROUND,from);return;
             }
             if(m.motionEffects!=null&&!m.motionEffectsLost){
                 if(tickNativeMotionEffects(m,from,owner,true)){
-                    tickAnimal(m,owner,activate);publishBody(turn,BodyPost.GROUND,from);return;
+                    tickAnimal(m,owner,activate);turn.complete(BodyPost.GROUND,from);return;
                 }
                 m.motionEffectsLost=true;
             }
@@ -2348,14 +2390,13 @@ final class LiveResidentMobs {
             if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);
             else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);
             tickAnimal(m,owner,activate);
-            publishBody(turn,BodyPost.GROUND,from);
-            if(m.slime!=null&&m.pos.y()<world.minY()-64){owner.destroyedStockBody(m.uuid);remove(m);}
+            turn.complete(BodyPost.GROUND,from,BodyTerminal.VOID_SLIME_CHECK);
             return;
         }
         if(m.groundMotion!=null){
             if(pursuing&&!eating&&m.groundFollow!=null&&tickNativeGroundMotion(m,from,owner)){
                 tickAnimal(m,owner,activate);finishResidentAttack(m,owner);finishAlert(m);
-                publishBody(turn,BodyPost.GROUND,from);return;
+                turn.complete(BodyPost.GROUND,from);return;
             }
             retireGroundMotion(m);
         }
@@ -2364,7 +2405,7 @@ final class LiveResidentMobs {
             if(!pursuing&&!eating&&m.dx==0&&m.dz==0&&m.wanderTarget==null&&m.path.isEmpty()&&m.target==null
                     &&m.mate==null&&tickNativeMotionEffects(m,from,owner,false)){
                 tickAnimal(m,owner,activate);finishResidentAttack(m,owner);finishAlert(m);
-                publishBody(turn,BodyPost.GROUND,from);return;
+                turn.complete(BodyPost.GROUND,from);return;
             }
             m.motionEffectsLost=true;
         }
@@ -2380,7 +2421,7 @@ final class LiveResidentMobs {
         if(!pursuing&&!eating&&m.dx==0&&m.dz==0&&m.wanderTarget==null&&m.path.isEmpty()&&m.target==null
                 &&m.mate==null&&tickNativeLivingSlimeFloor(m,from,owner)){
             tickAnimal(m,owner,activate);finishResidentAttack(m,owner);finishAlert(m);
-            publishBody(turn,BodyPost.GROUND,from);return;
+            turn.complete(BodyPost.GROUND,from);return;
         }
         LiveItemEntities.NativeLivingWater wetCarry=null;
         // This continuous shallow lane starts where the actual loaded
@@ -2498,7 +2539,7 @@ final class LiveResidentMobs {
         if(!nativeDryCarry)world.discardNativeResidentReads();
         var moved=wetCarry!=null?wetCarry.move():nativeDryCarry?nativeMove:world.moveBody(m.pos,ask,m.width(),m.height());
         var to=ChunkPos.containing(moved.position().x(),moved.position().z());
-        if(!world.available(to)){world.discardNativeResidentReads();m.velocity=new Vec3(0,0,0);if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);tickAnimal(m,owner,activate);finishResidentAttack(m,owner);finishAlert(m);publishBody(turn,BodyPost.BODY,from);return;}
+        if(!world.available(to)){world.discardNativeResidentReads();m.velocity=new Vec3(0,0,0);if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);tickAnimal(m,owner,activate);finishResidentAttack(m,owner);finishAlert(m);turn.complete(BodyPost.BODY,from);return;}
         if(!from.equals(to))activate.at(to);
         if(m.look!=null)m.look.body(m.pos,moved.position(),m.yaw);
         var next=moved.position();
@@ -2575,15 +2616,41 @@ final class LiveResidentMobs {
         if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);
         else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);
         tickAnimal(m,owner,activate);
-        finishResidentAttack(m,owner);finishAlert(m);publishBody(turn,BodyPost.GROUND_MOVED,to);
-        if(m.slime!=null&&m.pos.y()<world.minY()-64){owner.destroyedStockBody(m.uuid);remove(m);}
+        finishResidentAttack(m,owner);finishAlert(m);
+        turn.complete(BodyPost.GROUND_MOVED,to,BodyTerminal.VOID_SLIME_CHECK);
     }
-    private void publishBody(PreparedMobTurn turn,BodyPost post,ChunkPos destination)throws IOException{
-        if(turn.stage!=BodyStage.BASE&&turn.stage!=BodyStage.TRAVEL)
-            throw new IllegalStateException("body completion already consumed");
-        if(post!=BodyPost.BODY)world.finishNativeHitGround();
-        turn.body.endTurn();turn.body.age++;dirty.add(turn.from);
-        if(post==BodyPost.GROUND_MOVED)dirty.add(destination);
+    /** Native publish/apply boundary for the remaining exact stock post.
+     * Keep the same borrowed body visible to coordinator callbacks.
+     * Every effect must finish before a later source turn; no read or
+     * random draw that previously followed a callback is moved ahead of it. */
+    private void applyBodyEffects(PreparedMobTurn turn)throws IOException{
+        turn.require(BodyStage.YIELDED);
+        turn.stage=BodyStage.REDUCING; // cannot apply a receipt twice
+        var m=turn.body;var owner=turn.phase.owner;
+        if(turn.visibilityChanged)turn.phase.effectsChanged(turn.slot);
+        switch(turn.post){
+            case PARK -> {}
+            case SAVE -> {owner.returnSavedResident(turn.from,m.save());remove(m);}
+            case DESPAWN -> {owner.destroyedStockBody(m.uuid);remove(m);dirty.add(turn.from);}
+            case BODY,GROUND,GROUND_MOVED -> {
+                if(turn.post!=BodyPost.BODY)world.finishNativeHitGround();
+                m.endTurn();m.age++;dirty.add(turn.from);
+                if(turn.post==BodyPost.GROUND_MOVED)dirty.add(turn.destination);
+                switch(turn.terminal){
+                    case NONE -> {}
+                    case DEATH -> {
+                        if(m.slime==null)owner.destroyedStockBody(m.uuid);
+                        remove(m);deaths.addLast(new Death(m.id,m.uuid));
+                        if(deaths.size()>4096)deaths.removeFirst();
+                    }
+                    // This live minY/read and retirement always follow
+                    // hit-ground publication (including its callbacks).
+                    case VOID_SLIME_CHECK -> {
+                        if(m.slime!=null&&m.pos.y()<world.minY()-64){owner.destroyedStockBody(m.uuid);remove(m);}
+                    }
+                }
+            }
+        }
         turn.stage=BodyStage.SETTLED;
     }
     private boolean tickNativeLivingSlimeFloor(Mob m,ChunkPos from,LiveItemEntities owner)throws IOException{

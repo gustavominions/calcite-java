@@ -3040,6 +3040,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     packet->play.emitPreparedPeer(List.of(packet)));
             if(flower!=null)return flower;
         }
+        if(target.type().equals("minecraft:mooshroom")&&item.equals("minecraft:shears")){
+            var feedback=items.shearMooshroom(target,ticketWorld.blockLoot().orElse(null));
+            if(feedback==null)return null;
+            if(!creative&&stockInventory.wearInHand(hand,stack,1))play.emitPreparedPeer(List.of(stockInventory.contentPacket()));
+            return feedback;
+        }
         if(target.type().equals("minecraft:sheep")&&item.equals("minecraft:shears")){
             var shorn=items.shearSheep(target,ticketWorld.blockLoot().orElse(null));
             if(shorn==null)return null;

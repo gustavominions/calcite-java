@@ -201,6 +201,43 @@ public final class SavedRandomSequences {
             committed=true;
         }
     }
+    /** A one-shot current bank cut for the existing context-free stock
+     * chest opener. Preserve the native sequence loan/draw owner; never
+     * mutate or insert the sequence until the physical paired save accepts.
+     * The entire bank, epoch and default flags are part of the source cut. */
+    public final class StockChestPreview<T> {
+        private final StockTrialPreview<T> draw;
+        private final CompoundTag before,after;
+        private final long dirtyAt=dirtyEpoch,ackAt=ackEpoch;
+        private final boolean wasDirty=dirty;
+        private StockChestPreview(String name,Function<RandomGenerator,T> roll){
+            before=packed();draw=new StockTrialPreview<>(name,roll);
+            var bank=new HashMap<>(before.children());
+            var rows=new HashMap<>(((CompoundTag)bank.get("sequences")).children());
+            rows.put(name,new CompoundTag(Map.of("source",new LongArrayTag(new long[]{draw.afterLo,draw.afterHi}))));
+            bank.put("sequences",new CompoundTag(rows));after=new CompoundTag(bank);
+        }
+        public String name(){return draw.name;}
+        public T result(){return draw.result();}
+        public boolean current(){return draw.current()&&dirtyAt==dirtyEpoch&&ackAt==ackEpoch&&wasDirty==dirty&&before.equals(packed());}
+        boolean belongsTo(SavedRandomSequences owner){return owner==SavedRandomSequences.this;}
+        CompoundTag expectedAfter(){return after;}
+        /** The actual persisted bank contains this exact draw plus every
+         * captured earlier live row. Only its typed physical owner calls. */
+        void acceptPhysical(){
+            if(!current())throw new IllegalStateException("stock pending chest sequence lost its captured bank");
+            draw.commit();
+            if(!after.equals(packed()))throw new IllegalStateException("stock pending chest sequence replay differs");
+            checkpointed();
+        }
+    }
+    public <T> StockChestPreview<T> previewStockPendingChest(String sequence,Function<RandomGenerator,T> roll){
+        if(!java.util.Set.of("minecraft:chests/end_city_treasure","minecraft:chests/jungle_temple",
+                "minecraft:chests/stronghold_corridor","minecraft:chests/stronghold_crossing","minecraft:chests/stronghold_library",
+                "minecraft:chests/trial_chambers/reward_rare").contains(sequence))
+            throw new IllegalArgumentException("unverified stock chest sequence");
+        return new StockChestPreview<>(sequence,java.util.Objects.requireNonNull(roll));
+    }
     private static final class StockTrialDetachedLoan implements RandomGenerator {
         private final WorldgenRandom.Xoroshiro source;
         private boolean active=true;

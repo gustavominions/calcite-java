@@ -1,5 +1,7 @@
 package calcite.runtime;
 
+import calcite.world.SavedWorldStart;
+
 import calcite.game.BlockPos.ChunkPos;
 import calcite.game.ChunkDistanceManager.Demand;
 import calcite.game.ScheduledBlockTicks;
@@ -588,10 +590,10 @@ public final class TicketedStockSimulation implements AutoCloseable {
     boolean periodicTerrainWork(long time)throws IOException{
         check();return level.periodicTerrainWork()||!periodicSnapshots(time).isEmpty();
     }
-    java.util.Optional<TicketedStockChunks.PeriodicTerrain> stageMixedTerrain(long time,int remainingRows,long remainingBytes)throws IOException{
+    java.util.Optional<TicketedStockChunks.PeriodicTerrain> stageMixedTerrain(long time,int remainingRows,long remainingBytes,SavedWorldStart.MixedPlayerRoster roster)throws IOException{
         check();
-        return hooks instanceof LiveSimulationHooks live&&live.groupsPeriodicQueueRegion()?
-                live.stageMixedTerrain(periodicSnapshots(time),time,remainingRows,remainingBytes):java.util.Optional.empty();
+        return hooks instanceof LiveSimulationHooks live&&live.groupsMixedRosterTerrain(roster)?
+                live.stageMixedTerrain(periodicSnapshots(time),time,remainingRows,remainingBytes,roster):java.util.Optional.empty();
     }
     java.util.Optional<TicketedStockChunks.PeriodicTerrain> stagePeriodicTerrain(long time,int remainingRows,long remainingBytes)throws IOException{
         check();

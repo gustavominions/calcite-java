@@ -1,5 +1,7 @@
 package calcite.runtime;
 
+import calcite.world.SavedWorldStart;
+
 import calcite.game.ChunkDistanceManager;
 import calcite.wire.NbtCodec.*;
 import calcite.world.ChunkPacket;
@@ -259,6 +261,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         default Optional<RegionSave> beginOrdinaryRegion(List<SaveRequest> requests)throws IOException{return Optional.empty();}
         default boolean groupsOrdinaryRegion(){return false;}
         default boolean groupsPeriodicQueueRegion(){return false;}
+        default boolean groupsMixedRosterTerrain(SavedWorldStart.MixedPlayerRoster roster){return roster==null&&groupsPeriodicQueueRegion();}
         default boolean savePeriodicQueueRegion(List<SaveRequest> requests)throws IOException{return false;}
         default Optional<RegionSave> beginPeriodicQueueRegion(List<SaveRequest> requests)throws IOException{return Optional.empty();}
         int PERIODIC_ROW_LIMIT=128;
@@ -278,6 +281,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 int remainingRows,long remainingBytes)throws IOException{return Optional.empty();}
         default Optional<PeriodicReceipt> stageMixedTerrain(List<PeriodicSave> requests,
                 int remainingRows,long remainingBytes)throws IOException{return Optional.empty();}
+        default Optional<PeriodicReceipt> stageMixedTerrain(List<PeriodicSave> requests,
+                int remainingRows,long remainingBytes,SavedWorldStart.MixedPlayerRoster roster)throws IOException{
+            return roster==null?stageMixedTerrain(requests,remainingRows,remainingBytes):Optional.empty();
+        }
 
         default boolean groupsOrdinaryLightRegion(){return false;}
         default boolean groupsOrdinaryTerrainRegion(){return false;}
@@ -287,6 +294,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         /** Implementations can keep their existing serialization monitor
          * across stage and commit, until the native region inbox is ported. */
         default boolean saveOrdinaryRegion(List<SaveRequest> requests)throws IOException{return false;}
+        /** Exact typed zero-seed pending chest + its owned sequence bank.
+         * Other storage owners do not acquire this cross-file authority. */
+        default boolean stockPendingChestSequenceReady()throws IOException{return false;}
+        default boolean saveStockPendingChestSequence(SaveRequest request,StockPendingChestSequenceCut cut)throws IOException{return false;}
         /** Compare and persist an edited document under the same storage lease. */
         default void save(ChunkPos position,ChunkNbtDocument expected,ChunkNbtDocument updated,
                           AtomicBoolean permitted)throws IOException {
@@ -2560,6 +2571,18 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         saveOwned(position,updated,saveTime);
     }
 
+    boolean stockPendingChestSequenceReady()throws IOException{check();return storage.stockPendingChestSequenceReady();}
+    boolean saveStockPendingChestSequence(ChunkPos position,FreshStockLighting.Full updated,long time,
+            StockPendingChestSequenceCut cut)throws IOException{
+        check();drainPeriodicTerrain();finishInhabited();
+        var current=work.get(position);
+        if(current==null||!current.pinned||current.readyOrder==0||current.retainedSectionBefore!=null||
+                current.editable==null||current.blending!=null||!current.passiveTimers.isEmpty())return false;
+        var ready=prepareOwned(position,updated,time);
+        if(!cut.matches(ready.request())||!storage.saveStockPendingChestSequence(ready.request(),cut))return false;
+        acceptOwned(ready);return true;
+    }
+
     private static long inhabited(ChunkNbtDocument doc){return doc.inhabitedTime();}
     private static ChunkNbtDocument passiveTimerView(ChunkNbtDocument doc,Map<calcite.game.BlockPos,PassiveTimerChange> passiveTimers,boolean removed)throws IOException{
         if(passiveTimers.isEmpty())return doc;
@@ -2863,6 +2886,9 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         storage.saveLighting(request.position(),request.expected(),request.updated(),request.permit());acceptOwned(ready);
     }
     boolean groupsPeriodicQueueRegion(){check();return stockReadyTape==null&&storage.groupsPeriodicQueueRegion();}
+    boolean groupsMixedRosterTerrain(SavedWorldStart.MixedPlayerRoster roster){
+        check();return stockReadyTape==null&&storage.groupsMixedRosterTerrain(roster);
+    }
     private OwnedSave captureQueue(TicketedStockSimulation.QueueSnapshot row,long time,SavedChunkTicks codec)throws IOException{
         var at=new ChunkPos(row.position().x(),row.position().z());var current=work.get(at);
         if(current==null||current.full==null||current.readyOrder==0||!current.pinned)
@@ -2883,13 +2909,14 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     Optional<PeriodicTerrain> stagePeriodicTerrain(List<TicketedStockSimulation.QueueSnapshot> snapshots,long time,SavedChunkTicks codec,
             int remainingRows,long remainingBytes,java.util.function.Consumer<ChunkPos> invalidate,
             java.util.function.Consumer<calcite.game.BlockPos.ChunkPos> accepted)throws IOException{
-        return stagePeriodicTerrain(snapshots,time,codec,remainingRows,remainingBytes,invalidate,accepted,false);
+        return stagePeriodicTerrain(snapshots,time,codec,remainingRows,remainingBytes,invalidate,accepted,false,null);
     }
     Optional<PeriodicTerrain> stagePeriodicTerrain(List<TicketedStockSimulation.QueueSnapshot> snapshots,long time,SavedChunkTicks codec,
             int remainingRows,long remainingBytes,java.util.function.Consumer<ChunkPos> invalidate,
-            java.util.function.Consumer<calcite.game.BlockPos.ChunkPos> accepted,boolean mixed)throws IOException{
+            java.util.function.Consumer<calcite.game.BlockPos.ChunkPos> accepted,boolean mixed,SavedWorldStart.MixedPlayerRoster roster)throws IOException{
         check();
-        if(remainingRows<=0||remainingBytes<=0||stockReadyTape!=null||pendingInhabited!=null||pendingTerrain!=null||!storage.groupsPeriodicQueueRegion()
+        if(remainingRows<=0||remainingBytes<=0||stockReadyTape!=null||pendingInhabited!=null||pendingTerrain!=null||
+                !(mixed?storage.groupsMixedRosterTerrain(roster):storage.groupsPeriodicQueueRegion())
                 ||!lightWrites.isEmpty()||!lightPublications.isEmpty()||!lighting.settledForPeriodicSave())return Optional.empty();
         var captures=new java.util.ArrayList<OwnedSave>();
         var requests=new java.util.ArrayList<Storage.PeriodicSave>();
@@ -2911,7 +2938,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             captures.add(capture);requests.add(new Storage.PeriodicSave(capture.request,false));
         }
         if(captures.isEmpty())return Optional.empty();
-        var receipt=(mixed?storage.stageMixedTerrain(List.copyOf(requests),remainingRows,remainingBytes):
+        var receipt=(mixed?storage.stageMixedTerrain(List.copyOf(requests),remainingRows,remainingBytes,roster):
                 storage.stagePeriodicTerrain(List.copyOf(requests),remainingRows,remainingBytes)).orElse(null);
         if(receipt==null)return Optional.empty();
         return Optional.of(new PeriodicTerrain(List.copyOf(captures),queues,receipt,oldDirty,new LinkedHashSet<>(),invalidate,accepted));

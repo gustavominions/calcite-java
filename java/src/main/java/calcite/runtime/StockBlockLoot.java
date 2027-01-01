@@ -55,7 +55,7 @@ public final class StockBlockLoot {
     private final ModifierSource selectedModifiers;
     private final Supplier<SavedRandomSequences> sequences;
     private final Map<String,String> sequenceNames;
-    private final boolean sheepShearing, slimeDeath, trialDispensing, trialReward, soilRoots, pumpkinCarve, chickenGift;
+    private final boolean sheepShearing, mooshroomShearing, slimeDeath, trialDispensing, trialReward, soilRoots, pumpkinCarve, chickenGift;
     private final Set<String> farmDeath;
     private final Map<String,Object> documents, predicates;
     private final StockLootPredicatePlans stockPredicateSource;
@@ -87,6 +87,7 @@ public final class StockBlockLoot {
         this.stockPredicatePlans=Map.copyOf(named);
         commandLootTableNames=this.documents.keySet().stream().map(name->"minecraft:"+name).sorted().toList();
         sheepShearing=StockSheepShearingLoot.matches(this.documents);
+        mooshroomShearing=StockMooshroomShear.matches(this.documents);
         chickenGift=StockChickenLayLoot.verified(this.documents);
         trialDispensing=StockTrialDispensing.verified(this.documents);
         trialReward=StockTrialRewards.verified(this.documents);
@@ -155,7 +156,7 @@ public final class StockBlockLoot {
         commandLootTableNames=base.commandLootTableNames;
         itemTags=base.itemTags;blockTags=base.blockTags;enchantTags=base.enchantTags;
         itemFunctions=base.itemFunctions;
-        tables=base.tables;rejected=base.rejected;sequenceNames=base.sequenceNames;sheepShearing=base.sheepShearing;chickenGift=base.chickenGift;slimeDeath=base.slimeDeath;trialDispensing=base.trialDispensing;trialReward=base.trialReward;soilRoots=base.soilRoots;pumpkinCarve=base.pumpkinCarve;farmDeath=base.farmDeath;
+        tables=base.tables;rejected=base.rejected;sequenceNames=base.sequenceNames;sheepShearing=base.sheepShearing;mooshroomShearing=base.mooshroomShearing;chickenGift=base.chickenGift;slimeDeath=base.slimeDeath;trialDispensing=base.trialDispensing;trialReward=base.trialReward;soilRoots=base.soilRoots;pumpkinCarve=base.pumpkinCarve;farmDeath=base.farmDeath;
         blockKeys=base.blockKeys;blockTables=base.blockTables;
         this.sequences=sequences;
         storageBlockTables=Map.copyOf(storageTables);rejectedStorageBlocks=Map.copyOf(rejectedStorage);
@@ -628,6 +629,13 @@ public final class StockBlockLoot {
         // not change. Keep the ordinary saved-data checkpoint policy.
         return sequences.get().withSequence(StockChickenLayLoot.SEQUENCE,random->item);
     }
+    boolean stockMooshroomShearingReady(){return mooshroomShearing&&sequences!=null;}
+    Stack stockMooshroomShearing(int variant){
+        if(!stockMooshroomShearingReady())throw new IllegalStateException("unverified stock mooshroom shear");
+        // Both selected child entries have constant five rolls and a
+        // single eligible item. Native lends the named root (zero draws).
+        return sequences.get().withSequence(StockMooshroomShear.SEQUENCE,random->StockMooshroomShear.mushroom(variant));
+    }
     OptionalInt sheepShearingCount(){
         if(!sheepShearing||sequences==null)return OptionalInt.empty();
         return OptionalInt.of(sequences.get().withSequence(StockSheepShearingLoot.SEQUENCE,random->1+random.nextInt(3)));
@@ -659,11 +667,24 @@ public final class StockBlockLoot {
      * its own legacy stream, even when this gameplay table also owns
      * a live sequence supplier. Never call/lend the supplier. */
     StockContainerLootFill.Result seededStockChest(AuthoredEnchantedTable id,long seed){
-        if(seed==0||!id.key.startsWith("chests/")||stockPredicateSource==null||itemFunctions==null||
-                selectedLenses!=null||selectedModifiers!=null||!storageBlockTables.isEmpty()||!rejectedStorageBlocks.isEmpty()||
-                !contextFreeChest(map(documents.get(id.key))))throw bad("authenticated seeded stock chest roll required");
+        if(seed==0||!verifiedContextFreeChest(id))throw bad("authenticated seeded stock chest roll required");
         var random=new java.util.Random(seed);
         return StockContainerLootFill.fill(authoredPlan(id).apply(random),new boolean[27],random);
+    }
+    private boolean verifiedContextFreeChest(AuthoredEnchantedTable id){
+        return id.key.startsWith("chests/")&&stockPredicateSource!=null&&itemFunctions!=null&&
+                selectedLenses==null&&selectedModifiers==null&&storageBlockTables.isEmpty()&&rejectedStorageBlocks.isEmpty()&&
+                contextFreeChest(map(documents.get(id.key)));
+    }
+    /** Optional seed zero uses the named authoritative bank, never a
+     * derived legacy seed or the default level RNG. */
+    SavedRandomSequences.StockChestPreview<StockContainerLootFill.Result> previewStockChestSequence(AuthoredEnchantedTable id){
+        if(!verifiedContextFreeChest(id)||sequences==null||
+                !("minecraft:"+id.key).equals(sequenceNames.get(id.key)))
+            throw bad("authenticated named stock chest sequence required");
+        var plan=authoredPlan(id);
+        return sequences.get().previewStockPendingChest(sequenceNames.get(id.key),
+                random->StockContainerLootFill.fill(plan.apply(random),new boolean[27],random));
     }
     private static final Set<String> SEEDED_CHEST_CONTEXT=Set.of("minecraft:chest","minecraft:item","minecraft:empty","minecraft:uniform",
             "minecraft:set_count","minecraft:enchant_with_levels","minecraft:enchant_randomly","minecraft:set_damage");

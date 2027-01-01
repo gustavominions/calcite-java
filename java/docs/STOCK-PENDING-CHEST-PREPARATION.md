@@ -54,8 +54,9 @@ context-free shape, so player luck does not change these particular
 outputs. This does not port general GENERATE_LOOT, luck or plugin hooks.
 
 A single ordinary non-waterlogged chest must retain its exact current
-physical single-owner pending row and nonzero seed, with no lock, items,
-packed/foreign fields or alternate source. The existing normal opening
+physical single-owner pending row and the appropriate verified seeded
+or named zero-seed owner below, with no lock, items, packed/foreign fields
+or alternate source. The existing normal opening
 roof must be present and clear. All relevant stock terrain is known. The original quiet route requires
 no observable comparator; the narrow same-column comparator route below
 retains each native intermediate notification. An ordinary held physical entity
@@ -153,5 +154,77 @@ all 24 final BE outputs match, with no remaining queue. The previous
 ship/cat/incomplete comparator, detached native fill and ordinary storage
 regressions remain green. Broader comparator-triggered unpacking,
 non-stock/native plugin callbacks, frames, dynamic/conductor reads,
-cross-column or zero-seed sources, and the rest of CAL-295 are not
-claimed.
+cross-column sources, and the rest of CAL-295 are not claimed by that
+comparator experiment.
+
+## Optional physical seed zero: the actual named bank
+
+The same six exact context-free stock tables also name their own
+canonical `random_sequence`. Absent or explicit zero LootTableSeed
+uses the native RandomSequences loan (not a guessed derived legacy
+seed or global level random). Detached reference and nonzero live seed
+routes are unchanged. The live scope still requires the exact current
+authenticated stock opening gates, unique canonical chest, same-column
+comparator proof, unmodified verified stock data, and rejects overflow,
+luck-dependent, plugin/mod/guest, unknown or other input owners.
+
+This path requires an already owned **unkeyed** ordinary saved world,
+named recoverable journal with room, previously existing canonical
+physical `data/minecraft/random_sequences.dat`, and the current ordinary
+`StockRandomSequenceSave` (no pending/owed or conflicting in-flight
+save). It is not a new file bootstrap or a generic mixed checkpoint
+authority. If any of these proofs is absent the source remains pending,
+with no alternate RNG or independent write. The full captured bank
+includes its actual defaults, all current rows, dirty and acknowledgment
+epochs and selected generator identity. Its preview uses a detached
+copy of the exact two words, produces the ordered stock fill without
+insertion or advance, and rejects every stale bank (including an
+unrelated later live draw). The actual source can consume it only
+through the typed receipt.
+
+The held stock terrain owner packs the same accepted comparator queue
+snapshot from its native per-slot schedule attempts. The dedicated
+storage cut verifies the unchanged chest source, every replacement
+field, actual physical region identity and exact before-image, then
+uses the existing canonical RandomSequences ready stage. It hands the
+terrain/queue row followed by that exact forced RNG image in **one**
+recoverable native-format two-record frame. No generic ordinary-region,
+peer-free mixed autosave or retry gates are relaxed. It forces the held
+inline terrain descriptor, publishes and verifies the exact named RNG
+file, then replays the native sequence loan to its advanced state and
+acknowledges only the captured bank. The existing live holder accepts
+the terrain receipt and replays the comparator schedule attempts before
+the admissible storage menu opens. If physical acceptance fails after
+the frame, the world is fenced for its existing journal recovery;
+never a split fallback or independent RNG retry.
+
+The pinned `stock_pending_chest_sequence.calx` witness uses the actual
+native RandomSequences lend/give_back, verified stock loot roll and
+fill_slots and packs/reloads the real bank between two rounds of six
+tables (world seed 42, salt 7, named/world defaults enabled). The
+detached native world context rejects all unrelated reads. It records
+ordered slot/item/component SHA-256 bytes and the two advanced words
+for each source (12 rows, SHA-256
+`ce6eec7f2308fd8c264fe0d5d1e1e6e79de555f6faf43349ffb0d9d8a8a31fe5`).
+The previous fixed-seed native Level witness separately proves the
+real comparator per-slot notification order; this reference isolates
+the zero-seed named stream and bank codec, rather than claiming a new
+native Level/TCP run.
+
+`StockPendingChestSequenceOwnerTest` commits 12 actual ordinary chest
+menus from exclusive physical Anvil, with 81 exact ordered placements,
+24 advanced sequence words, 162 comparator scheduling attempts and
+24 accepted same-column receiver ticks, through two cold level owners.
+Each fill has exactly one two-record native-format journal frame whose
+complete terrain and RNG payloads equal both physical files. Refusals
+and repeated opens leave exact bytes, sub-ticks and current bank
+unchanged; an unrelated unhanded draw invalidates an old preview, remains
+dirty on refusal, then survives and is acknowledged in the selected
+physical bank. Two real child JVM halts after the durable frame and
+after the terrain force (both before the RNG move) cold recover the
+paired complete chest, queue and bank through the current saved-world
+recovery owner. The fixed-seed ship, detached 1,536+384 native roll,
+same-column comparator and ordinary storage regressions remain intact.
+Other stock loot tables, unverified or keyed world sequences, global
+level RNG, cross-column notifications, arbitrary mixed saves, and
+whole CAL-295 lifecycle parity remain out of scope.

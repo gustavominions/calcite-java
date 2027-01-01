@@ -191,8 +191,8 @@ final class StockWorldRescue implements AutoCloseable {
     private List<RescueJournalFrames.Record> ordinaryMixedRecords(Map<Path,byte[]> metadata,
             List<WorldTimeFiles.OrdinaryReadySavedData> rows,List<WorldTimeFiles.PreparedFixedOrdinary<?>> fixed,
             List<StockJournaledPoiCut.Ready> pois,List<StockTerrainPeriodicCut.MixedReady> terrain,List<ItemEntityAnvil.PreparedMixed> entities,
-            List<OrdinaryEntityIntent> intents,long capturedTick)throws IOException{
-        if((rows.size()<2&&fixed.isEmpty()&&pois.isEmpty()&&terrain.isEmpty()&&entities.isEmpty())||rows.size()>3||fixed.size()>6||pois.size()>3||
+            List<OrdinaryEntityIntent> intents,long capturedTick,boolean matchingPlayers)throws IOException{
+        if((rows.size()<(matchingPlayers?1:2)&&fixed.isEmpty()&&pois.isEmpty()&&terrain.isEmpty()&&entities.isEmpty())||rows.size()>3||fixed.size()>6||pois.size()>3||
                 terrain.size()>8||entities.size()>3||capturedTick!=tick)
             throw new IOException("ordinary mixed owner/tick changed");
         var clocks="data/minecraft/world_clocks.dat";var rules="data/minecraft/game_rules.dat";
@@ -324,24 +324,47 @@ final class StockWorldRescue implements AutoCloseable {
         }
         return records;
     }
-    record OrdinaryMixedReceipts(List<OrdinarySpatialReceipt> pois,List<OrdinarySpatialReceipt> terrain,List<OrdinaryEntityReceipt> entities){}
+    record OrdinaryMixedReceipts(List<OrdinarySpatialReceipt> pois,List<OrdinarySpatialReceipt> terrain,List<OrdinaryEntityReceipt> entities,
+            List<OrdinaryPlayerReceipt> players){}
     synchronized OrdinaryMixedReceipts ordinaryMixedImages(Map<Path,byte[]> metadata,
             List<WorldTimeFiles.OrdinaryReadySavedData> rows,List<WorldTimeFiles.PreparedFixedOrdinary<?>> fixed,
             List<StockJournaledPoiCut.Ready> pois,List<StockTerrainPeriodicCut.MixedReady> terrain,
             List<ItemEntityAnvil.PreparedMixed> entities,long capturedTick,java.util.function.BooleanSupplier beforeAppend)throws IOException{
+        return ordinaryMixedImages(metadata,rows,fixed,pois,terrain,entities,List.of(),capturedTick,beforeAppend);
+    }
+    synchronized OrdinaryMixedReceipts ordinaryMixedImages(Map<Path,byte[]> metadata,
+            List<WorldTimeFiles.OrdinaryReadySavedData> rows,List<WorldTimeFiles.PreparedFixedOrdinary<?>> fixed,
+            List<StockJournaledPoiCut.Ready> pois,List<StockTerrainPeriodicCut.MixedReady> terrain,
+            List<ItemEntityAnvil.PreparedMixed> entities,List<OrdinaryPlayerSaveCut.JournalReady> players,long capturedTick,
+            java.util.function.BooleanSupplier beforeAppend)throws IOException{
+        if(players.size()>16||capturedTick!=tick)return null;
+        var prefix=new ArrayList<RescueJournalFrames.Record>();var keys=new java.util.HashSet<String>();long bytes=0;
+        for(var player:players){
+            final List<RescueJournalFrames.Record> exact;
+            try{exact=player.previewMixed(this,world,capturedTick);}catch(IOException changed){return null;}
+            for(var row:exact){
+                if(!keys.add(row.key())||(bytes+=row.payload().length)>(16L<<20))return null;
+                RescueJournalPlan.validateCheckpointRecord(1,row.key(),row.payload());prefix.add(row);
+            }
+        }
         var intents=new ArrayList<OrdinaryEntityIntent>();
-        var records=ordinaryMixedRecords(metadata,rows,fixed,pois,terrain,entities,intents,capturedTick);
-        if(records.isEmpty()||!rotation.ordinaryMixedRoom(records))return null;
+        var records=ordinaryMixedRecords(metadata,rows,fixed,pois,terrain,entities,intents,capturedTick,!players.isEmpty());
+        if(records.isEmpty())return null;
+        for(var row:records)if(!keys.add(row.key()))throw new IOException("duplicate mixed roster/world record");
+        prefix.addAll(records);
+        if(!rotation.ordinaryMixedRoom(prefix))return null;
         if(!beforeAppend.getAsBoolean())return null;
+        for(var player:players)player.claim(this,world);
         for(var ready:pois)ready.source().issued=true;
         for(var ready:terrain)ready.source().issued=true;
         for(var intent:intents)intent.issued=true;
-        rotation.appendOrdinaryMixed(capturedTick,records.stream()
+        rotation.appendOrdinaryMixed(capturedTick,prefix.stream()
                 .map(r->new RescueJournalRotation.Entry(r,generation,true)).toList());
         var entityReceipts=new ArrayList<OrdinaryEntityReceipt>();
         for(var intent:intents)entityReceipts.add(new OrdinaryEntityReceipt(intent,generation,capturedTick,intent.recordsAt(capturedTick)));
         return new OrdinaryMixedReceipts(pois.stream().map(ready->new OrdinarySpatialReceipt(ready,capturedTick,ready.source().rows)).toList(),
-                terrain.stream().map(ready->new OrdinarySpatialReceipt(ready,capturedTick,ready.source().rows)).toList(),List.copyOf(entityReceipts));
+                terrain.stream().map(ready->new OrdinarySpatialReceipt(ready,capturedTick,ready.source().rows)).toList(),List.copyOf(entityReceipts),
+                players.stream().map(player->new OrdinaryPlayerReceipt(player,generation)).toList());
     }
     synchronized RescueJournalRotation.OrdinaryDebt retainFixedDebt(RescueJournalRotation.OrdinaryFile family,
             RescueJournalRotation.OrdinaryDebt prior,byte[] exact)throws IOException{return rotation.retainFixedDebt(family,prior,exact);}
@@ -875,6 +898,35 @@ final class StockWorldRescue implements AutoCloseable {
                         RescueJournalPlan.terrainTime(pos,root.children()),terrainKey,terrainPayload),generation,true),
                 new RescueJournalRotation.Entry(new RescueJournalFrames.Record(1,tick,poiKey,poiPayload),generation,true));
         if(!rotation.append(tick,records))throw new IOException("ordinary workstation durable journal receipt missing");
+    }
+
+    /** One typed ordinary zero-seed chest consumption: its complete
+     * inline terrain/queue row and the exact forced named RNG stage in
+     * the same recoverable frame. No general mixed or guest family. */
+    synchronized boolean ordinaryPendingChestSequence(String folder,ChunkPos pos,NbtCodec.CompoundTag root,
+            byte[] terrain,WorldTimeFiles.OrdinaryReadySavedData rng,long savedTick,long acceptedGeneration,
+            Runnable beforeAppend)throws IOException{
+        if(!java.util.Set.of("dimensions/minecraft/overworld","dimensions/minecraft/the_nether",
+                "dimensions/minecraft/the_end").contains(folder)||terrain.length==0||
+                (terrain.length+5L+AnvilRegionFile.SECTOR_BYTES-1)/AnvilRegionFile.SECTOR_BYTES>=256||
+                savedTick!=tick||acceptedGeneration!=generation||rng.kind()!=WorldTimeFiles.RetrySavedKind.RANDOM_SEQUENCES)
+            throw new IOException("foreign stock pending chest sequence frame");
+        var intent=rng.intent();var key=rng.kind().key();
+        if(!intent.target().equals(world.resolve(key))||intent.temporary().equals(intent.target())||
+                !intent.temporary().getParent().equals(intent.target().getParent()))
+            throw new IOException("stock pending chest sequence physical target differs");
+        rng.verify();byte[] raw;
+        try(var in=Files.newInputStream(intent.temporary(),NOFOLLOW_LINKS)){raw=AnvilCompression.readBounded(in,256*1024);}
+        if(!java.util.Arrays.equals(raw,rng.intended()))throw new IOException("stock pending chest staged sequence differs");
+        var spatial=spatial(folder+"/region",pos);var packed=compressed(terrain);
+        RescueJournalPlan.validateCheckpointRecord(1,spatial,packed);
+        RescueJournalPlan.validateCheckpointRecord(1,key,raw);
+        var rows=List.of(new RescueJournalFrames.Record(1,RescueJournalPlan.terrainTime(pos,root.children()),spatial,packed),
+                new RescueJournalFrames.Record(1,savedTick,key,raw));
+        if(!rotation.ordinaryMixedRoom(rows))return false;
+        beforeAppend.run();
+        rotation.appendOrdinaryMixed(savedTick,rows.stream().map(record->new RescueJournalRotation.Entry(record,generation,true)).toList());
+        return true;
     }
 
     /**

@@ -67,7 +67,8 @@ public final class ResidentLateDeathGrowthTest {
         final LiveItemPhysics physics;
         final boolean lethal;
         LiveItemEntities owner;
-        boolean called,fail;
+        boolean called,fail,failPost;
+        int groundPosts;
         ContactDeath(LiveItemPhysics physics,boolean lethal){this.physics=physics;this.lethal=lethal;}
         public boolean available(ChunkPos p){return physics.available(p);}
         public LiveItemEntities.Move move(Vec3 p,Vec3 v){return physics.move(p,v);}
@@ -91,6 +92,17 @@ public final class ResidentLateDeathGrowthTest {
             }
             return moved;
         }
+        public void finishNativeHitGround(){
+            // The post effect is reduced against the same lent body after
+            // its actual late growth/egg and before any next source turn.
+            if(++groundPosts!=1)throw new AssertionError("duplicate resident ground post");
+            var live=owner.mobViews().getFirst();
+            eq(owner.residentBodyLent(live.entity()),true);
+            eq(owner.entityState(live.entity()).orElseThrow().health(),lethal?0F:1F);
+            eq(live.eggSequence(),lethal?0L:1L);
+            eq(owner.views().size(),lethal?0:1);
+            if(failPost)throw new IllegalStateException("fixture interrupted the resident post callback");
+        }
         public LiveItemEntities.Fluid fluid(Vec3 p){return physics.fluid(p);}
         public double groundFriction(Vec3 p){return physics.groundFriction(p);}
         public int minY(){return physics.minY();}
@@ -106,6 +118,7 @@ public final class ResidentLateDeathGrowthTest {
         world.owner=owner;owner.activate(COLUMN);
         owner.tick(List.of(COLUMN),1,2);owner.flush(1,()->{});
         if(!world.called)throw new AssertionError("fixture didn't reach the movement phase");
+        eq(world.groundPosts,1);
         var view=owner.mobViews().getFirst();eq(owner.residentBodyLent(view.entity()),false);
         eq(view.health(),lethal?0F:1F);
         var saved=mob(store,CHICKEN).children();
@@ -119,10 +132,10 @@ public final class ResidentLateDeathGrowthTest {
         owner.unload(COLUMN);owner.activate(COLUMN);
         eq(EntityNumbers.intOr(mob(store,CHICKEN).children().get("EggLayTime"),0),egg);
     }
-    private static void interruptedBody(Path root,TicketedStockLevel level)throws Exception{
+    private static void interruptedBody(Path root,TicketedStockLevel level,boolean post)throws Exception{
         var disk=new ItemEntityAnvil(root);disk.initializeIfAbsent(COLUMN,List.of(row("chicken",CHICKEN,1F,0)),0,()->{});
         var physics=new LiveItemPhysics(level,MovementShapeCatalog.builtin(),-64,320);
-        var world=new ContactDeath(physics,false);world.fail=true;var count=new AtomicInteger();
+        var world=new ContactDeath(physics,false);world.fail=!post;world.failPost=post;var count=new AtomicInteger();
         var owner=new LiveItemEntities(world,disk,count::incrementAndGet,()->new UUID(44,count.incrementAndGet()));
         world.owner=owner;owner.activate(COLUMN);
         int id=owner.mobViews().getFirst().entity();
@@ -130,7 +143,7 @@ public final class ResidentLateDeathGrowthTest {
             owner.tick(List.of(COLUMN),1,2);
             throw new AssertionError("fixture interruption swallowed");
         }catch(IllegalStateException correct){
-            eq(correct.getMessage(),"fixture interrupted the live movement callback");
+            eq(correct.getMessage(),post?"fixture interrupted the resident post callback":"fixture interrupted the live movement callback");
         }
         eq(owner.residentBodyLent(id),false);
         eq(owner.entityState(id).orElseThrow().uuid(),CHICKEN);
@@ -139,7 +152,12 @@ public final class ResidentLateDeathGrowthTest {
         eq(owner.pluginEntityNbt(id,CHICKEN).children().get("Health"),new FloatTag(1F));
         // No re-admission or regenerated ID was allowed during exceptional
         // return; the real existing owner still has its same resident.
-        eq(count.get(),1);
+        // A failed callback does not roll back the already accepted egg,
+        // replay the post, or create a new resident identity.
+        eq(world.groundPosts,post?1:0);
+        eq(owner.mobViews().getFirst().eggSequence(),post?1L:0L);
+        eq(owner.views().size(),post?1:0);
+        eq(count.get(),post?3:1);
     }
     public static void main(String[] args)throws Exception{
         var root=Files.createTempDirectory("late-resident-death");
@@ -152,8 +170,9 @@ public final class ResidentLateDeathGrowthTest {
             }
             chicken(Files.createDirectory(root.resolve("dead-chicken")),level,true);
             chicken(Files.createDirectory(root.resolve("living-chicken")),level,false);
-            interruptedBody(Files.createDirectory(root.resolve("interrupted")),level);
-            System.out.println("late death: actual lethal calf landing keeps age and forced particle; mid-movement owner Wither kills chicken before egg; living controls and Anvil reopen; actual loan callback lookup and exceptional return");
+            interruptedBody(Files.createDirectory(root.resolve("interrupted")),level,false);
+            interruptedBody(Files.createDirectory(root.resolve("interrupted-post")),level,true);
+            System.out.println("late death: actual calf growth, mid-movement Wither and chicken egg controls; Anvil reopen; typed ground-post once against the full live loan; interrupted body/post return");
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
     }
 }

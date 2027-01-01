@@ -904,13 +904,25 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                     if(beforeAutosave!=null)beforeAutosave.beforeSave();
                     boolean ordinary=stockSelectorOwner&&!recoverFunctionFaults&&selectedFunctionHold==null;
                     boolean deferred=ordinary&&ordinaryEntityCheckpoints;
-                    if(players!=null&&beforeAutosave==null&&ordinary&&deferredSequences&&save.journaledOrdinaryQueueCheckpoint()&&
-                            world.ordinaryPlayerMixedIdle()){
+                    if(players!=null&&beforeAutosave==null&&ordinary&&deferredSequences&&save.journaledOrdinaryQueueCheckpoint()){
                         drainStockCheckpoint();
                         var snapshots=players.capture();
-                        if(snapshots!=null&&!snapshots.isEmpty())playersSaved=save.checkpointOrdinaryPlayersAndLevel(snapshots,metadataLane,
-                                clockSave,world.gameTime(),world.clocks(),Instant.now().toEpochMilli(),world.difficulty().orElseThrow().difficulty(),
-                                weather.snapshot(),save.borderSettings(),scheduleSave,sequenceSave,stopwatchSave);
+                        if(snapshots!=null&&!snapshots.isEmpty()){
+                            boolean spatialIdle=world.ordinaryPlayerMixedIdle();
+                            if(world.ordinaryMixedUnselectedIdle()&&(!spatialIdle||save.ordinaryRosterAncillaryWork(scheduleSave,sequenceSave,stopwatchSave)))
+                            try(var roster=save.beginOrdinaryMixedRoster(snapshots,metadataLane)){
+                                if(roster!=null&&world.ordinaryMixedMetadataIdle(roster)){
+                                    var entities=world.captureOrdinaryMixedEntities(roster);
+                                    var terrain=entities==null?null:world.captureOrdinaryMixedTerrain(roster);
+                                    if(entities!=null&&terrain!=null)playersSaved=save.checkpointOrdinaryMixedRosterWorld(roster,clockSave,
+                                            world.gameTime(),world.clocks(),Instant.now().toEpochMilli(),world.difficulty().orElseThrow().difficulty(),
+                                            weather.snapshot(),save.borderSettings(),scheduleSave,sequenceSave,stopwatchSave,nowNanos,entities,terrain);
+                                }
+                            }
+                            if(!playersSaved&&spatialIdle)playersSaved=save.checkpointOrdinaryPlayersAndLevel(snapshots,metadataLane,
+                                    clockSave,world.gameTime(),world.clocks(),Instant.now().toEpochMilli(),world.difficulty().orElseThrow().difficulty(),
+                                    weather.snapshot(),save.borderSettings(),scheduleSave,sequenceSave,stopwatchSave);
+                        }
                     }
                     if(!playersSaved)checkpointStock(nowNanos,deferred,ordinary&&(ordinaryEntityCheckpoints||save.journaledOrdinaryQueueCheckpoint()));
                     world.checkpointNativeStockPregenAutosave();

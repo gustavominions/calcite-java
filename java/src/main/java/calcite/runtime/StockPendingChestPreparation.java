@@ -13,13 +13,15 @@ import calcite.world.StockItemData;
 import java.util.*;
 
 /**
- * Detached preparation of a held canonical stock chest's nonzero saved seed.
- * No caller-supplied table, RNG, registry, luck or world sequence. This is not
- * a live-menu authorization or a commit API. A storage owner must still prove
- * the exact original bytes and perform its durable publication.
+ * Preparation of a held canonical stock chest. The detached reference
+ * accepts only nonzero saved seeds; the actual ordinary opener may preview
+ * the exact stock named sequence where its physical seed is zero. No
+ * caller-supplied table, RNG, registry or luck. The original bytes and
+ * current sequence must still be accepted by their physical storage owner.
  */
 final class StockPendingChestPreparation {
-    record Result(ChunkNbtDocument before,ChunkNbtDocument after,StockContainerLootFill.Result fill){}
+    record Result(ChunkNbtDocument before,ChunkNbtDocument after,StockContainerLootFill.Result fill,
+                  calcite.world.SavedRandomSequences.StockChestPreview<StockContainerLootFill.Result> sequence){}
     private static final Set<String> FIELDS=Set.of("id","x","y","z","LootTable","LootTableSeed","components","keepPacked");
     private StockPendingChestPreparation(){}
     static Optional<Result> prepare(StockBlockLoot loot,SavedChunkFeed.StoredColumn held,BlockPos at)throws ProtocolException{
@@ -46,20 +48,26 @@ final class StockPendingChestPreparation {
         if(source==null)return Optional.empty();
         var m=source.children();
         if(!FIELDS.containsAll(m.keySet())||!new StringTag("minecraft:chest").equals(m.get("id"))||
-                !(m.get("LootTable") instanceof StringTag authored)||!(m.get("LootTableSeed") instanceof LongTag seed)||seed.value()==0||
+                !(m.get("LootTable") instanceof StringTag authored)||
+                m.containsKey("LootTableSeed")&&!(m.get("LootTableSeed") instanceof LongTag)||
                 m.containsKey("keepPacked")&&!new ByteTag((byte)0).equals(m.get("keepPacked"))||
                 m.containsKey("components")&&(!(m.get("components") instanceof CompoundTag c)||!c.children().isEmpty()))return Optional.empty();
         StockBlockLoot.AuthoredEnchantedTable selected=null;
         for(var table:StockBlockLoot.AuthoredEnchantedTable.values())
             if(table.key.startsWith("chests/")&&authored.value().equals("minecraft:"+table.key)){selected=table;break;}
         if(selected==null)return Optional.empty();
+        long seed=m.get("LootTableSeed") instanceof LongTag savedSeed?savedSeed.value():0L;
         StockContainerLootFill.Result fill;
+        calcite.world.SavedRandomSequences.StockChestPreview<StockContainerLootFill.Result> sequence=null;
         if(live){
-            try{fill=loot.seededStockChest(selected,seed.value());}
-            catch(StockBlockLoot.UnsupportedLoot unavailable){return Optional.empty();}
+            try{
+                if(seed==0){sequence=loot.previewStockChestSequence(selected);fill=sequence.result();}
+                else fill=loot.seededStockChest(selected,seed);
+            }catch(StockBlockLoot.UnsupportedLoot unavailable){return Optional.empty();}
             if(fill.overflow())return Optional.empty(); // only complete quiet fills
         }else{
-            var rng=new Random(seed.value());
+            if(seed==0)return Optional.empty(); // detached no-sequence reference remains nonzero
+            var rng=new Random(seed);
             fill=StockContainerLootFill.fill(loot.authoredRoll(selected).apply(rng),new boolean[27],rng);
         }
         // Native writes physical slots in ascending order when the entity is saved.
@@ -84,7 +92,7 @@ final class StockPendingChestPreparation {
         fields.remove("LootTable");fields.remove("LootTableSeed");fields.put("Items",new ListTag(items.isEmpty()?0:10,items));
         var changed=new ArrayList<>(rows.elements());changed.set(index,new CompoundTag(fields));
         var root=new LinkedHashMap<>(doc.tag().children());root.put("block_entities",new ListTag(10,changed));
-        return Optional.of(new Result(doc,doc.withTag(new CompoundTag(root)),fill));
+        return Optional.of(new Result(doc,doc.withTag(new CompoundTag(root)),fill,sequence));
     }
     private static boolean persistedStateAgrees(ChunkNbtDocument doc,BlockPos at,int state){
         try{
