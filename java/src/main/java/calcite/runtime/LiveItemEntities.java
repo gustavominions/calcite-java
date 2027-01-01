@@ -499,6 +499,9 @@ public final class LiveItemEntities {
         default void askNativeHitGround(UUID source,Aabb body,Vec3 feet,Vec3 moved,float height,boolean rainAfter){}
         default void askNativeProjectileShoot(UUID owner,Vec3 feet,float width,float height){}
         default void askNativeItemBounce(UUID source,Vec3 old,Vec3 asked,Move moved,boolean noGravity){}
+        default boolean nativeItemSlimeCold(Vec3 feet,Vec3 velocity,boolean ground){return false;}
+        default Vec3 nativeItemSlimeStep(UUID source,Vec3 old,Vec3 asked,Move moved,java.util.function.BooleanSupplier isolated){return null;}
+        default boolean nativeItemSlimeRestFall(Vec3 from,Vec3 to,Vec3 asked,BlockPos support){return false;}
         default void finishNativeHitGround(){}
         default void finishNativeItemGround(UUID source,CompoundTag stack){finishNativeHitGround();}
         default void mobFarmlandLanded(Aabb body,Vec3 feet,Vec3 moved,double distance,float width,float height)throws IOException{}
@@ -535,7 +538,7 @@ public final class LiveItemEntities {
     /** Body.last_moves is transient, not a saved fall distance. This
      * bounded dry single-axis recording belongs only to an actual self
      * move, never to a guessed ground state or an immediate piston. */
-    private record ItemLastDryFall(Vec3 from,Vec3 to,Vec3 asked,BlockPos support){}
+    private record ItemLastDryFall(Vec3 from,Vec3 to,Vec3 asked,BlockPos support,boolean slime){}
     private static final class Item {
         final int entity;
         final UUID uuid;
@@ -553,7 +556,7 @@ public final class LiveItemEntities {
         final ResidentRotation rotation;
         WorldgenRandom.Legacy bodyRandom;
         boolean savedEscapeSeed, nativeWaterCandidate,nativeLavaCandidate,nativeWebCandidate,nativeHoneyCandidate,nativeCactusCandidate,webStuck;
-        boolean nativeReadCandidate,nativeLidCandidate,thrownGroundCandidate,sourceRemembered;
+        boolean nativeReadCandidate,nativeLidCandidate,thrownGroundCandidate,nativeSlimeContactCandidate,sourceRemembered;
         boolean nativeFireCandidate,fireWritten,stockTrialRewardBody;
         int fire;
         long pistonTime=Long.MIN_VALUE;
@@ -4387,27 +4390,33 @@ public final class LiveItemEntities {
             Move nativeMove=null;
             boolean nativeRest=i.ground&&v.x()*v.x()+v.z()*v.z()<=1.0e-5F&&(i.ticks+i.entity)%4!=0;
             boolean nativeAccepted=waterTurn==null&&lavaTurn==null&&webTurn==null&&honeyTurn==null&&cactusTurn==null&&fireTurn==null&&escape==null&&fluid==Fluid.NONE;
+            boolean slimeCandidate=i.nativeSlimeContactCandidate&&nativeAccepted&&!hadLid&&nativePortal==0
+                    &&nativeUnhurt==0&&i.fire==0&&i.pistonTime==Long.MIN_VALUE&&i.data.health()==5;
+            Vec3 stepAsked=v;
             if(nativeRest){
-                i.velocity=v;
+                var step=slimeCandidate?world.nativeItemSlimeStep(i.uuid,old,v,null,()->isolatedSavedItemEscape(i)&&simpleCarryResidents(box(old),stepAsked)):null;
+                i.velocity=step==null?v:step;
                 // Native ItemEntity.blocks_act_last keeps Body.last_moves
                 // until the next actual self move, not just its pending
                 // fall distance. A stationary rest turn can therefore
                 // draw farmland and post HIT_GROUND again from the
                 // recorded descending motion, without moving the body.
                 var replay=i.lastDryFall;
-                if(replay!=null&&nativeAccepted&&nativePortal==0&&!hadLid&&i.nativeLidCandidate
+                if(replay!=null&&nativeAccepted&&nativePortal==0&&!hadLid&&(replay.slime()?step!=null:i.nativeLidCandidate)
                         &&i.fallDistance==0&&old.equals(replay.to())
                         &&simpleCarryResidents(box(replay.from()),replay.asked())
-                        &&world.nativeItemRestFall(replay.from(),replay.to(),replay.asked(),replay.support())){
-                    settleItemFall(i,replay.from(),replay.asked(),replay.to(),true,false);
+                        &&(replay.slime()?world.nativeItemSlimeRestFall(replay.from(),replay.to(),replay.asked(),replay.support()):
+                        world.nativeItemRestFall(replay.from(),replay.to(),replay.asked(),replay.support()))){
+                    settleItemFall(i,replay.from(),replay.asked(),replay.to(),true,false,step!=null);
                 }else{
                     i.lastDryFall=null;
                     // Positive cold pending fall remains the separate
                     // existing owner. A cold image has no last_moves.
-                    if(i.fallDistance!=0)settleItemFall(i,old,v,old,true,false);
+                    if(i.fallDistance!=0)settleItemFall(i,old,v,old,true,false,step!=null);
                 }
             }else{
                 i.lastDryFall=null; // Body.finish_moves replaces the previous recording.
+                Vec3 slimeStep=null;
                 Move moved=fireTurn!=null?fireTurn.move():cactusTurn!=null?cactusTurn.move():honeyTurn!=null?honeyTurn.move():webTurn!=null?webTurn.move():escape==null?world.moveItem(old,v,i.noGravity):new Move(new Vec3(old.x()+v.x(),old.y()+v.y(),old.z()+v.z()),v,i.ground);
                 if (!finite(moved.position()) || !finite(moved.velocity())) throw new IOException("invalid item motion");
                 destination=columnOf(moved.position());
@@ -4454,8 +4463,9 @@ public final class LiveItemEntities {
                     // Native emit_moved's restitution event precedes
                     // speed_factor_at and Body.land's paired event.
                     if((i.nativeLidCandidate||i.thrownGroundCandidate)&&fluid==Fluid.NONE)world.askNativeItemBounce(i.uuid,old,v,moved,i.noGravity);
+                    if(slimeCandidate&&moved.onGround())slimeStep=world.nativeItemSlimeStep(i.uuid,old,v,moved,()->isolatedSavedItemEscape(i)&&simpleCarryResidents(box(old),stepAsked));
                     if(i.fallDistance!=0||moved.position().y()<old.y()||i.pendingLidMove)
-                        settleItemFall(i,old,v,moved.position(),moved.onGround(),true);
+                        settleItemFall(i,old,v,moved.position(),moved.onGround(),true,slimeStep!=null);
                 }
                 if (!destination.equals(from)) activate(destination);
                 nativeMove=moved;
@@ -4466,7 +4476,7 @@ public final class LiveItemEntities {
                 float friction=i.ground?0.98F*surface.friction():0.98F;
                 // Body.unstuck_move consumed a real prior contact:
                 // it clears delta BEFORE clipping the scaled displacement.
-                var mv=honeyTurn!=null?honeyTurn.velocity():webTurn!=null&&webConsumed?new Vec3(0,0,0):moved.velocity();
+                var mv=slimeStep!=null?slimeStep:honeyTurn!=null?honeyTurn.velocity():webTurn!=null&&webConsumed?new Vec3(0,0,0):moved.velocity();
                 double vy=mv.y()*0.98F;
                 if(i.ground&&vy<0)vy*=-0.5;
                 i.velocity=new Vec3(mv.x()*surface.speed()*friction,vy,mv.z()*surface.speed()*friction);
@@ -4474,16 +4484,19 @@ public final class LiveItemEntities {
                 // Lid/piston history, fluid/stuck/hazard fallback, an
                 // unknown supporting shape or cross-column owner never
                 // installs a later replay receipt.
-                if(nativeAccepted&&nativePortal==0&&!hadLid&&i.nativeLidCandidate
-                        &&i.ground&&i.fallDistance==0&&moved.supportKnown()&&moved.support()!=null
-                        &&v.x()==0&&v.z()==0&&v.y()<0&&old.x()==i.position.x()&&old.z()==i.position.z()
+                if(nativeAccepted&&nativePortal==0&&!hadLid&&(i.nativeLidCandidate||slimeStep!=null)
+                        &&i.ground&&i.fallDistance==0&&moved.supportKnown()&&moved.support()!=null&&v.y()<0
                         &&i.position.y()<old.y()&&i.position.y()-old.y()>=v.y()
-                        &&from.equals(destination)&&simpleCarryResidents(box(old),v)
-                        &&world.nativeItemRestFall(old,i.position,v,moved.support()))
-                    i.lastDryFall=new ItemLastDryFall(old,i.position,v,moved.support());
+                        &&from.equals(destination)&&simpleCarryResidents(box(old),v)){
+                    if(slimeStep!=null&&world.nativeItemSlimeRestFall(old,i.position,v,moved.support()))
+                        i.lastDryFall=new ItemLastDryFall(old,i.position,v,moved.support(),true);
+                    else if(i.nativeLidCandidate&&v.x()==0&&v.z()==0&&old.x()==i.position.x()&&old.z()==i.position.z()
+                            &&world.nativeItemRestFall(old,i.position,v,moved.support()))
+                        i.lastDryFall=new ItemLastDryFall(old,i.position,v,moved.support(),false);
+                }
             }
             var nativeReads=NativeItemReads.NONE;
-            if(!nativeAccepted||nativePortal!=0){i.nativeLidCandidate=false;i.thrownGroundCandidate=false;}
+            if(!nativeAccepted||nativePortal!=0){i.nativeLidCandidate=false;i.thrownGroundCandidate=false;i.nativeSlimeContactCandidate=false;}
             if(i.nativeReadCandidate){
                 if(!nativeAccepted||i.noGravity||nativePortal!=0)i.nativeReadCandidate=false;
                 else if(!hadLid&&isolatedSavedItemEscape(i)&&
@@ -4591,6 +4604,9 @@ public final class LiveItemEntities {
         return true;
     }
     private void settleItemFall(Item item,Vec3 old,Vec3 requested,Vec3 feet,boolean grounded,boolean consumeLid){
+        settleItemFall(item,old,requested,feet,grounded,consumeLid,false);
+    }
+    private void settleItemFall(Item item,Vec3 old,Vec3 requested,Vec3 feet,boolean grounded,boolean consumeLid,boolean slimeContact){
         var delta=new Vec3(feet.x()-old.x(),feet.y()-old.y(),feet.z()-old.z());
         var body=new Aabb(old.x()-.125,old.y(),old.z()-.125,old.x()+.125,old.y()+.25,old.z()+.125);
         boolean queued=consumeLid&&item.pendingLidMove;
@@ -4599,7 +4615,7 @@ public final class LiveItemEntities {
         if(queued){item.pendingLidMove=false;item.pendingLidDy=0;}
         item.fallDistance=fall.pendingDistance();
         if(fall.landedDistance().isPresent()){
-            if(item.nativeLidCandidate||item.thrownGroundCandidate)world.askNativeHitGround(item.uuid,body.move(delta.x(),delta.y(),delta.z()),feet,delta,.25F,true);
+            if(item.nativeLidCandidate||item.thrownGroundCandidate||slimeContact)world.askNativeHitGround(item.uuid,body.move(delta.x(),delta.y(),delta.z()),feet,delta,.25F,true);
             if(world.itemLanded(feet,delta,EntityNumbers.intOr(item.original.children().get("Silent"),0)!=0))
                 item.honeyLandings++;
         }
@@ -5163,6 +5179,8 @@ public final class LiveItemEntities {
         var loaded=new Item(id,uuid,root,DroppedItem.read(root,stack),pos,vel,rotation,gravity,ground,birth==null?null:birth.random());
         loaded.savedEscapeSeed=savedEscape;loaded.nativeWaterCandidate=waterCandidate;loaded.nativeLavaCandidate=lavaCandidate;loaded.nativeWebCandidate=webCandidate;loaded.nativeHoneyCandidate=honeyCandidate;loaded.nativeCactusCandidate=cactusCandidate;loaded.nativeFireCandidate=fireCandidate;
         loaded.nativeLidCandidate=canonical;
+        loaded.nativeSlimeContactCandidate=canonical||StockSavedItemConstructor.slimeCold(root,decoded.stack())
+                &&world.nativeItemSlimeCold(pos,vel,ground);
         loaded.thrownGroundCandidate=loaded.data.thrower()!=null&&StockSavedItemConstructor.thrownGround(root,decoded.stack());
         loaded.nativeReadCandidate=loaded.nativeLidCandidate&&!gravity;
         var target=StockLockedMapDelivery.explorerTarget(decoded.stack());

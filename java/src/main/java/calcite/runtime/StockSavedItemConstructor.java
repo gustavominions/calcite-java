@@ -40,6 +40,13 @@ final class StockSavedItemConstructor {
         return canonical(new CompoundTag(data),stack);
     }
     static boolean canonical(CompoundTag row,Stack stack)throws IOException{return canonical(row,stack,false,false);}
+    /** Existing ordinary item only, for an independently proved local
+     * cold slime contact; never enables other canonical dry/lid paths. */
+    static boolean slimeCold(CompoundTag row,Stack stack)throws IOException{
+        var f=row.children();if(!(f.get("OnGround") instanceof ByteTag ground)||ground.value()!=0&&ground.value()!=1)return false;
+        var data=new java.util.LinkedHashMap<>(f);data.put("OnGround",new ByteTag((byte)0));
+        return canonical(new CompoundTag(data),stack,true,false);
+    }
     /** An ordinary honey side collision can save a negative-zero horizontal
      * delta. Entity.load canonicalizes it; keep that image fenced to a
      * physically proved honey owner instead of widening dry/escape/lid. */

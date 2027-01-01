@@ -74,6 +74,13 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     void nativeSlimeReceiver(java.util.function.Predicate<Vec3> witness){slimeEventReceiver=Objects.requireNonNull(witness);}
     private java.util.function.Consumer<ProjectileShoot> projectilePost;
     private java.util.function.Consumer<ItemBounce> bouncePost;
+    // Only the exact actual small-item Move can consume this contact.
+    // It is never a persistent position or support cache.
+    private record ItemSlimeContact(LiveItemEntities.Move move,Vec3 from,Vec3 wanted,BlockPos effect,boolean bounced){}
+    private ItemSlimeContact itemSlimeContact;
+    private boolean itemBounceIssued;
+    private java.util.UUID itemSlimeGroundSource;
+    private Vec3 itemSlimeGroundFeet;
     private final java.util.ArrayDeque<BodyPost> bodyReceipts=new java.util.ArrayDeque<>();
     void nativeGroundPosts(java.util.function.Consumer<GroundLanding> sink){groundPost=Objects.requireNonNull(sink);}
     void nativeProjectilePosts(java.util.function.Consumer<ProjectileShoot> sink){projectilePost=Objects.requireNonNull(sink);}
@@ -565,35 +572,97 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     }
     private boolean shallowWaterCell(int state,int y,double bottom){return state==0||state==SOURCE_WATER||inertEscapeCube(state)&&y+1.0<=bottom;}
     private static double cutLivingTiny(double n){return Math.abs(n)<.003?0:n;}
-    /** This is a genuine small-item restitution result, not a guessed
-     * bounce from a positive later velocity. Native Body.emit_moved
-     * asks BOUNCE before slow_by_block and before its own fall effects. */
+    /** Use the genuine clipped collision result, including a zero Y
+     * displacement, not endpoint subtraction or a later upward delta. */
     @Override public void askNativeItemBounce(java.util.UUID source,Vec3 old,Vec3 asked,LiveItemEntities.Move moved,boolean noGravity){
+        if(asked.x()!=0||asked.z()!=0||moved.position().y()>=old.y())return; // existing legacy event lane
+        publishItemSlimeBounce(source,old,asked,moved);
+    }
+    private boolean publishItemSlimeBounce(java.util.UUID source,Vec3 old,Vec3 asked,LiveItemEntities.Move moved){
+        var contact=itemSlimeContact;
         if(bouncePost==null||source==null||!headlessFrameAudienceFree()||residentFluids==null
-                ||!moved.onGround()||!moved.supportKnown()||moved.support()==null
-                ||asked.y()>=0||moved.velocity().y()<=0||moved.position().y()>=old.y()
-                ||asked.x()!=0||asked.z()!=0)return;
-        var feet=moved.position();var support=moved.support();
-        var effect=StockLanding.onBlock(level,feet,support);
-        int state=level.block(effect).orElse(-1);
-        if(state<0||!registry.commandText(state).equals("minecraft:slime_block"))return;
-        // Verify the exact existing Body.restitute output and held dry
-        // support before exposing an actual native movement emission.
-        var factor=shapes.factors(registry.blockType(state));
-        double restitution=(double)(factor.bounceRestitution()*.8F);
-        double gravity=noGravity?0:.04;
-        if(!(restitution>0)||-asked.y()<=gravity)return;
-        double actual=feet.y()-old.y(),portion=actual/asked.y();
-        double expected=(portion*gravity-asked.y())*(1+portion*((double).98F-1))*restitution;
-        if(Double.doubleToRawLongBits(expected)!=Double.doubleToRawLongBits(moved.velocity().y()))return;
-        var plan=residentReadPlan();plan.load(effect);eventNowReads(plan,feet);
-        if(!level.acceptResidentReads(plan))return;
-        bodyReceipts.addLast(new ItemBounce(source,feet));
-        // Native slow_by_block really reads these exact lower/feet
-        // keys before its inside walk and later Body.land.
-        var speed=residentReadPlan();
-        speed.load(readBlock(feet,0));speed.load(StockLanding.onBlock(level,feet,support,SMALL_BODY_BELOW));
-        level.acceptResidentReads(speed);
+                ||contact==null||contact.move()!=moved||!contact.from().equals(old)||!contact.wanted().equals(asked)
+                ||!contact.bounced()||level.block(contact.effect()).orElse(-1)!=SLIME_FLOOR)return false;
+        if(itemBounceIssued)return true;
+        var feet=moved.position();var plan=residentReadPlan();plan.load(contact.effect());eventNowReads(plan,feet);
+        if(!level.acceptResidentReads(plan))return false;
+        itemBounceIssued=true;bodyReceipts.addLast(new ItemBounce(source,feet));
+        // Native speed read follows BOUNCE, before the stepOn/land turns.
+        var speed=residentReadPlan();speed.load(readBlock(feet,0));
+        speed.load(StockLanding.onBlock(level,feet,moved.support(),SMALL_BODY_BELOW));level.acceptResidentReads(speed);
+        return true;
+    }
+    private boolean itemSlimeShell(Vec3 from,Vec3 wanted,int layer){
+        if(!shapes.pinnedStock()||!headlessFrameAudienceFree()||residentFluids==null||nativeRainActive.getAsBoolean()
+                ||grazingEdits==null||!grazingEdits.stablePassiveSupport()||!LiveItemEntities.boundedDryCarry(wanted))return false;
+        var col=ChunkPos.containing(from.x(),from.z());var cover=simpleDryCover(from,.25,.25,wanted);
+        if(cover==null||!level.blocksTicking(col)||layer<cover.y0||layer>cover.y1
+                ||(cover.x0>>4)!=col.x()||(cover.x1>>4)!=col.x()||(cover.z0>>4)!=col.z()||(cover.z1>>4)!=col.z())return false;
+        // The entire currently-held dry ordinary shell has a single full
+        // slime floor, plain inert obstacles and air. No loading or dynamic
+        // shape/receiver admission is needed for this narrow body contact.
+        var entry=box(from).deflate(ShapeCollision.EPSILON);
+        try(var reads=new HeldCollisionReads(level)){
+            for(int y=cover.y0;y<=cover.y1;y++)for(int z=cover.z0;z<=cover.z1;z++)for(int x=cover.x0;x<=cover.x1;x++){
+                int state=reads.state(new BlockPos(x,y,z)).orElse(-1);
+                if(y==layer){if(state!=SLIME_FLOOR)return false;}
+                else if(!climbExitAir(state)&&!inertEscapeCube(state))return false;
+                if(!climbExitAir(state)&&entry.intersects(new Aabb(x,y,z,x+1d,y+1d,z+1d)))return false;
+            }
+        }
+        return shapes.byState(SLIME_FLOOR).boxes().equals(List.of(NEUTRAL_FULL));
+    }
+    @Override public boolean nativeItemSlimeCold(Vec3 feet,Vec3 velocity,boolean grounded){
+        int layer=floor(feet.y())-1;
+        return (!grounded||feet.y()==layer+1d)&&itemSlimeShell(feet,velocity,layer)&&noSlimeReceivers(feet);
+    }
+    /** Native blocks_act_last: stepOn slime scales horizontal motion at
+     * |vy|<.1 AFTER restitution/speed factor, BEFORE the item drag. Rest
+     * calls the same step hook without moving or applying air drag. */
+    @Override public Vec3 nativeItemSlimeStep(java.util.UUID source,Vec3 old,Vec3 asked,LiveItemEntities.Move moved,java.util.function.BooleanSupplier isolated){
+        if(source==null)return null;
+        var feet=moved==null?old:moved.position();var velocity=moved==null?asked:moved.velocity();
+        var contact=itemSlimeContact;BlockPos effect;
+        if(moved!=null){
+            if(contact==null||contact.move()!=moved||!contact.from().equals(old)||!contact.wanted().equals(asked)
+                    ||!moved.onGround()||moved.support()==null)return null;
+            effect=contact.effect();
+        }else effect=readBlock(feet,.2F);
+        if(level.block(effect).orElse(-1)!=SLIME_FLOOR||feet.y()!=effect.y()+1d
+                ||!isolated.getAsBoolean()||!noSlimeReceivers(feet)||!itemSlimeShell(old,asked,effect.y()))return null;
+        boolean newBounce=moved!=null&&contact.bounced()&&!itemBounceIssued;
+        var plan=residentReadPlan();
+        if(newBounce){
+            if(bouncePost==null)return null;
+            plan.load(effect);eventNowReads(plan,feet);
+            plan.load(readBlock(feet,0));plan.load(StockLanding.onBlock(level,feet,moved.support(),SMALL_BODY_BELOW));
+        }
+        plan.load(effect);
+        // A new event and its later step read enter the real cache together,
+        // or neither is published. The already accepted legacy event remains.
+        if(!level.acceptResidentReads(plan))return null;
+        if(newBounce){itemBounceIssued=true;bodyReceipts.addLast(new ItemBounce(source,feet));}
+        itemSlimeGroundSource=source;itemSlimeGroundFeet=feet;
+        double up=Math.abs(velocity.y());
+        if(up>=.1)return velocity;
+        double scale=.4+up*.2;
+        return new Vec3(velocity.x()*scale,velocity.y(),velocity.z()*scale);
+    }
+    @Override public boolean nativeItemSlimeRestFall(Vec3 from,Vec3 to,Vec3 asked,BlockPos support){
+        if(support==null||from.y()<=to.y()||to.y()-from.y()<asked.y()||to.y()!=support.y()+1d
+                ||!ChunkPos.containing(from.x(),from.z()).equals(ChunkPos.containing(to.x(),to.z()))
+                ||!itemSlimeShell(from,asked,support.y()))return false;
+        var delta=new Vec3(to.x()-from.x(),to.y()-from.y(),to.z()-from.z());
+        var actual=box(from).sweep(delta.x(),delta.y(),delta.z()).deflate(ShapeCollision.EPSILON);
+        try(var reads=new HeldCollisionReads(level)){
+            var now=BodyKinematics.support(probe->blocks(probe,false,reads),box(to),to,0,0,false).orElse(null);
+            if(!support.equals(now))return false;
+            for(int z=floor(actual.minZ());z<=floor(actual.maxZ());z++)for(int y=floor(actual.minY());y<=floor(actual.maxY());y++)for(int x=floor(actual.minX());x<=floor(actual.maxX());x++){
+                int state=reads.state(new BlockPos(x,y,z)).orElse(-1);
+                if(!climbExitAir(state))return false;
+            }
+        }
+        return true;
     }
     @Override public void askNativeResidentDamage(java.util.UUID source,Vec3 feet){
         if(residentDamagePost==null||source==null||!headlessFrameAudienceFree()||!available(ChunkPos.containing(feet.x(),feet.z())))return;
@@ -611,8 +680,9 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // Current source-backed ordinary dry non-dampening support only.
         boolean pairedBounce=bodyReceipts.peekLast() instanceof ItemBounce bounce
                 &&bounce.source().equals(source)&&bounce.feet().equals(feet)
-                &&state>=0&&registry.commandText(state).equals("minecraft:slime_block");
-        if(state<0||!inertEscapeCube(state)&&registry.blockType(state)!=FARMLAND&&state!=HONEY&&!pairedBounce)return;
+                &&state==SLIME_FLOOR;
+        boolean slimeStep=state==SLIME_FLOOR&&source.equals(itemSlimeGroundSource)&&feet.equals(itemSlimeGroundFeet);
+        if(state<0||!inertEscapeCube(state)&&registry.blockType(state)!=FARMLAND&&state!=HONEY&&!pairedBounce&&!slimeStep)return;
         var plan=residentReadPlan();
         plan.load(effect);
         if(support!=null)plan.load(support);
@@ -629,6 +699,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @Override public void finishNativeHitGround(){finishNativeGround(null,null);}
     @Override public void finishNativeItemGround(java.util.UUID source,calcite.wire.NbtCodec.CompoundTag stack){finishNativeGround(source,stack);}
     private void finishNativeGround(java.util.UUID item,calcite.wire.NbtCodec.CompoundTag stack){
+        if(item!=null){itemSlimeContact=null;itemBounceIssued=false;itemSlimeGroundSource=null;itemSlimeGroundFeet=null;}
         // Native ItemEntity computes its current stack's vibration tag
         // before movement. Even a dampened post has already paid the
         // native cache/physics reads; only vibration acceptance is silent.
@@ -1968,6 +2039,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return moveBody(position,velocity,.25,.25,false,0,false);
     }
     @Override public LiveItemEntities.Move moveItem(Vec3 position,Vec3 velocity,boolean noGravity){
+        itemSlimeContact=null;itemBounceIssued=false;
         return moveBody(position,velocity,.25,.25,true,noGravity?0:.04,true);
     }
     StockHoneyPistonCarry.Surface ordinaryHoneyPistonSurface(BlockPos source,ResidentPistonShape m){
@@ -3678,7 +3750,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             double requested=velocity.x()*velocity.x()+velocity.y()*velocity.y()+velocity.z()*velocity.z();
             boolean update=resolved>1.0e-7||requested-resolved<1.0e-7;
             var next=update?new Vec3(position.x()+moved.x(),position.y()+moved.y(),position.z()+moved.z()):position;
-            BlockPos support=null;
+            BlockPos support=null,slimeEffect=null;boolean slimeBounced=false;
             if(captureResidentReads&&ground&&!item){
                 var at=update?body.move(moved.x(),moved.y(),moved.z()):body;
                 support=calcite.game.BodyKinematics.support(probe->blocks(probe,missingSolid,reads),at,next,moved.x(),moved.z(),false).orElse(null);
@@ -3689,11 +3761,12 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 var at=update?body.move(moved.x(),moved.y(),moved.z()):body;
                 support=calcite.game.BodyKinematics.support(probe->blocks(probe,missingSolid,reads),at,next,moved.x(),moved.z(),false).orElse(null);
                 double restitution=0;
+                var effect=StockLanding.onBlock(level,next,support);int state=level.block(effect).orElse(-1);
                 if(-velocity.y()>gravity){
-                    var effect=StockLanding.onBlock(level,next,support);
                     // The stock suppresses_bounce tag is honey_block, whose restitution is zero.
-                    restitution=factors(effect).bounceRestitution()*.8F;
+                    restitution=(state<0?MovementShapeCatalog.BlockFactors.DEFAULT:shapes.factors(registry.blockType(state))).bounceRestitution()*.8F;
                 }
+                if(width==.25&&height==.25&&support!=null&&state==SLIME_FLOOR){slimeEffect=effect;slimeBounced=restitution>0;}
                 // Body.restitute: nonliving block bounce, with the fraction of the tick travelled.
                 // A plain floor stops vertical velocity before ItemEntity's own 0.98 drag.
                 double portion=restitution>0?moved.y()/velocity.y():0;
@@ -3701,7 +3774,9 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 double drag=1+portion*((double).98F-1);
                 vy=(compensation-velocity.y())*drag*restitution;
             }
-            return tracedMove(new LiveItemEntities.Move(next,new Vec3(vx,vy,vz),ground,support,(item||captureResidentReads)&&ground,hitX||hitZ),plan);
+            var result=tracedMove(new LiveItemEntities.Move(next,new Vec3(vx,vy,vz),ground,support,(item||captureResidentReads)&&ground,hitX||hitZ),plan);
+            if(slimeEffect!=null)itemSlimeContact=new ItemSlimeContact(result,position,velocity,slimeEffect,slimeBounced);
+            return result;
         }
     }
     /** Thrown.tick_start/go/tick_end: first box bubble query, actual
