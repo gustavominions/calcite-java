@@ -45,11 +45,12 @@ final class LiveResidentMobs {
             "minecraft:chicken",new Type(.4f,.7f,4,false,.3f,.4f),
             "minecraft:zombie",new Type(.6f,1.95f,20,false,.49f,.98f,8),
             "minecraft:blaze",new Type(.6f,1.8f,20,true,8));
+    record RabbitView(int type,float width,float height,float eyes) {}
     record View(int entity,UUID uuid,String type,Vec3 position,Vec3 velocity,float yaw,float pitch,float headYaw,boolean ground,
                 float health,boolean noGravity,byte flags,byte sharedFlags,int color,boolean sheared,boolean ageLocked,boolean baby,long hearts,long grazing,
                 long growthSequence,List<AnimalGrowth.Particle> growthParticles,
                 long eggSequence,LiveItemEntities.ResidentSound eggSound,long hurtSequence,
-                Appearance appearance,Presentation presentation,boolean charged,int mushroomType,int slimeSize,List<calcite.wire.PlayEquipmentPackets.Slot> equipment,
+                Appearance appearance,Presentation presentation,boolean charged,int mushroomType,RabbitView rabbit,int slimeSize,List<calcite.wire.PlayEquipmentPackets.Slot> equipment,
                 ResidentDamageEffects.EffectView effects,long sunWearSequence,long sunBreakSequence,
                 List<PlayEquipmentPackets.Slot> beforeSunWear,int air,long drownSequence,long drownDamageSequence,int frozenTicks,long groundSwingSequence) {}
     record Presentation(Tag name,boolean visible,boolean silent,boolean glowing,boolean visualFire) {
@@ -163,6 +164,7 @@ final class LiveResidentMobs {
         final ResidentCombatAttributes.Absorption absorption;
         int mushroomType;
         StockSavedSlime slime;
+        StockSavedRabbit rabbit;
         int lastLightningBolt=-1;
         Tag mushroomStewEffects;
         final AnimalGrowth growth;
@@ -325,7 +327,7 @@ final class LiveResidentMobs {
             this.pos=pos;this.velocity=velocity;this.color=color;
             if(original.children().get("Air") instanceof ShortTag a&&a.value()>=-19&&a.value()<=300)air=a.value();
             home=hostile()?calcite.world.StockMobHome.read(original):null;
-            growth=AnimalGrowth.readFields(original).orElse(null);
+            growth=StockSavedRabbit.ID.equals(name)?StockSavedRabbit.growth(original.children()):AnimalGrowth.readFields(original).orElse(null);
             tempt=growth==null?null:new ResidentTemptGoal(name.equals("minecraft:pig"));
             zombieBaby=name.equals("minecraft:zombie")&&EntityNumbers.byteOr(original.children().get("IsBaby"),0)!=0;
             equipment=readEquipment(original);
@@ -423,6 +425,7 @@ final class LiveResidentMobs {
                 case "minecraft:sheep" -> young?.65625f:1.235f;
                 case "minecraft:zombie" -> zombieBaby?.775F:1.74F;
                 case "minecraft:blaze" -> 1.53F;
+                case StockSavedRabbit.ID -> StockSavedRabbit.eyes(young);
                 case StockSavedSlime.ID -> slime.eyes();
                 default -> throw new IllegalStateException("unknown resident");
             };
@@ -449,7 +452,7 @@ final class LiveResidentMobs {
         View view(){return new View(id,uuid,name,pos,velocity,yaw,pitch,look==null?yaw:look.head(),ground,health,noGravity,(byte)(flags|(groundZombie!=null&&groundZombie.arms()>=5&&groundZombie.untilAttack()<10?4:0)),
                 (byte)((presentation.glowing()?64:0)|(effects.invisible()?32:0)|(visualFireShown||lateRainFireShown||fireTicks>0?1:0)),color,sheared,
                 growth!=null&&growth.locked(),baby(),hearts,grazes,growthSequence,growthParticles,eggSequence,eggSound,
-                hurtSequence,appearance,presentation,blaze!=null&&blaze.charged(),mushroomType,slime==null?0:slime.size,equipment,effects,sunWearSequence,sunBreakSequence,beforeSunWear,air,drownSequence,drownDamageSequence,frozenTicks,groundSwingSequence);}
+                hurtSequence,appearance,presentation,blaze!=null&&blaze.charged(),mushroomType,rabbit==null?null:new RabbitView(rabbit.variant,(float)width(),(float)height(),eyeHeight()),slime==null?0:slime.size,equipment,effects,sunWearSequence,sunBreakSequence,beforeSunWear,air,drownSequence,drownDamageSequence,frozenTicks,groundSwingSequence);}
         CompoundTag save(){
             var f=new LinkedHashMap<String,Tag>(original.children());
             if(sunHeadChanged)writeHead(f,sunHeadSaved);
@@ -496,6 +499,7 @@ final class LiveResidentMobs {
             }
             if(growth!=null)growth.saveFields(f);
             if(slime!=null)slime.save(f);
+            if(rabbit!=null)rabbit.save(f);
             if(namedPersistent)f.put("PersistenceRequired",new ByteTag((byte)1));
             presentation.save(f);
             if(appearance!=null){
@@ -618,7 +622,7 @@ final class LiveResidentMobs {
     static Type type(String name){return TYPES.get(name);}
     private static final Type SLIME_TRACKING=new Type(.52F,.52F,1,false,10);
     // A held saved slime can be paired, but cannot be constructed by spawn/commands.
-    static Type trackingType(String name){return StockSavedSlime.ID.equals(name)?SLIME_TRACKING:type(name);}
+    static Type trackingType(String name){return StockSavedSlime.ID.equals(name)?SLIME_TRACKING:StockSavedRabbit.ID.equals(name)?StockSavedRabbit.TYPE:type(name);}
     Spawn reserve(String name,Vec3 pos,float yaw,int color)throws IOException{
         return reserve(name,pos,yaw,color,false);
     }
@@ -988,7 +992,7 @@ final class LiveResidentMobs {
         double top=pos.y()+1;
         var slab=new Aabb(pos.x(),top-1.0/16,pos.z(),pos.x()+1,top,pos.z()+1);
         for(var mob:mobs.values()){
-            if(!mob.box().intersects(slab))continue;
+            if(mob.rabbit!=null||!mob.box().intersects(slab))continue;
             double rise=Math.min(1.0/16,top-mob.pos.y());
             if(rise<=0)continue;
             retireGroundFollow(mob);relocate(mob,new Vec3(mob.pos.x(),mob.pos.y()+rise,mob.pos.z()));
@@ -1001,12 +1005,20 @@ final class LiveResidentMobs {
         var f=root.children();
         if(!(f.get("id") instanceof StringTag name))return false;
         Type type=TYPES.get(name.value());
-        StockSavedSlime slime=null;
+        StockSavedSlime slime=null;StockSavedRabbit rabbit=null;
         if(type==null){
-            if(!name.value().equals(StockSavedSlime.ID)||!singleSeededRoot||ambientSounds==null)return false;
-            slime=StockSavedSlime.read(f);
-            if(slime==null||!StockSavedSlime.flag(f,"Invulnerable")&&world.mobDrops()&&!stockSlimeDeathLoot)return false;
-            type=slime.type();
+            if(!singleSeededRoot||ambientSounds==null)return false;
+            if(StockSavedRabbit.ID.equals(name.value())){
+                rabbit=StockSavedRabbit.read(f);
+                if(rabbit==null||!mobs.isEmpty()||!players.isEmpty()||!nearbyPlayers.isEmpty()||!naturalPlayers.isEmpty()
+                        ||!world.headlessFrameAudienceFree())return false;
+                type=StockSavedRabbit.TYPE;
+            }else{
+                if(!name.value().equals(StockSavedSlime.ID))return false;
+                slime=StockSavedSlime.read(f);
+                if(slime==null||!StockSavedSlime.flag(f,"Invulnerable")&&world.mobDrops()&&!stockSlimeDeathLoot)return false;
+                type=slime.type();
+            }
         }
         if(EntityNumbers.byteOr(f.get("IsBaby"),0)!=0
                 &&(name.value().equals("minecraft:blaze")||name.value().equals("minecraft:zombie")
@@ -1014,6 +1026,7 @@ final class LiveResidentMobs {
         var pos=LiveItemEntities.savedPosition(f.get("Pos"));var vel=LiveItemEntities.savedMotion(f.get("Motion"));
         var uuid=LiveItemEntities.uuid(f.get("UUID"));
         if(pos==null||vel==null||uuid==null||!ChunkPos.containing(pos.x(),pos.z()).equals(column))return false;
+        if(rabbit!=null&&!StockSavedRabbit.held(world,pos,((IntTag)f.get("Age")).value()<0))return false;
         if(slime!=null&&!slime.held(world,pos,StockSavedSlime.flag(f,"OnGround"))
                 &&!(slime.active&&((FloatTag)f.get("Health")).value()>0&&mobs.isEmpty()&&players.isEmpty()
                     &&nearbyPlayers.isEmpty()&&naturalPlayers.isEmpty()&&world.nativeGroundSlimeHeld(pos,slime.width(),StockSavedSlime.flag(f,"OnGround"))))return false;
@@ -1028,13 +1041,14 @@ final class LiveResidentMobs {
         int color=(byte)EntityNumbers.intOr(f.get("Color"),0);
         if(color<0||color>=16)color=0;
         ResidentBodyRandom birth=bodySeeds==null?null:ResidentBodyRandom.fromSeed(name.value(),bodySeeds.applyAsLong(id));
-        if(slime!=null&&birth==null)birth=ResidentBodyRandom.fromSeed(name.value(),savedAmbientSeeds.apply(id).orElseThrow());
+        if((slime!=null||rabbit!=null)&&birth==null)birth=ResidentBodyRandom.fromSeed(name.value(),savedAmbientSeeds.apply(id).orElseThrow());
         var mob=new Mob(id,uuid,name.value(),type,root,pos,vel,health,color,birth);
-        mob.slime=slime;
+        mob.slime=slime;mob.rabbit=rabbit;
         if(slime!=null&&!mob.noAi())slime.ai=new StockSlimeAi(birth.constructorYaw());
         mob.rotation(rotation.yaw(),rotation.pitch());
         mob.ground=f.get("OnGround") instanceof ByteTag g&&g.value()!=0;
         mob.death=EntityNumbers.shortOr(f.get("DeathTime"),0);
+        if(rabbit!=null){add(mob);return true;}
         // Only an actual precise stock saved constructor can supply
         // the continuous voice/body stream; no resumed active AI is guessed.
         if(ambientSounds!=null&&canonicalChickenTravel(mob)&&(!mob.baby()||!mob.ground)&&(world.simpleDryAir(mob.pos,mob.width(),mob.height(),SavedBodyMotion.REST)!=null
@@ -1770,6 +1784,11 @@ final class LiveResidentMobs {
             m.eggSound=null;
             m.stockChickenGiftAt=null;
             var from=m.column();
+            if(m.rabbit!=null){
+                if(!ticking.contains(from))continue;
+                if(!tickStaticRabbit(m,owner,from)){owner.returnSavedResident(from,m.save());remove(m);}
+                continue;
+            }
             if(!ticking.contains(from)){
                 if(listed.contains(from)&&despawn(m,difficulty)){owner.destroyedStockBody(m.uuid);remove(m);dirty.add(from);}
                 continue;
@@ -1781,7 +1800,7 @@ final class LiveResidentMobs {
                         &&naturalPlayers.isEmpty()&&world.nativeGroundSlimeHeld(m.pos,m.slime.width(),m.ground))
                     ||!(m.slime.ai==null?(m.invulnerable?isolatedDryCarry(m,SavedBodyMotion.REST):isolatedIdleSlimes(m)):isolatedSlimePursuit(m,m.pos))||!owner.isolatedSavedSlime(m.box())
                     ||m.slime.ai!=null&&(!heldActiveSlimeGroup(m)||!owner.noSlimeReceivers(m.pos)||(!world.stockSlimeRainSupported()||m.fireTicks>0)&&(rain.test(eyesAt(m))||rain.test(new BlockPos((int)Math.floor(m.pos.x()),(int)Math.floor(m.pos.y()),(int)Math.floor(m.pos.z()))))))){
-                owner.returnSavedSlime(from,m.save());remove(m);continue;
+                owner.returnSavedResident(from,m.save());remove(m);continue;
             }
             // Native Entities.prepare_mob runs checkDespawn before baseTick.
             // A discarded body is already removed for every living-only
@@ -1850,7 +1869,7 @@ final class LiveResidentMobs {
             if(m.health<=0){
                 if(alreadyDying&&++m.death>=20){
                     if(m.slime!=null&&!splitSlime(m,owner)){
-                        m.death=19;owner.returnSavedSlime(from,m.save());remove(m);continue;
+                        m.death=19;owner.returnSavedResident(from,m.save());remove(m);continue;
                     }
                     m.endTurn();m.age++;dirty.add(from);
                     if(m.slime==null)owner.destroyedStockBody(m.uuid);
@@ -1865,7 +1884,7 @@ final class LiveResidentMobs {
                         // NoAI still suppresses travel even when dying.
                         m.velocity=new Vec3(snapSmall(m.velocity.x()),snapSmall(m.velocity.y()),snapSmall(m.velocity.z()));
                     }else if(!tickActiveSlime(m,owner,true)){
-                        owner.returnSavedSlime(from,m.save());remove(m);continue;
+                        owner.returnSavedResident(from,m.save());remove(m);continue;
                     }
                 }else corpseTravel(m,from,activate,owner);
                 // Native tick_thinking_on still enters aiStep on a retained
@@ -1879,7 +1898,7 @@ final class LiveResidentMobs {
             }
             if(m.slime!=null&&m.slime.ai!=null){
                 if(!tickActiveSlime(m,owner,false)){
-                    owner.returnSavedSlime(from,m.save());remove(m);continue;
+                    owner.returnSavedResident(from,m.save());remove(m);continue;
                 }
                 pushActiveSlime(m);
                 world.finishNativeHitGround();
@@ -4467,6 +4486,30 @@ final class LiveResidentMobs {
         return true;
     }
 
+    /** Exact saved passive rabbit: native NoAI skips rabbit_step, while
+     * the ordinary ambient and ageable clocks still run. The static
+     * dry body and native growth center must both be held and isolated. */
+    private boolean tickStaticRabbit(Mob m,LiveItemEntities owner,ChunkPos from)throws IOException{
+        if(mobs.size()!=1||!players.isEmpty()||!nearbyPlayers.isEmpty()||!naturalPlayers.isEmpty()
+                ||m.health!=3F||!m.noAi()||!m.noGravity||!m.invulnerable||m.ground
+                ||m.death!=0||m.hurtTime!=0||m.fireTicks!=0||m.air!=300||m.frozenTicks!=0||m.wards!=null||m.impulse!=null
+                ||rain.test(eyesAt(m))||rain.test(new BlockPos((int)Math.floor(m.pos.x()),(int)Math.floor(m.pos.y()),(int)Math.floor(m.pos.z())))
+                ||!m.velocity.equals(SavedBodyMotion.REST)||m.pendingLidMove||m.stuck!=LiveItemEntities.ResidentStuck.NONE
+                ||!StockSavedRabbit.held(world,m.pos,m.baby())||!owner.isolatedSavedRabbit(m.box()))return false;
+        Vec3 adult=null;
+        if(m.growth.age()==-1){
+            adult=world.residentGrowth(m.pos,.24F,.4F,.49F,.6F);
+            if(adult==null||!adult.equals(StockSavedRabbit.adultFeet(m.pos))||
+                    !from.equals(ChunkPos.containing(adult.x(),adult.z())))return false;
+        }
+        m.rabbit.ambient(m.aiRandom);
+        var grown=m.growth.tick(true,m.pos,(float)m.width(),(float)m.height(),m.growthRandom);
+        if(grown.becameAdult()){
+            if(adult==null)throw new IOException("static rabbit growth source changed");
+            relocate(m,adult);
+        }
+        m.age++;dirty.add(from);return true;
+    }
     private void tickAnimalGrowth(Mob mob,LiveExperienceOrbs.Activate activate)throws IOException{
         if(mob.growth==null)return;
         float oldW=(float)mob.width(),oldH=(float)mob.height();
@@ -4674,7 +4717,7 @@ final class LiveResidentMobs {
     // projection. These properties come from immutable admission records.
     private static boolean knownCarryPeer(Mob mob){
         var f=mob.original.children();
-        return mob.slime==null&&mob.wards==null&&!f.containsKey("attributes")&&!f.containsKey("active_effects")
+        return mob.slime==null&&mob.rabbit==null&&mob.wards==null&&!f.containsKey("attributes")&&!f.containsKey("active_effects")
                 &&!f.containsKey("equipment")&&!f.containsKey("ArmorItems")&&!f.containsKey("HandItems")
                 &&!f.containsKey("Scale")&&!f.containsKey("scale")&&!f.containsKey("Pose")
                 &&!f.containsKey("Passengers")&&!f.containsKey("RootVehicle")&&!f.containsKey("Vehicle")
@@ -5693,22 +5736,22 @@ final class LiveResidentMobs {
         return Optional.of(List.copyOf(rows));
     }
     void copyEntityReads(int dimension,java.util.function.Consumer<RegionActors.EntityRead> sink){
-        for(var mob:mobs.values())sink.accept(entityRead(dimension,mob));
+        for(var mob:mobs.values())if(mob.rabbit==null)sink.accept(entityRead(dimension,mob));
     }
     RegionActors.EntityRead entityRead(int dimension,int id){
         var mob=byId.get(id);
-        return mob==null?null:entityRead(dimension,mob);
+        return mob==null||mob.rabbit!=null?null:entityRead(dimension,mob);
     }
     RegionActors.EntityRead entityRead(int dimension,UUID uuid){
         var mob=mobs.get(uuid);
-        return mob==null?null:entityRead(dimension,mob);
+        return mob==null||mob.rabbit!=null?null:entityRead(dimension,mob);
     }
     private static RegionActors.EntityRead entityRead(int dimension,Mob mob){
         return new RegionActors.EntityRead(dimension,mob.id,mob.uuid,mob.pos,mob.health);
     }
     LiveItemEntities.EntityState pluginState(int id){
         var m=byId.get(id);
-        return m==null?null:new LiveItemEntities.EntityState(id,m.uuid,m.name,m.pos,m.velocity,
+        return m==null||m.rabbit!=null?null:new LiveItemEntities.EntityState(id,m.uuid,m.name,m.pos,m.velocity,
                 m.yaw,m.pitch,m.health,64|(m.ground?1:0)|(m.fireTicks>0?8:0)|(m.presentation.glowing()?32:0));
     }
 
@@ -5853,12 +5896,12 @@ final class LiveResidentMobs {
     }
 
     void pluginStates(java.util.function.Predicate<Vec3> inside,java.util.List<LiveItemEntities.EntityState> out){
-        for(var m:mobs.values())if(inside.test(m.pos))out.add(pluginState(m.id));
+        for(var m:mobs.values())if(m.rabbit==null&&inside.test(m.pos))out.add(pluginState(m.id));
     }
 
     CompoundTag pluginSave(int id,UUID expected){
         var mob=byId.get(id);
-        return mob==null?fireballs.pluginSave(id,expected):!mob.uuid.equals(expected)?null:mob.save();
+        return mob==null?fireballs.pluginSave(id,expected):mob.rabbit!=null||!mob.uuid.equals(expected)?null:mob.save();
     }
     LiveItemEntities.EntityState pluginFireballState(int id){return fireballs.pluginState(id);}
     void pluginFireballStates(java.util.function.Predicate<Vec3> inside,List<LiveItemEntities.EntityState> out){
@@ -5867,7 +5910,7 @@ final class LiveResidentMobs {
 
     Optional<Target> target(int id){
         var m=byId.get(id);
-        return m!=null&&m.health>0?Optional.of(targetRow(m)):Optional.empty();
+        return m!=null&&m.rabbit==null&&m.health>0?Optional.of(targetRow(m)):Optional.empty();
     }
     private static Target targetRow(Mob m){
         return new Target(m.id,m.uuid,m.name,m.pos,m.box(),m.health,m.color,m.sheared,m.baby());
@@ -5880,7 +5923,7 @@ final class LiveResidentMobs {
         return false;
     }
     List<Target> targetsIn(calcite.game.Aabb area) {
-        return mobs.values().stream().filter(m->m.health>0&&m.box().intersects(area))
+        return mobs.values().stream().filter(m->m.rabbit==null&&m.health>0&&m.box().intersects(area))
                 .map(LiveResidentMobs::targetRow).toList();
     }
     float damage(Strike strike,Vec3 source){
@@ -5958,7 +6001,7 @@ final class LiveResidentMobs {
     List<View> views(){return mobs.values().stream().map(Mob::view).toList();}
     List<View> visibleViews(Vec3 viewer,int viewChunks,java.util.function.Predicate<ChunkPos> sent){
         return mobs.values().stream().filter(m->m.type.visible(m.pos,viewer,viewChunks)
-                &&sent.test(m.column())&&world.available(m.column())).map(Mob::view).toList();
+                &&(m.rabbit==null||world.headlessFrameAudienceFree())&&sent.test(m.column())&&world.available(m.column())).map(Mob::view).toList();
     }
     List<CompoundTag> save(ChunkPos pos){return save(pos,true);}
     List<CompoundTag> save(ChunkPos pos,boolean includeFireballs){

@@ -20,6 +20,7 @@ record ResidentBodyRandom(float constructorYaw,int eggTime,Legacy.State state) {
     static ResidentBodyRandom afterUuid(String type,Legacy.State state){
         var random=Legacy.fromState(state);float yaw=random.nextFloat()*360F;
         int egg=type.equals("minecraft:chicken")?6000+random.nextInt(6000):0;
+        if(type.equals(StockSavedRabbit.ID))random.nextInt(40); // Rabbit constructor idle-animation timeout (CAL-201)
         return new ResidentBodyRandom(yaw,egg,random.snapshot());
     }
     static ResidentBodyRandom fromSeed(String type,long seed){

@@ -1703,6 +1703,13 @@ public final class LiveItemEntities {
                 var uuid=calcite.game.EntityUuids.read(row.children().get("UUID"));
                 slimeCut=uuid!=null&&opaqueStockIdentityAvailable(uuid,pos);
             }
+            if(row.children().get("id") instanceof StringTag kind&&StockSavedRabbit.ID.equals(kind.value())
+                    &&snapshot.entities().size()==1&&nativeSavedRootSource()&&world.headlessFrameAudienceFree()
+                    &&items.isEmpty()&&orbs.views().isEmpty()&&fireworks.views().isEmpty()&&snowballs.views().isEmpty()
+                    &&arrows.count()==0&&mobs.fireballViews().isEmpty()){
+                var uuid=calcite.game.EntityUuids.read(row.children().get("UUID"));
+                slimeCut=uuid!=null&&opaqueStockIdentityAvailable(uuid,pos);
+            }
             if(mobs.load(row,pos,slimeCut))continue;
             var parsed=parse(row, pos);
             if (parsed.isEmpty()) {
@@ -4819,7 +4826,12 @@ public final class LiveItemEntities {
             throw new IllegalStateException("stock slime transfer owner changed");
         dirty.add(source);dirty.add(destination);pendingTransfers=true;
     }
-    void returnSavedSlime(ChunkPos at,CompoundTag row){
+    boolean isolatedSavedRabbit(Aabb body){
+        return world.headlessFrameAudienceFree()&&projectilePlayers.empty()&&simpleCarryResidents(body,SavedBodyMotion.REST)
+                &&items.isEmpty()&&orbs.views().isEmpty()&&mobs.fireballViews().isEmpty()
+                &&fireworks.views().isEmpty()&&snowballs.views().isEmpty()&&arrows.count()==0;
+    }
+    void returnSavedResident(ChunkPos at,CompoundTag row){
         check();var column=Objects.requireNonNull(columns.get(at));
         column.untouched.add(row);dirty.add(at);
         var kept=KeptStockSpawnCount.read(at,row);

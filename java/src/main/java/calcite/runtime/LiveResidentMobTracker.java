@@ -189,6 +189,20 @@ final class LiveResidentMobTracker {
     }
     private byte[] metadata(LiveResidentMobs.View mob,boolean pairing)throws IOException{
         var fields=new ArrayList<PlayEntityMetadata.Field>();
+        if(mob.rabbit()!=null){
+            // Native rabbit_data is ageable_data plus the INT variant.
+            // Pairing writes only non-default slots; a grown baby marks
+            // slot16 false as its sole metadata delta.
+            if(pairing){
+                fields.add(new PlayEntityMetadata.Field(4,new PlayEntityMetadata.Flag(true)));
+                fields.add(new PlayEntityMetadata.Field(PlayEntityMetadata.NO_GRAVITY_SLOT,new PlayEntityMetadata.Flag(true)));
+                fields.add(new PlayEntityMetadata.Field(9,new PlayEntityMetadata.Decimal(mob.health())));
+                fields.add(new PlayEntityMetadata.Field(15,new PlayEntityMetadata.Tiny(mob.flags())));
+                if(mob.baby())fields.add(new PlayEntityMetadata.Field(16,new PlayEntityMetadata.Flag(true)));
+                if(mob.rabbit().type()!=0)fields.add(new PlayEntityMetadata.Field(18,new PlayEntityMetadata.IntegerField(1,mob.rabbit().type())));
+            }else fields.add(new PlayEntityMetadata.Field(16,new PlayEntityMetadata.Flag(mob.baby())));
+            return PlayEntityMetadata.write(new PlayEntityMetadata.Update(mob.entity(),fields));
+        }
         if(pairing){
             var presentation=mob.presentation();
             if(mob.sharedFlags()!=0)fields.add(sharedFlags(mob));
