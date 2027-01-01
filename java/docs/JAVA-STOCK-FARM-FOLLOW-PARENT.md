@@ -28,10 +28,10 @@ occur **after the parent's path request**, before the ordinary
 travel. In the proved ordinary no-mobGriefing grass meal the
 real EAT event is published at the pre-travel source position
 before any STEP; wool and +1200 baby age change are processed
-by the existing growth owner. A meal that would immediately
-change dimensions before travel, or one that requires a
-mobGriefing terrain edit beneath a retained path, remains
-outside this exact private stream. No new edit, breeding, egg,
+by the existing growth owner. The separate isolated, supported-foot growth receipt below
+now covers one actual crossing of age zero before travel.
+A meal requiring a mobGriefing terrain edit beneath a retained
+path remains outside the exact private stream. No new edit, breeding, egg,
 collider, plugin, guest or holder authority is introduced.
 
 ## native physical proof
@@ -72,9 +72,50 @@ Append `3 4 1 1807 45` and `3 4 2 1804 45`.
 The actual Java `StockFarmFollowParentOwnerTest` drives the
 held terrain, native owner and physical Anvil files.
 
+## isolated lamb meal at the size boundary
+
+Native `Mob.eat_goal` posts EAT on the young body, then
+`ate/age_up(60,false)/set_age/refresh_size` changes its dimensions.
+The same goal/Navigation lifetime observes the larger dimensions,
+and `settle_growth` runs before travel. On the already admitted
+single, sheared, persistent lamb's still grounded route, with no
+kin/moving path/forced-age cooldown, no audience and no
+mobGriefing, the grown body must pass the existing held neutral
+floor/carry/read proofs. The entire adult sweep and growth collision
+search must fit inside the same already-read FULL column. The
+existing residentGrowth room owner must return the original feet,
+not a new position. A lost proof leaves the existing fallback.
+The committed EAT receipt retains the pre-growth body height.
+Wool and age are committed through the original SheepGrazing/
+AnimalGrowth helpers; the late natural ageing step remains unchanged.
+No changed terrain, drops, new entity or kin admission.
+
+New pinned native run: source `0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0`,
+compiler `ff3db0faa92327a95489169732761d34c24ce9a7`,
+release x86-64-v3. The same fixture adds single-lamb modes;
+run `3 5 1 1807 80`, `3 5 2 1804 80`, `3 6 1 1785 80`,
+`3 8 2 1785 80` in that order. These produce 320 native entity
+turns with actual meals at turns 35/34/45/76, starting respectively
+at age -1200/-1200/-100/-1230. Reference TSV SHA-256:
+`d548a26498223ae32aec44394f49135ac0a5d6a4be8b40da80aeeccc1268118c`.
+Rebuilt from the final checked fixture, identical bytes.
+
+**640 accepted native physical Java frames**, eight meals and eight
+age-zero/size cuts across both existing constructor paths, eight
+actual final cold Anvil reopens, no withdrawals. The prior build
+withdraws at the first actual growth meal on tick 35, despite the
+cohort's still neutral supported geometry. Compare raw native
+feet/motion/fall, yaw/pitch/head, RNG, no-action, EatBlock and
+Navigation state, sounds, event order/source, physical age/wool and
+held columns. The existing 2,192 earlier native accepted frames still
+pass. Three actual guard controls (already-unshorn, nonzero forced
+age and retained active parent) withdraw exactly at the old native
+meal cut, with the original cohort/holders retained. The test runs
+both native suites by default; `meal-growth` selects only the new one.
+
 Other parent bodies, real player temptation and combat on this
-new multi-species lane, airborne chick follow, active movers
-as adult kin, immediate EatBlock dimension growth and dynamic
-terrain/path invalidation remain separate. The native fixture
+multi-species lane, airborne chick follow, active movers as adult kin,
+growth with shifted feet/other colliders or retained paths, and
+dynamic terrain/path invalidation remain separate. The native fixture
 is a real native entity/goal adapter over neutral grass, not
 a full server or performance benchmark.

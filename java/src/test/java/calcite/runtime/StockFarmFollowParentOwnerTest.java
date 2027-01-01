@@ -39,7 +39,7 @@ public final class StockFarmFollowParentOwnerTest {
         f.put("current_impulse_context_reset_grace_time",new IntTag(0));f.put("CanPickUpLoot",new ByteTag((byte)0));
         f.put("PersistenceRequired",new ByteTag((byte)1));f.put("LeftHanded",new ByteTag((byte)0));
         if(adult==0){
-            f.put("Age",new IntTag(mode==2?-5:-6000));
+            f.put("Age",new IntTag(switch(mode){case 5->-1200;case 6->-100;case 7->-500;case 8->-1230;case 2->-5;default->-6000;}));
             if(silent)f.put("Silent",new ByteTag((byte)1));
         }else{
             f.put("UUID",LiveItemEntities.uuidTag(new UUID(3171,74+adult)));
@@ -75,12 +75,12 @@ public final class StockFarmFollowParentOwnerTest {
     private static double value(String n){return Double.longBitsToDouble(num(n));}
     private static final class Stats {
         final int[] speciesFrames=new int[4];
-        int starts,meals,concurrentMeals,concurrentStarts,steps,cold,withdrawals,grown;
+        int starts,meals,concurrentMeals,concurrentStarts,steps,cold,withdrawals,grown,mealGrowth;
     }
     private static int run(TicketedStockLevel level,Path root,List<String[]> rows,boolean selected,Stats stats)throws Exception{
         int mode=Integer.parseInt(rows.getFirst()[0]),startId=Integer.parseInt(rows.getFirst()[1]);
         var first=rows.getFirst();int species=Integer.parseInt(first[first.length-8]);long base=Long.parseLong(first[first.length-7]);
-        int adults=mode==1?2:1;boolean silent=startId==2&&mode==1;
+        int adults=mode>=5?0:mode==1?2:1;boolean silent=startId==2&&mode==1;
         var initial=new ArrayList<CompoundTag>();for(int i=0;i<=adults;i++)initial.add(initial(species,mode,silent,i));
         var disk=new ItemEntityAnvil(root);disk.initializeIfAbsent(COL,initial,0,()->{});
         var ids=new AtomicInteger(startId-1);var seeds=new RegionCounters.Seeds(base,0);
@@ -101,6 +101,7 @@ public final class StockFarmFollowParentOwnerTest {
             var live=o.mobViews().stream().filter(v->v.uuid().equals(ID)).findFirst().orElseThrow();var p=live.position();var v=live.velocity();
             var state=o.nativeFollowParent(ID);
             if(state==null){
+                if(mode>=5)throw new AssertionError(note+" isolated ordinary growth owner withdrew");
                 // Only the existing physical collider shell can withdraw
                 // this otherwise exact cohort as the child approaches.
                 var nativeEnd=new Vec3(value(s[4]),value(s[5]),value(s[6]));
@@ -155,6 +156,7 @@ public final class StockFarmFollowParentOwnerTest {
                     eq(event.event(),"minecraft:eat",note+" native pretravel meal event");
                     eq(event.feet(),old.position(),note+" native meal source");
                     eq(event.supportState(),-1,note+" meal no block state");
+                    eq(event.height(),height(species,old.baby()),note+" meal source body before growth");
                 }else{
                     eq(event.event(),"minecraft:step",note+" event");
                     eq(event.feet(),p,note+" event position");eq(event.supportState(),grass,note+" support");
@@ -181,14 +183,40 @@ public final class StockFarmFollowParentOwnerTest {
             eq(o.loadedColumns(),holders,note+" no new holder");count++;
             stats.speciesFrames[species]++;stats.starts+=eatingStart;stats.meals+=mealCount;
             if(state.parent()!=null){stats.concurrentMeals+=mealCount;stats.concurrentStarts+=eatingStart;}
-            stats.steps+=Integer.parseInt(s[27]);if(old.baby()&&!live.baby())stats.grown++;
+            stats.steps+=Integer.parseInt(s[27]);if(old.baby()&&!live.baby()){stats.grown++;if(mealCount>0)stats.mealGrowth++;}
         }
         o.unload(COL);o=owner(level,new ItemEntityAnvil(root),ids,seeds,selected,sounds,posts,false);
         eq(new ItemEntityAnvil(root).read(COL).entities(),previous,"physical cold final cohort");stats.cold++;return count;
     }
+    private static void growthRefusals(TicketedStockLevel level,Path root)throws Exception{
+        for(String control:List.of("already-unshorn","forced-cooldown","active-kin")){
+            var rows=new ArrayList<CompoundTag>();
+            var child=new LinkedHashMap<>(initial(3,control.equals("active-kin")?4:5,false,0).children());
+            child.put("Age",new IntTag(-1200));
+            if(control.equals("already-unshorn"))child.put("Sheared",new ByteTag((byte)0));
+            if(control.equals("forced-cooldown"))child.put("ForcedAge",new IntTag(17));
+            rows.add(new CompoundTag(child));
+            if(control.equals("active-kin"))rows.add(initial(3,4,false,1));
+            var disk=new ItemEntityAnvil(root.resolve(control));disk.initializeIfAbsent(COL,rows,0,()->{});
+            var o=owner(level,disk,new AtomicInteger(0),new RegionCounters.Seeds(1807L,0),true,
+                    new ArrayList<>(),new ArrayList<>(),false);
+            var holders=o.loadedColumns();
+            // The real native goal takes its meal on turn 35 for this
+            // constructor, also on the existing retained-parent route.
+            for(int t=1;t<=35;t++){
+                o.tick(List.of(COL),Map.of(COL,1L),t,2);o.flush(t,()->{});
+                eq(o.nativeFollowParent(ID)!=null,t<35,control+" old cut remains fenced "+t);
+                eq(o.loadedColumns(),holders,control+" no new holder");
+            }
+            eq(disk.read(COL).entities().size(),rows.size(),control+" cohort retained");
+            o.unload(COL);
+        }
+    }
     public static void main(String...args)throws Exception{
         var cases=new LinkedHashMap<String,List<String[]>>();
-        try(var in=Objects.requireNonNull(StockFarmFollowParentOwnerTest.class.getResourceAsStream("stock-farm-follow-parent-source.tsv"))){
+        boolean mealGrowth=args.length>0&&args[0].equals("meal-growth");
+        String reference=mealGrowth?"stock-lamb-meal-growth-source.tsv":"stock-farm-follow-parent-source.tsv";
+        try(var in=Objects.requireNonNull(StockFarmFollowParentOwnerTest.class.getResourceAsStream(reference))){
             for(String line:new String(in.readAllBytes(),java.nio.charset.StandardCharsets.US_ASCII).lines().toList()){
                 var s=line.split(" ");eq(s.length,37+3*Integer.parseInt(s[28]),"native columns");
                 cases.computeIfAbsent(s[s.length-8]+"/"+s[0]+"/"+s[1]+"/"+s[s.length-7],ignored->new ArrayList<>()).add(s);
@@ -211,20 +239,25 @@ public final class StockFarmFollowParentOwnerTest {
                 for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++){var c=new ChunkPos(x,z);level.startWork(c,true);level.startWork(c,false);}
                 level.settleBetweenTicks();
                 for(var e:cases.entrySet()){
-                    if(args.length>0&&!e.getKey().startsWith(args[0]))continue;
+                    if(!mealGrowth&&args.length>0&&!e.getKey().startsWith(args[0]))continue;
                     for(boolean selected:new boolean[]{false,true})
                         frames+=run(level,root.resolve(e.getKey().replace('/','-')+"-"+selected),e.getValue(),selected,stats);
                 }
-
+                if(mealGrowth)growthRefusals(level,root.resolve("growth-refusals"));
             }
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
-        if(args.length==0){
+        if(mealGrowth){
+            eq(cases.size(),4,"actual isolated native growth routes");
+            eq(frames,640,"complete source frames");eq(stats.mealGrowth,8,"actual meal-driven growth cuts");
+            eq(stats.cold,8,"cold physical reopens");eq(stats.withdrawals,0,"continuous ordinary owner");
+        }else if(args.length==0){
             eq(cases.size(),34,"complete native routes");
             eq(frames,2192,"complete actual accepted source frames");
             if(stats.concurrentMeals<4||stats.concurrentStarts<4)throw new AssertionError("missing positive native simultaneous lamb goals");
         }
         System.out.println("stock farm FollowParent: "+frames+" native physical frames "+Arrays.toString(stats.speciesFrames)
                 +", "+stats.starts+" EatBlock starts, "+stats.meals+" meals ("+stats.concurrentMeals+" with active parent; "+stats.concurrentStarts+" starts while following), "
-                +stats.steps+" step posts, "+stats.grown+" growth cuts, "+stats.cold+" cold reopens, "+stats.withdrawals+" actual peer withdrawals");
+                +stats.steps+" step posts, "+stats.grown+" growth cuts ("+stats.mealGrowth+" from a meal), "+stats.cold+" cold reopens, "+stats.withdrawals+" actual peer withdrawals");
+        if(args.length==0)main("meal-growth");
     }
 }

@@ -199,7 +199,7 @@ fn row(species:i32,mode:i32,silent:bool,adult:i32)->JavaHashMap<String,Tag>{
     if species==3{r.insert(String("Sheared"),Tag.Byte(if adult==0{1i8}else{0i8}));r.insert(String("Color"),Tag.Byte(4i8))}
     if species==0{r.insert(String("Type"),Tag.Str(String("brown")))}
     if adult==0{
-        r.insert(String("Age"),Tag.Int(if mode==2{-5}else{-6000}))
+        r.insert(String("Age"),Tag.Int(if mode==5{-1200}else if mode==6{-100}else if mode==7{-500}else if mode==8{-1230}else if mode==2{-5}else{-6000}))
         if silent{r.insert(String("Silent"),Tag.Byte(1i8))}
     }else{
         r.insert(String("UUID"),uuid_tag((3171i64,74i64+i64(adult))))
@@ -224,7 +224,7 @@ pub fn main(){
     es.mob_drops=false;es.mob_griefing=false
         var lines=List<Entry>();var id=start_id
         let silent=start_id==2 and mode==1
-        let adults=if mode==1{2}else{1}
+        let adults=if mode>=5{0}else if mode==1{2}else{1}
         for j in 0..=adults{
             es.add_mob(Mob.loaded(lf,mf,kind,id+j,seeds.take(id+j,0u64),row(species,mode,silent,j),mut lines)!)
             es.tick_again(id+j,0u64)

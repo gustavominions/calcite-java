@@ -3116,15 +3116,25 @@ final class LiveResidentMobs {
                 }else nav.request(null,m.pos,parentSpeed);
             }
             var meal=eat!=null&&full?eat.tick():StockSheepEat.Food.NONE;
-            // The EAT event is ordered after FollowParent's own TICK,
-            // and before ordinary motion. A positive growth that changes
-            // dimensions before travel, or a terrain edit under a retained
-            // native path, needs its separate source authority.
+            // EAT is posted before ageUp(60,false). Native refreshSize
+            // already changes dimensions when Navigation ticks, and
+            // settles the growth before travel. Only the isolated, still
+            // sheared lamb with no path and no change of supported feet
+            // has this additional neutral growth receipt.
             if(meal==null||meal!=StockSheepEat.Food.NONE&&(world.mobGriefing()
-                    ||m.baby()&&m.growth.age()>=-1200||!owner.noSlimeReceivers(m.pos)))return false;
-            var waypoint=nav.tick(m.pos,(float)m.width(),true,gameTime);
+                    ||!owner.noSlimeReceivers(m.pos)))return false;
+            boolean grows=meal!=StockSheepEat.Food.NONE&&m.baby()&&m.growth.age()>=-1200;
+            float oldW=(float)m.width(),oldH=(float)m.height();
+            float width=oldW,height=oldH;
+            if(grows){
+                if(!sheep||!m.sheared||mobs.size()!=1||m.growth.saved().forcedAge()!=0
+                        ||parent!=null||!nav.done()||fence!=null||turn.running()||turn.started()
+                        ||turn.look()!=null||m.velocity.x()!=0||m.velocity.z()!=0)return false;
+                width=(float)m.type.width();height=(float)m.type.height();
+            }
+            var waypoint=nav.tick(m.pos,width,true,gameTime);
             if(waypoint!=null){
-                Double y=world.nativeGroundFollowY(waypoint,(float)m.height());
+                Double y=world.nativeGroundFollowY(waypoint,height);
                 if(y==null||y!=m.pos.y())return false;
                 nav.groundedWanted(y);
             }
@@ -3132,23 +3142,40 @@ final class LiveResidentMobs {
             var control=StockGroundMotion.control(m.pos,m.velocity,m.yaw,true,nav.wanted(),nav.moveSpeed(),StockGroundMotion.Jump.REST);
             if(control.lifted()||control.jump().moving())return false;
             var wanted=control.wanted();
-            if(!isolatedDryCarry(m,wanted)||!owner.simpleCarryResidents(m.box(),wanted))return false;
-            var floor=world.simpleDryFloorCarry(m.pos,m.width(),m.height(),wanted,true);
+            var body=m.box();
+            if(grows){
+                if(wanted.x()!=0||wanted.z()!=0)return false;
+                var half=width/2.0;
+                body=new Aabb(m.pos.x()-half,m.pos.y(),m.pos.z()-half,m.pos.x()+half,m.pos.y()+height,m.pos.z()+half);
+                // The grown floor proof covers the entire refresh-size
+                // search and its collider shell, inside the same already
+                // read FULL column. No new cross-column cache key or
+                // dynamic shape/path proof is inferred from the old box.
+                var shell=LiveItemEntities.dryCarryShell(body.sweep(wanted.x(),wanted.y(),wanted.z()));
+                if(!from.equals(ChunkPos.containing(shell.minX(),shell.minZ()))
+                        ||!from.equals(ChunkPos.containing(shell.maxX(),shell.maxZ())))return false;
+            }
+            if(!isolatedDryCarry(m,wanted)||!owner.simpleCarryResidents(body,wanted))return false;
+            var floor=world.simpleDryFloorCarry(m.pos,width,height,wanted,true);
             if(floor==null||floor.honey()||floor.friction()!=.6F||floor.speed()!=1F)return false;
+            // Use the existing native growth room owner; never assume
+            // flat support alone guarantees the same unshifted position.
+            if(grows&&!m.pos.equals(world.residentGrowth(m.pos,oldW,oldH,width,height)))return false;
             var move=floor.move();var at=move.position();
             if(!move.onGround()||at.y()!=m.pos.y()||!from.equals(ChunkPos.containing(at.x(),at.z())))return false;
             var actual=new Vec3(at.x()-m.pos.x(),0,at.z()-m.pos.z());
             float distance=m.moveEmissionDistance+(float)(Math.sqrt(wanted.x()*wanted.x()+wanted.z()*wanted.z())*(double).6F);
             boolean step=distance>m.nextEmissionStep;
+            if(grows&&step)return false;
             var sound=step?neutralAdultStep(m,at):null;
             if(sound!=null&&babyVoice!=null)sound=new ResidentIdleAmbient.Sound(new ResidentIdleAmbient.Kind(
                     babyVoice+"step",sound.kind().source(),sound.kind().volume(),sound.kind().interval()),at,sound.pitch());
             if(step){
                 if(sound==null||!world.acceptNativeNeutralMovementEvents(m.uuid,move,m.pos,
-                        (float)m.width(),(float)m.height(),wanted,true,false))return false;
-            }else if(!world.acceptNativeResidentReads(move,m.pos,(float)m.width(),(float)m.height(),wanted,actual))return false;
+                        width,height,wanted,true,false))return false;
+            }else if(!world.acceptNativeResidentReads(move,m.pos,width,height,wanted,actual))return false;
             if(eat!=null){
-                if(meal!=StockSheepEat.Food.NONE&&!world.nativeSheepTravelMeal(m.uuid,m.pos,(float)m.height()))
+                if(meal!=StockSheepEat.Food.NONE&&!world.nativeSheepTravelMeal(m.uuid,m.pos,oldH))
                     throw new IOException("lost checked native lamb meal");
                 if(eat.started){m.grazing.start();m.grazes++;}
                 if(eat.goalTick){
@@ -3158,7 +3185,10 @@ final class LiveResidentMobs {
                         public boolean grassBlock(BlockPos p){return p.equals(cell.offset(0,-1,0))&&meal==StockSheepEat.Food.GROUND;}
                     };
                     var consumed=m.grazing.tick(cell,m.pos,observed,false,(byte)(m.color|(m.sheared?16:0)),m.growth);
-                    if(consumed!=null)m.sheared=(consumed.wool()&16)!=0;
+                    if(consumed!=null){
+                        if(consumed.reachedAdultAge()!=grows)throw new IllegalStateException("lost native lamb growth receipt");
+                        m.sheared=(consumed.wool()&16)!=0;
+                    }
                 }
                 if(m.grazing.remaining()!=eat.remaining)throw new IllegalStateException("native lamb eating clock");
             }

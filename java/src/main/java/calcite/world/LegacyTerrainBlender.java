@@ -146,7 +146,7 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
             var doc=old.get(pos);
             var tag=(CompoundTag)doc.tag().children().get("blending_data");
             var range=LegacyCarvingFilter.OldArea.read(pos,tag);
-            int[] blocks=SavedTerrainColumns.blocks(doc,world);
+            var blocks=new EdgeBlocks(doc,world);
             var quarts=SavedTerrainColumns.quarts(doc,world,true);
             var data=new Data(pos,range.minSection()*2,range.maxSection()*2);
             int[] surface=primedSurface(doc,world,blocks);
@@ -180,7 +180,7 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
     /** Native old_chunk_of: FULL is an imposter proto without WG maps.
      * Other saves retain a valid primed WORLD_SURFACE_WG; an invalid length
      * or a pre-terrain missing map is regenerated from the world bounds. */
-    private static int[] primedSurface(ChunkNbtDocument doc,NoiseTerrain.Level world,int[] blocks){
+    private static int[] primedSurface(ChunkNbtDocument doc,NoiseTerrain.Level world,EdgeBlocks blocks){
         if(SavedTerrainColumns.full(doc))return null;
         var tag=doc.tag().children().get("Heightmaps");
         var raw=tag instanceof CompoundTag maps?maps.children().get("WORLD_SURFACE_WG"):null;
@@ -188,15 +188,15 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
             int bits=32-Integer.numberOfLeadingZeros(world.height());
             try{
                 var storage=new BitStorage(bits,256,words.value());
-                var heights=new int[256];
-                for(int i=0;i<256;i++)heights[i]=world.minY()+storage.get(i);
+                var heights=new int[COUNT];
+                for(int i=0;i<COUNT;i++)heights[i]=world.minY()+storage.get(blockZ(i)*16+blockX(i));
                 return heights;
             }catch(IllegalArgumentException invalid){/* vanilla reprimes the invalid length */}
         }else if(raw==null&&!LegacyProtoCompletion.preTerrainStage(doc))return null;
-        var heights=new int[256];
+        var heights=new int[COUNT];
         Arrays.fill(heights,world.minY());
-        for(int c=0;c<256;c++)for(int y=world.topExclusive()-1;y>=world.minY();y--){
-            if(BLOCKS.height(blocks[((y-world.minY())<<8)|c],WorldChunk.Heightmap.WORLD_SURFACE_WG.mask())){
+        for(int c=0;c<COUNT;c++)for(int y=world.topExclusive()-1;y>=world.minY();y--){
+            if(BLOCKS.height(blocks.state(c,y),WorldChunk.Heightmap.WORLD_SURFACE_WG.mask())){
                 heights[c]=y+1;break;
             }
         }
@@ -234,17 +234,49 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
         }
     }
 
-    private static int stateAt(int[] blocks,NoiseTerrain.Level world,int x,int y,int z){
-        return y<world.minY()||y>=world.topExclusive()?0:blocks[((y-world.minY())<<8)|(z<<4)|x];
+    // Native old_chunk_of reads the 16 prescribed edge columns. Retain the
+    // same full validation of every saved block palette before sampling any
+    // edge, even when an invalid index would occur only in the interior.
+    private static int quartX(int i){return i<7?Math.max(0,3-i):Math.min(i-7,4);}
+    private static int quartZ(int i){return i<7?Math.max(0,i-3):4-Math.max(0,i-11);}
+    private static int blockX(int i){return Math.min(15,quartX(i)*4);}
+    private static int blockZ(int i){return Math.min(15,quartZ(i)*4);}
+    private static final class EdgeBlocks {
+        final NoiseTerrain.Level world;
+        final int[] states;
+        EdgeBlocks(ChunkNbtDocument doc,NoiseTerrain.Level world){
+            this.world=world;
+            int height=world.height();
+            states=new int[COUNT*height];
+            Arrays.fill(states,SurfaceAssets.state("minecraft:air"));
+            var seen=new java.util.BitSet(256);
+            var registry=GeneratedBlockRegistry.stock().names();
+            for(var section:doc.sections()){
+                int relative=section.y()-(world.minY()>>4);
+                if(relative<0||relative>=height/16)continue;
+                if(seen.get(relative))throw new IllegalArgumentException("duplicate saved chunk section");
+                seen.set(relative);
+                var palette=section.palette(RuntimePalette.Kind.BLOCK_STATES,registry);
+                if(palette.isEmpty())continue;
+                var values=palette.orElseThrow();
+                for(int c=0;c<COUNT;c++){
+                    int column=(blockZ(c)<<4)|blockX(c),at=c*height+(relative<<4);
+                    for(int y=0;y<16;y++)states[at+y]=values.get((y<<8)|column);
+                }
+            }
+        }
+        int state(int index,int y){
+            return y<world.minY()||y>=world.topExclusive()?0:states[index*world.height()+y-world.minY()];
+        }
     }
-    private static void column(Data d,int index,int x,int z,int[] blocks,List<RuntimePalette> quarts,NoiseTerrain.Level world,int[] surface) {
+    private static void column(Data d,int index,int x,int z,EdgeBlocks blocks,List<RuntimePalette> quarts,NoiseTerrain.Level world,int[] surface) {
         int bottom=d.bottom*8,top=d.top*8;
         float h=d.heights[index];
         if(h==NONE) {
             h=bottom;
-            int high=surface==null?top-1:Math.min(top-1,surface[z*16+x]-1);
+            int high=surface==null?top-1:Math.min(top-1,surface[index]-1);
             for(int y=high;y>bottom;y--) {
-                int state=stateAt(blocks,world,x,y,z);
+                int state=blocks.state(index,y);
                 if(surfaceState(state)) { h=y; break; }
             }
             d.heights[index]=h;
@@ -253,10 +285,10 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
         Arrays.fill(density,-1);
         int y=top;
         float previous=0;
-        for(int j=0;j<7;j++) previous+=collidable(blocks,world,bottom,top,x,--y,z);
+        for(int j=0;j<7;j++) previous+=collidable(blocks,index,bottom,top,--y);
         for(int i=density.length-2;i>=0;i--) {
-            float center=collidable(blocks,world,bottom,top,x,--y,z),next=0;
-            for(int j=0;j<7;j++) next+=collidable(blocks,world,bottom,top,x,--y,z);
+            float center=collidable(blocks,index,bottom,top,--y),next=0;
+            for(int j=0;j<7;j++) next+=collidable(blocks,index,bottom,top,--y);
             density[i]=(previous+center+next)/15.0f;
             previous=next;
         }
@@ -276,9 +308,9 @@ public final class LegacyTerrainBlender implements ClimateRouter.BlendAccess {
         }
         d.biomes[index]=biome;
     }
-    private static float collidable(int[] blocks,NoiseTerrain.Level world,int bottom,int top,int x,int y,int z) {
+    private static float collidable(EdgeBlocks blocks,int index,int bottom,int top,int y) {
         if(y<bottom||y>=top) return -1;
-        int state=stateAt(blocks,world,x,y,z);
+        int state=blocks.state(index,y);
         return groundState(state)?1f:-1f;
     }
 
