@@ -1779,10 +1779,9 @@ final class LiveResidentMobs {
     }
     void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,Set<ChunkPos> listed,
               LiveExperienceOrbs.Activate activate,int difficulty,LiveItemEntities owner,long gameTime,boolean includeFireballs)throws IOException{
-        var ticking=Set.copyOf(active);
-        ArrayList<Mob> visibilityChanged=null;
-        int darkening=Integer.MIN_VALUE; // level place.darken is one value for this world turn
-        Boolean burns=null;
+        var phase=new ResidentPhase(Set.copyOf(active),listed,activate,difficulty,owner,gameTime);
+        var ticking=phase.ticking;
+        var prepared=new PreparedMobTurn(phase);
         // A living phase can follow item merges and natural admissions:
         // capture its actual roster here, never at the earlier item phase.
         var residentTurn=turns.snapshot(mobs,relisted,Mob::column,body->ResidentTurns.section(body.pos.y()));
@@ -1796,621 +1795,713 @@ final class LiveResidentMobs {
                 if(!tickStaticRabbit(m,owner,from)){owner.returnSavedResident(from,m.save());remove(m);}
                 continue;
             }
-            if(!ticking.contains(from)){
-                if(listed.contains(from)&&despawn(m,difficulty)){owner.destroyedStockBody(m.uuid);remove(m);dirty.add(from);}
-                continue;
+            prepared.open(m,from);
+            if(prepareMob(prepared))startPreparedMob(prepared);
+            prepared.close();
+        }
+        if(includeFireballs)fireballs.tick(ticking,relisted,activate,owner,gameTime);
+        phase.publishEffects();
+        if(farmPlayerPresent!=null&&(players.size()!=1||!players.containsKey(farmPlayerPresent))){farmPlayerPresent=null;playerPresence++;}
+        players.clear();nearbyPlayers.clear();naturalPlayers.clear();despawnPlayers.clear();
+    }
+
+    /** Native prepare/lend/run/publication boundaries, still all on this
+     * coordinator. Only already admitted bodies may enter this continuation.
+     * Retain the actual body and its transient RNG/AI/impulse state, never
+     * round-trip through NBT or lend the live world to another thread. */
+    private static final class ResidentPhase {
+        final Set<ChunkPos> ticking,listed;
+        final LiveExperienceOrbs.Activate activate;
+        final int difficulty;
+        final LiveItemEntities owner;
+        final long gameTime;
+        int darkening=Integer.MIN_VALUE; // actual lazy level place.darken observation
+        Boolean burns;
+        ArrayList<Mob> visibilityChanged;
+        ResidentPhase(Set<ChunkPos> ticking,Set<ChunkPos> listed,LiveExperienceOrbs.Activate activate,
+                      int difficulty,LiveItemEntities owner,long gameTime){
+            this.ticking=ticking;this.listed=listed;this.activate=activate;this.difficulty=difficulty;this.owner=owner;this.gameTime=gameTime;
+        }
+        void effectsChanged(Mob body){
+            if(visibilityChanged==null)visibilityChanged=new ArrayList<>();
+            visibilityChanged.add(body);
+        }
+        void publishEffects(){
+            // Native updateDirtyEffects is after the body phases, not a
+            // mid-turn visibility change. Retain the actual deferred body.
+            if(visibilityChanged!=null)for(var mob:visibilityChanged)mob.effects=mob.wards.effectView();
+        }
+    }
+    private enum BodyStage { CLOSED, PREPARING, BASE, TRAVEL, SETTLED }
+    private enum BodyPost { BODY, GROUND, GROUND_MOVED }
+
+    // Scalar, immutable facts obtained at the actual post-base read boundary.
+    // Other body geometry/goal queries stay on the existing live owner.
+    private record TravelCut(boolean blazeWet,boolean sunDue,boolean wetAtEntry,
+                             Aabb sunEntry,double fallAtEntry,int darkening){}
+    private static final class PreparedMobTurn {
+        final ResidentPhase phase;
+        Mob body;ChunkPos from;
+        BodyStage stage=BodyStage.CLOSED;
+        PreparedMobTurn(ResidentPhase phase){this.phase=phase;}
+        void open(Mob m,ChunkPos source){
+            require(BodyStage.CLOSED);body=m;from=source;stage=BodyStage.PREPARING;
+        }
+        void require(BodyStage expected){
+            if(stage!=expected)throw new IllegalStateException("resident body continuation is "+stage+", expected "+expected);
+        }
+        void prepared(){require(BodyStage.PREPARING);stage=BodyStage.BASE;}
+        void travel(){require(BodyStage.BASE);stage=BodyStage.TRAVEL;}
+        void putBack(){
+            if(stage!=BodyStage.PREPARING&&stage!=BodyStage.BASE)
+                throw new IllegalStateException("body already put back or advanced");
+            stage=BodyStage.SETTLED;
+        }
+        void close(){require(BodyStage.SETTLED);body=null;from=null;stage=BodyStage.CLOSED;}
+    }
+    /** Native prepare_mob: source acceptance and actual follower-distance
+     * despawn precede any base clocks, damage, effects or movement. */
+    private boolean prepareMob(PreparedMobTurn turn)throws IOException{
+        turn.require(BodyStage.PREPARING);
+        var m=turn.body;var from=turn.from;
+        var ticking=turn.phase.ticking;var listed=turn.phase.listed;var owner=turn.phase.owner;int difficulty=turn.phase.difficulty;
+        if(!ticking.contains(from)){
+            if(listed.contains(from)&&despawn(m,difficulty)){owner.destroyedStockBody(m.uuid);remove(m);dirty.add(from);}
+            turn.putBack();return false;
+        }
+        // If the known dry body becomes unsupported, hand its last authoritative record
+        // back to the held sidecar before any movement, sound or RNG mutation.
+        if(m.slime!=null&&difficulty!=0&&(!m.slime.held(world,m.pos,m.ground)
+                &&!(m.health>0&&m.slime.ai!=null&&mobs.size()==1&&players.isEmpty()&&nearbyPlayers.isEmpty()
+                    &&naturalPlayers.isEmpty()&&world.nativeGroundSlimeHeld(m.pos,m.slime.width(),m.ground))
+                ||!(m.slime.ai==null?(m.invulnerable?isolatedDryCarry(m,SavedBodyMotion.REST):isolatedIdleSlimes(m)):isolatedSlimePursuit(m,m.pos))||!owner.isolatedSavedSlime(m.box())
+                ||m.slime.ai!=null&&(!heldActiveSlimeGroup(m)||!owner.noSlimeReceivers(m.pos)||(!world.stockSlimeRainSupported()||m.fireTicks>0)&&(rain.test(eyesAt(m))||rain.test(new BlockPos((int)Math.floor(m.pos.x()),(int)Math.floor(m.pos.y()),(int)Math.floor(m.pos.z()))))))){
+            owner.returnSavedResident(from,m.save());remove(m);turn.putBack();return false;
+        }
+        // Native Entities.prepare_mob runs checkDespawn before baseTick.
+        // A discarded body is already removed for every living-only
+        // damage/effect/ambient check, even if it had begun dying.
+        // Retire only the current admitted row, with no death event,
+        // equipment/drop pulse or new constructor on this turn.
+        if(despawn(m,difficulty)){
+            owner.destroyedStockBody(m.uuid);remove(m);dirty.add(from);turn.putBack();return false;
+        }
+        turn.prepared();
+        return true;
+    }
+    /** Exact tick_start/base continuation; no callback is moved across the
+     * preparation boundary and retired/dead routes cannot resume travel. */
+    private void startPreparedMob(PreparedMobTurn turn)throws IOException{
+        turn.require(BodyStage.BASE);
+        var m=turn.body;var from=turn.from;var owner=turn.phase.owner;var activate=turn.phase.activate;
+        m.beforeSunWear=null;
+        m.visualFireShown=m.presentation.visualFire();
+        m.lateRainFireShown=false;m.shortBurnTurn=false;
+        if(m.extinguishCooldown>0)m.extinguishCooldown--;
+        if(m.shortBurnExpected>=0&&m.shortBurnExpected!=m.fireTicks)m.retireSavedAmbient();
+        if(m.invulnerableTime>0)m.invulnerableTime--;
+        if(m.portalCooldown>0)m.portalCooldown--;
+        if(m.fireTicks>0){
+            if(m.blaze!=null)m.fireTicks=0;
+            else{
+                boolean pulse=m.fireTicks--%20==0;
+                if(pulse&&m.health>0&&!world.residentInLava(m.box()))owner.mobBurned(targetRow(m));
             }
-            // If the known dry body becomes unsupported, hand its last authoritative record
-            // back to the held sidecar before any movement, sound or RNG mutation.
-            if(m.slime!=null&&difficulty!=0&&(!m.slime.held(world,m.pos,m.ground)
-                    &&!(m.health>0&&m.slime.ai!=null&&mobs.size()==1&&players.isEmpty()&&nearbyPlayers.isEmpty()
-                        &&naturalPlayers.isEmpty()&&world.nativeGroundSlimeHeld(m.pos,m.slime.width(),m.ground))
-                    ||!(m.slime.ai==null?(m.invulnerable?isolatedDryCarry(m,SavedBodyMotion.REST):isolatedIdleSlimes(m)):isolatedSlimePursuit(m,m.pos))||!owner.isolatedSavedSlime(m.box())
-                    ||m.slime.ai!=null&&(!heldActiveSlimeGroup(m)||!owner.noSlimeReceivers(m.pos)||(!world.stockSlimeRainSupported()||m.fireTicks>0)&&(rain.test(eyesAt(m))||rain.test(new BlockPos((int)Math.floor(m.pos.x()),(int)Math.floor(m.pos.y()),(int)Math.floor(m.pos.z()))))))){
-                owner.returnSavedResident(from,m.save());remove(m);continue;
-            }
-            // Native Entities.prepare_mob runs checkDespawn before baseTick.
-            // A discarded body is already removed for every living-only
-            // damage/effect/ambient check, even if it had begun dying.
-            // Retire only the current admitted row, with no death event,
-            // equipment/drop pulse or new constructor on this turn.
-            if(despawn(m,difficulty)){
-                owner.destroyedStockBody(m.uuid);remove(m);dirty.add(from);continue;
-            }
-            m.beforeSunWear=null;
-            m.visualFireShown=m.presentation.visualFire();
-            m.lateRainFireShown=false;m.shortBurnTurn=false;
-            if(m.extinguishCooldown>0)m.extinguishCooldown--;
-            if(m.shortBurnExpected>=0&&m.shortBurnExpected!=m.fireTicks)m.retireSavedAmbient();
-            if(m.invulnerableTime>0)m.invulnerableTime--;
-            if(m.portalCooldown>0)m.portalCooldown--;
-            if(m.fireTicks>0){
-                if(m.blaze!=null)m.fireTicks=0;
-                else{
-                    boolean pulse=m.fireTicks--%20==0;
-                    if(pulse&&m.health>0&&!world.residentInLava(m.box()))owner.mobBurned(targetRow(m));
-                }
-            }
-            if(m.shortBurnExpected>=0)m.shortBurnExpected=m.fireTicks;
-            // Native Mob.base_tick_to_air tests the entry feet below
-            // min_y−64, after fire and before living timers/air. There is
-            // no instant discard at the end of travel for an ordinary mob.
-            if(m.voidRandom!=null&&(!canonicalSavedVoid(m)||world.mobDrops()||ambientSounds==null
-                    ||owner==null||!isolatedDryCarry(m,SavedBodyMotion.REST)||!owner.simpleCarryResidents(m.box(),SavedBodyMotion.REST))){
-                m.voidRandom=null;m.ambientUnproved=true;
-            }
-            if(owner!=null&&m.slime==null&&m.health>0&&m.pos.y()<world.minY()-64){
-                long before=m.hurtSequence;
-                m.voidStriking=true;
-                try{owner.mobVoid(targetRow(m));}finally{m.voidStriking=false;}
-                m.noAction=0;
-                if(m.voidRandom!=null&&m.hurtSequence!=before){
-                    var sound=m.health>0?m.voidAmbient.hurt(m.voidVoice,m.pos,m.voidRandom,m.presentation.silent()):
-                            m.voidAmbient.death(m.voidVoice,m.pos,m.voidRandom,m.presentation.silent());
-                    if(sound!=null)ambientSounds.accept(sound);
-                }
-            }
-            tickNativeBreathingBase(m,owner);
-            if(m.hurtTime>0)m.hurtTime--;
-            if(m.damageCooldown>0)m.damageCooldown--;
-            // baseTick forgets the player on the turn after the counter reaches zero.
-            if(m.playerMemory>0)m.playerMemory--;else m.lastPlayer=null;
-            if(m.lastLivingAttacker!=null){
-                m.ticksSinceAttack++;
-                var player=owner.projectilePlayers.get(m.lastLivingAttacker);
-                var resident=player==null?mobs.get(m.lastLivingAttacker):null;
-                // An unloaded attacker keeps its UUID, even past the usual expiry.
-                if(player!=null||resident!=null){
-                    boolean alive=player!=null?player.alive():resident.health>0;
-                    if(!alive||m.ticksSinceAttack>100)m.lastLivingAttacker=null;
-                }
-            }
-            boolean alreadyDying=m.health<=0;
-            if(m.wards!=null){
-                m.wards.tick(m.age+1,m.id,owner);
-                if(m.effects!=m.wards.effectView()){
-                    if(visibilityChanged==null)visibilityChanged=new ArrayList<>();
-                    visibilityChanged.add(m);
-                }
-            }
-            if(m.health<=0){
-                if(alreadyDying&&++m.death>=20){
-                    if(m.slime!=null&&!splitSlime(m,owner)){
-                        m.death=19;owner.returnSavedResident(from,m.save());remove(m);continue;
-                    }
-                    m.endTurn();m.age++;dirty.add(from);
-                    if(m.slime==null)owner.destroyedStockBody(m.uuid);
-                    remove(m);deaths.addLast(new Death(m.id,m.uuid));
-                    if(deaths.size()>4096)deaths.removeFirst();
-                    continue;
-                }
-                // isImmobile disables AI input, not ordinary residual motion. The
-                // dead body's living-only inside/landing effects remain skipped.
-                if(m.slime!=null){
-                    if(m.slime.ai==null){
-                        // NoAI still suppresses travel even when dying.
-                        m.velocity=new Vec3(snapSmall(m.velocity.x()),snapSmall(m.velocity.y()),snapSmall(m.velocity.z()));
-                    }else if(!tickActiveSlime(m,owner,true)){
-                        owner.returnSavedResident(from,m.save());remove(m);continue;
-                    }
-                }else corpseTravel(m,from,activate,owner);
-                // Native tick_thinking_on still enters aiStep on a retained
-                // dying ordinary animal; immobile only suppresses its AI.
-                // Age progression is alive-only, but the late forced-age
-                // and lock particle clocks (and Animal.step love) still run
-                // until baseTick actually removes the body at deathTime 20.
-                tickAnimalGrowth(m,activate);
-                m.endTurn();m.age++;dirty.add(from);
-                continue;
-            }
-            if(m.slime!=null&&m.slime.ai!=null){
-                if(!tickActiveSlime(m,owner,false)){
-                    owner.returnSavedResident(from,m.save());remove(m);continue;
-                }
-                pushActiveSlime(m);
-                world.finishNativeHitGround();
-                m.endTurn();m.age++;dirty.add(from);continue;
-            }
-            // Body.update_fluids is a base-turn observation, not a test of the endpoint.
-            boolean blazeWet=m.blaze!=null&&world.residentInWater(m.box());
-            // detectEquipmentUpdates runs after baseTick effects, before AI and movement.
-            m.defense=m.equippedDefense;if(m.absorption!=null)m.absorption.equip();
-            boolean sunDue=false,wetAtEntry=false;
-            Aabb sunEntry=null;double fallAtEntry=0;
-            if(m.name.equals("minecraft:zombie")){
-                var eyes=eyesAt(m);
-                if(sunBurning==null){
-                    float light=(float)sunlight.applyAsDouble(eyes);
-                    if(sunRoll(m,light)&&world.fluid(m.pos)!=LiveItemEntities.Fluid.WATER&&!sunProtected(m))
-                        m.fireTicks=Math.max(m.fireTicks,m.defense.burning(160));
-                }else{
-                    if(burns==null)burns=sunBurning.getAsBoolean();
-                    sunDue=burns;
-                    if(sunDue){
-                        sunEntry=m.box();fallAtEntry=m.fallDistance;
-                        wetAtEntry=world.residentInWater(sunEntry);
-                    }
-                }
-                if(darkening==Integer.MIN_VALUE)darkening=magicDarkening.getAsInt();
-                if(magicLight(eyes,darkening)>.5F)brightIdle(m);
-            }else if(m.blaze!=null){
-                // Blaze.getLightLevelDependentMagicValue is always one, even in darkness.
-                brightIdle(m);
-            }
-            if(m.groundZombie!=null){
-                if(!sunDue&&tickNativeGroundZombie(m,from,owner,gameTime,difficulty)){
-                    finishResidentAttack(m,owner);finishAlert(m);world.finishNativeHitGround();
-                    m.endTurn();m.age++;dirty.add(from);continue;
-                }
-                // An unproved turn may run other goals. Do not restart a
-                // partial navigation or deliver a duplicate goal strike.
-                m.attackDelay=Math.max(m.attackDelay,m.groundZombie.untilAttack()+1);
-                m.groundZombie=null;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
-                m.nativeGroundEntityPath=false;m.stockEntityPath=false;
-            }
-            if(m.blazeGround!=null){
-                if(tickNativeBlazeGround(m,from,owner,blazeWet,gameTime)){
-                    world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
-                }
-                m.blazeGround=null;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
-                m.nativeGroundEntityPath=false;m.stockEntityPath=false;
-            }
-            if(m.blazeAir!=null){
-                if(tickNativeBlazeAir(m,from,owner,blazeWet)){
-                    finishResidentAttack(m,owner);finishAlert(m);world.finishNativeHitGround();
-                    m.endTurn();m.age++;dirty.add(from);continue;
-                }
-                m.blazeAir=null;m.ambientUnproved=true;
-            }
-            if(m.chickenTravel!=null){
-                if(tickNativeChickenTravel(m,from,owner,gameTime)){
-                    // Adult movement already decrements its egg clock;
-                    // a young body's egg clock stays frozen. Run the
-                    // independent late age owner, never a second chicken tick.
-                    if(m.baby()||m.growth.age()>0)tickAnimalGrowth(m,activate);
-                    world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
-                }
-                m.chickenTravel=null;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
-                m.nativeGroundEntityPath=false;m.stockEntityPath=false;
-            }
-            if(m.airBreed!=null){
-                if(tickNativeAirBreed(m,from,owner,gameTime)){
-                    world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
-                }
-                m.airBreed=null;m.ambientUnproved=true;
-            }
-            if(m.groundBreed!=null){
-                if(tickNativeGroundBreed(m,from,owner,gameTime)){
-                    world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
-                }
-                m.groundBreed=null;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
-                m.nativeGroundEntityPath=false;m.stockEntityPath=false;
-            }
-            if(m.nativeParent!=null){
-                if(tickNativeFollowParent(m,from,owner,gameTime)){
-                    tickAnimal(m,owner,activate);world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
-                }
-                m.nativeParent=null;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
-                m.nativeGroundEntityPath=false;m.stockEntityPath=false;
-            }
-            transferFarmTempt(m);
-            // The grounded cow constructor was reserved for the earlier
-            // player Tempt owner; the actual first empty or ordinary
-            // nontempting stationary roster instead selects Stroll/Look
-            // from that same untouched stream. Never restart partial Tempt.
-            if(m.groundMotion!=null&&m.age==0&&m.groundMotion.quiet()==0&&canonicalFarmStroll(m)
-                    &&(players.isEmpty()&&nearbyPlayers.isEmpty()&&naturalPlayers.isEmpty()||currentFarmLook(m)!=null)){
-                m.pigStroll=StockPigStroll.State.initial(m.groundMotion.random());m.groundMotion=null;
-            }
-            if(m.pigStroll!=null){
-                if(tickNativeFarmStroll(m,from,owner,gameTime)){
-                    tickAnimal(m,owner,activate);world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
-                }
-                m.pigStroll=null;m.farmTempt=false;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
-                m.nativeGroundEntityPath=false;m.stockEntityPath=false;
-            }
-            if(m.sheepTravel!=null){
-                if(tickNativeFarmStroll(m,from,owner,gameTime)){
-                    tickAnimal(m,owner,activate);world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
-                }
-                m.sheepTravel=null;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
-                m.nativeGroundEntityPath=false;m.stockEntityPath=false;
-            }
-            if(m.sheepEat!=null){
-                if(tickNativeSheepEat(m,from,owner)){
-                    tickAnimal(m,owner,activate);world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
-                }
-                m.sheepEat=null;m.ambientUnproved=true;
-            }
-            // The complete owned native zero-input float turn is a
-            // separate route. No approximate wandering/float random is
-            // consumed if its actual held physical candidate succeeds.
-            if(m.dryStroll!=null){
-                if(tickNativeDryStroll(m,owner)){
-                    tickAnimal(m,owner,activate);world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
-                }
-                m.dryStroll=null;
-            }
-            if(m.floatGoal!=null){
-                if(tickNativeFloatGoal(m,owner)){
-                    tickAnimal(m,owner,activate);world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);
-                    continue;
-                }
-                m.floatGoal=null; // unproved movement/look/peer, never restart a partial stream
-            }
-            // Native Mob.base_tick_end is before AI and before the zombie's
-            // later burn roll. Only the continuously witnessed seeded idle
-            // body subset opts in; legacy and unsupported turns keep their
-            // previous random streams.
-            var freezeContact=nativeFreezeContact(m,owner);
-            int cactusContacts=nativeCactusContacts(m,owner);
-            if(freezeContact!=null){
-                var sound=m.freezeAmbient.tick(m.freezeKind,m.pos,m.freezeRandom,m.presentation.silent());
+        }
+        if(m.shortBurnExpected>=0)m.shortBurnExpected=m.fireTicks;
+        // Native Mob.base_tick_to_air tests the entry feet below
+        // min_y−64, after fire and before living timers/air. There is
+        // no instant discard at the end of travel for an ordinary mob.
+        if(m.voidRandom!=null&&(!canonicalSavedVoid(m)||world.mobDrops()||ambientSounds==null
+                ||owner==null||!isolatedDryCarry(m,SavedBodyMotion.REST)||!owner.simpleCarryResidents(m.box(),SavedBodyMotion.REST))){
+            m.voidRandom=null;m.ambientUnproved=true;
+        }
+        if(owner!=null&&m.slime==null&&m.health>0&&m.pos.y()<world.minY()-64){
+            long before=m.hurtSequence;
+            m.voidStriking=true;
+            try{owner.mobVoid(targetRow(m));}finally{m.voidStriking=false;}
+            m.noAction=0;
+            if(m.voidRandom!=null&&m.hurtSequence!=before){
+                var sound=m.health>0?m.voidAmbient.hurt(m.voidVoice,m.pos,m.voidRandom,m.presentation.silent()):
+                        m.voidAmbient.death(m.voidVoice,m.pos,m.voidRandom,m.presentation.silent());
                 if(sound!=null)ambientSounds.accept(sound);
-            }else if(cactusContacts>0){
-                var sound=m.cactusAmbient.tick(m.cactusKind,m.pos,m.cactusRandom,m.presentation.silent());
-                if(sound!=null)ambientSounds.accept(sound);
-            }else if(m.breathingTurn){
-                var sound=m.breathingAmbient.tick(m.breathingKind,m.pos,m.breathingRandom,m.presentation.silent());
-                if(sound!=null)ambientSounds.accept(sound);
-            }else if(m.slime!=null)m.slime.ambient(m.aiRandom);
-            else if(m.voidRandom!=null){
-                var sound=m.voidAmbient.tick(m.voidVoice,m.pos,m.voidRandom,m.presentation.silent());
-                if(sound!=null)ambientSounds.accept(sound);
-            }else if(m.groundMotion==null)tickIdleAmbient(m,owner,sunDue);
-            // Monster.updateNoActionTime runs before the NoAI/immobile thinking gate.
-            boolean pursuing=false,eating=false;
-            if(!m.noAi()){
-                if(m.noAction<Integer.MAX_VALUE)m.noAction++;
-                boolean stationary=stationaryAlertObserver(m,owner);
-                boolean movingAlert=m.externallyAlerted&&ordinaryMovingAlertObserver(m,owner);
-                pursuing=m.hostile()&&difficulty>0&&pursue(m,stationary,movingAlert,gameTime,owner);
-                if(m.growth!=null){
-                    if(m.panicTicks>0){pursuing=panicMovement(m);if(runsOrdinaryGoals(m))m.tempt.stop();}
-                    else{
-                        pursuing=breedMovement(m,activate,owner);
-                        if(pursuing&&runsOrdinaryGoals(m))m.tempt.stop();
-                        if(!pursuing)pursuing=temptMovement(m);
-                    }
-                    // Native FollowParentGoal has no controls. It can run
-                    // after the higher-priority movement goals, not only
-                    // while their flags are idle.
-                    if(followParent(m,pursuing))pursuing=true;
+            }
+        }
+        tickNativeBreathingBase(m,owner);
+        if(m.hurtTime>0)m.hurtTime--;
+        if(m.damageCooldown>0)m.damageCooldown--;
+        // baseTick forgets the player on the turn after the counter reaches zero.
+        if(m.playerMemory>0)m.playerMemory--;else m.lastPlayer=null;
+        if(m.lastLivingAttacker!=null){
+            m.ticksSinceAttack++;
+            var player=owner.projectilePlayers.get(m.lastLivingAttacker);
+            var resident=player==null?mobs.get(m.lastLivingAttacker):null;
+            // An unloaded attacker keeps its UUID, even past the usual expiry.
+            if(player!=null||resident!=null){
+                boolean alive=player!=null?player.alive():resident.health>0;
+                if(!alive||m.ticksSinceAttack>100)m.lastLivingAttacker=null;
+            }
+        }
+        boolean alreadyDying=m.health<=0;
+        if(m.wards!=null){
+            m.wards.tick(m.age+1,m.id,owner);
+            if(m.effects!=m.wards.effectView()){
+                turn.phase.effectsChanged(m);
+            }
+        }
+        if(m.health<=0){
+            if(alreadyDying&&++m.death>=20){
+                if(m.slime!=null&&!splitSlime(m,owner)){
+                    m.death=19;owner.returnSavedResident(from,m.save());remove(m);turn.putBack();return;
                 }
-                if(m.groundFollow!=null){
-                    if(m.tempt.player()==null||!groundFollowBody(m)||!tickGroundFollow(m,gameTime)){
-                        retireGroundFollow(m);
-                        var p=nearbyPlayers.get(m.tempt.player());
-                        if(p!=null)steerPath(m,p.position(),.10,false);
-                    }
+                publishBody(turn,BodyPost.BODY,from);
+                if(m.slime==null)owner.destroyedStockBody(m.uuid);
+                remove(m);deaths.addLast(new Death(m.id,m.uuid));
+                if(deaths.size()>4096)deaths.removeFirst();
+                return;
+            }
+            // isImmobile disables AI input, not ordinary residual motion. The
+            // dead body's living-only inside/landing effects remain skipped.
+            if(m.slime!=null){
+                if(m.slime.ai==null){
+                    // NoAI still suppresses travel even when dying.
+                    m.velocity=new Vec3(snapSmall(m.velocity.x()),snapSmall(m.velocity.y()),snapSmall(m.velocity.z()));
+                }else if(!tickActiveSlime(m,owner,true)){
+                    owner.returnSavedResident(from,m.save());remove(m);turn.putBack();return;
                 }
-                eating=grazing(m,pursuing,activate);
-                if(!pursuing&&!eating)wanderMovement(m);
-                else m.wanderTarget=null;
-                // Native think_after runs Animal.animal_step after the
-                // goals, before travel and the late age change. In particular
-                // an animal actually thinking at age -1 or +1 cannot carry
-                // an old love timer across the transition to age zero.
-                // NoAI skips this early step; tickAnimal still does the
-                // independent late step after the natural age change.
-                if(m.growth!=null&&m.growth.age()!=0)m.growth.resetLove();
-                // Only the dry, isolated, zero-speed attribute witness.
-                // Native MoveControl sets speed from the actual attribute,
-                // not Java's legacy hard-coded navigation speed.
-                if(stationary){m.dx=m.dz=0;m.path.clear();}
+            }else corpseTravel(m,from,activate,owner);
+            // Native tick_thinking_on still enters aiStep on a retained
+            // dying ordinary animal; immobile only suppresses its AI.
+            // Age progression is alive-only, but the late forced-age
+            // and lock particle clocks (and Animal.step love) still run
+            // until baseTick actually removes the body at deathTime 20.
+            tickAnimalGrowth(m,activate);
+            publishBody(turn,BodyPost.BODY,from);
+            return;
+        }
+        if(m.slime!=null&&m.slime.ai!=null){
+            if(!tickActiveSlime(m,owner,false)){
+                owner.returnSavedResident(from,m.save());remove(m);turn.putBack();return;
+            }
+            pushActiveSlime(m);
+            publishBody(turn,BodyPost.GROUND,from);return;
+        }
+        var facts=prepareTravelCut(turn);
+        turn.travel();
+        resumePreparedMob(turn,facts);
+    }
+    private TravelCut prepareTravelCut(PreparedMobTurn turn)throws IOException{
+        turn.require(BodyStage.BASE);
+        var m=turn.body;
+        // Body.update_fluids is a base-turn observation, not a test of the endpoint.
+        boolean blazeWet=m.blaze!=null&&world.residentInWater(m.box());
+        // detectEquipmentUpdates runs after baseTick effects, before AI and movement.
+        m.defense=m.equippedDefense;if(m.absorption!=null)m.absorption.equip();
+        boolean sunDue=false,wetAtEntry=false;
+        Aabb sunEntry=null;double fallAtEntry=0;
+        if(m.name.equals("minecraft:zombie")){
+            var eyes=eyesAt(m);
+            if(sunBurning==null){
+                float light=(float)sunlight.applyAsDouble(eyes);
+                if(sunRoll(m,light)&&world.fluid(m.pos)!=LiveItemEntities.Fluid.WATER&&!sunProtected(m))
+                    m.fireTicks=Math.max(m.fireTicks,m.defense.burning(160));
             }else{
-                m.dx=m.dz=0;
-                var v=m.velocity;
-                double vy=m.blaze!=null&&!m.ground&&v.y()<0?v.y()*.6:v.y();
-                m.velocity=new Vec3(snapSmall(v.x()),snapSmall(vy),snapSmall(v.z()));
-                if(freezeContact!=null){
-                    finishNativeFreeze(m,owner,freezeContact);
-                    tickAnimal(m,owner,activate);world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
+                if(turn.phase.burns==null)turn.phase.burns=sunBurning.getAsBoolean();
+                sunDue=turn.phase.burns;
+                if(sunDue){
+                    sunEntry=m.box();fallAtEntry=m.fallDistance;
+                    wetAtEntry=world.residentInWater(sunEntry);
                 }
-                if(cactusContacts>0){
-                    finishNativeCactus(m,owner,cactusContacts);
-                    tickAnimal(m,owner,activate);world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
-                }
-                if(m.motionEffects!=null&&!m.motionEffectsLost){
-                    if(tickNativeMotionEffects(m,from,owner,true)){
-                        tickAnimal(m,owner,activate);world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
-                    }
-                    m.motionEffectsLost=true;
-                }
-                // Native NoAI skips travel, not finish_moves/inside_walk.
-                // Witness the dry stationary, nonlanding ordinary body.
-                var still=new Vec3(0,0,0);
-                LiveItemEntities.LivingFall inside=null;
-                world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,m.ground,false);
-                boolean lid=m.pendingLidMove;
-                LiveItemEntities.NativeLivingHoney honey=null;
-                if(!lid&&!m.ground&&m.stuck==LiveItemEntities.ResidentStuck.NONE
-                        &&ambientSounds!=null&&simpleStillLivingBody(m,owner,still)&&simpleVerticalBody(m,owner,from)){
-                    honey=world.nativeLivingHoney(m.box(),m.pos,(float)m.width(),(float)m.height(),m.velocity,m.fallDistance,m.noGravity,true);
-                }
-                if(honey!=null){
-                    m.velocity=honey.velocity();m.fallDistance=honey.fall();finishLivingHoney(m,honey);
-                    finishOrdinaryBodyRain(m,true);
-                }
-                if(lid)inside=world.residentLivingEffectsWithLid(m.box(),m.pos,(float)m.width(),(float)m.height(),still,still,m.fallDistance,m.ground,m.pendingLid.y());
-                if(honey==null&&inside==null&&m.breathingTurn&&m.breathingWet){
-                    if(m.breathingBubble){
-                        var bubble=world.nativeNoAiBubble(m.pos,(float)m.width(),(float)m.height(),m.velocity);
-                        // The earlier complete current owner already accepted
-                        // these same held ordinary submerged cells this turn.
-                        if(bubble==null)throw new IllegalStateException("lost native submerged bubble contact");
-                        m.velocity=bubble;
-                    }
-                    inside=world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),still,still,m.fallDistance,m.ground);
-                }
-                if(honey==null&&inside==null&&(!m.ground||m.fallDistance>0)&&simpleStillLivingBody(m,owner,still)){
-                    inside=m.ground
-                            ?world.stillDrySupportedReset(m.box(),m.pos,(float)m.width(),(float)m.height(),m.fallDistance)
-                            :world.stillDryResidentContact(m.box(),m.pos,(float)m.width(),(float)m.height(),m.fallDistance);
-                }
-                // Preserve the previously admitted vertical witness on
-                // worlds/owners that cannot certify the expanded still cut.
-                if(honey==null&&inside==null&&!m.ground&&simpleVerticalBody(m,owner,from)&&owner.simpleCarryResidents(m.box(),still)
-                        &&world.simpleDryVertical(m.pos,m.width(),m.height(),0)!=null){
-                    inside=world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),still,still,m.fallDistance,false);
-                }
-                if(inside!=null){
-                    boolean accepted=world.acceptNativeResidentReads(null,m.pos,(float)m.width(),(float)m.height(),still,still);
-                    m.fallDistance=inside.fall().pendingDistance();
-                    // No self move consumes the native one-use Body.stuck;
-                    // a later air-only still turn must not erase it.
-                    if(inside.stuck()!=LiveItemEntities.ResidentStuck.NONE)m.stuck=inside.stuck();
-                    if(lid){
-                        var pushed=m.pendingLid;m.pendingLid=new Vec3(0,0,0);m.pendingLidMove=false;
-                        finishLivingLanding(m,owner,inside.fall(),pushed);
-                    }
-                    if(!lid)finishOrdinaryBodyRain(m,accepted);
-                    else if(m.shortBurnTurn)m.retireSavedAmbient();
-                }else if(m.shortBurnTurn)m.retireSavedAmbient();
-                world.discardNativeResidentReads();
-                if(m.slime!=null){
-                    var sound=m.slime.finish(m.ground,m.presentation.silent(),m.pos,m.aiRandom);
-                    if(sound!=null)ambientSounds.accept(sound);
-                }
-                if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);
-                else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);
-                tickAnimal(m,owner,activate);
-                world.finishNativeHitGround();
-                m.endTurn();m.age++;dirty.add(from);
-                if(m.slime!=null&&m.pos.y()<world.minY()-64){owner.destroyedStockBody(m.uuid);remove(m);}
-                continue;
             }
-            if(m.groundMotion!=null){
-                if(pursuing&&!eating&&m.groundFollow!=null&&tickNativeGroundMotion(m,from,owner)){
-                    tickAnimal(m,owner,activate);finishResidentAttack(m,owner);finishAlert(m);
-                    world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
-                }
-                retireGroundMotion(m);
+            if(turn.phase.darkening==Integer.MIN_VALUE)turn.phase.darkening=magicDarkening.getAsInt();
+            if(magicLight(eyes,turn.phase.darkening)>.5F)brightIdle(m);
+        }else if(m.blaze!=null){
+            // Blaze.getLightLevelDependentMagicValue is always one, even in darkness.
+            brightIdle(m);
+        }
+        return new TravelCut(blazeWet,sunDue,wetAtEntry,sunEntry,fallAtEntry,turn.phase.darkening);
+    }
+    /** The existing AI/physics and callbacks consume the same transient
+     * body once under its coordinator. No worker may perform these reads. */
+    private void resumePreparedMob(PreparedMobTurn turn,TravelCut cut)throws IOException{
+        turn.require(BodyStage.TRAVEL);
+        var m=turn.body;var from=turn.from;var owner=turn.phase.owner;var activate=turn.phase.activate;
+        int difficulty=turn.phase.difficulty;long gameTime=turn.phase.gameTime;
+        boolean blazeWet=cut.blazeWet,sunDue=cut.sunDue,wetAtEntry=cut.wetAtEntry;
+        Aabb sunEntry=cut.sunEntry;double fallAtEntry=cut.fallAtEntry;int darkening=cut.darkening;
+        if(m.groundZombie!=null){
+            if(!sunDue&&tickNativeGroundZombie(m,from,owner,gameTime,difficulty)){
+                finishResidentAttack(m,owner);finishAlert(m);publishBody(turn,BodyPost.GROUND,from);return;
             }
-            if(m.look!=null)m.pitch=m.look.tick(m.pos,m.eyeHeight(),!m.path.isEmpty());
+            // An unproved turn may run other goals. Do not restart a
+            // partial navigation or deliver a duplicate goal strike.
+            m.attackDelay=Math.max(m.attackDelay,m.groundZombie.untilAttack()+1);
+            m.groundZombie=null;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
+            m.nativeGroundEntityPath=false;m.stockEntityPath=false;
+        }
+        if(m.blazeGround!=null){
+            if(tickNativeBlazeGround(m,from,owner,blazeWet,gameTime)){
+                publishBody(turn,BodyPost.GROUND,from);return;
+            }
+            m.blazeGround=null;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
+            m.nativeGroundEntityPath=false;m.stockEntityPath=false;
+        }
+        if(m.blazeAir!=null){
+            if(tickNativeBlazeAir(m,from,owner,blazeWet)){
+                finishResidentAttack(m,owner);finishAlert(m);publishBody(turn,BodyPost.GROUND,from);return;
+            }
+            m.blazeAir=null;m.ambientUnproved=true;
+        }
+        if(m.chickenTravel!=null){
+            if(tickNativeChickenTravel(m,from,owner,gameTime)){
+                // Adult movement already decrements its egg clock;
+                // a young body's egg clock stays frozen. Run the
+                // independent late age owner, never a second chicken tick.
+                if(m.baby()||m.growth.age()>0)tickAnimalGrowth(m,activate);
+                publishBody(turn,BodyPost.GROUND,from);return;
+            }
+            m.chickenTravel=null;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
+            m.nativeGroundEntityPath=false;m.stockEntityPath=false;
+        }
+        if(m.airBreed!=null){
+            if(tickNativeAirBreed(m,from,owner,gameTime)){
+                publishBody(turn,BodyPost.GROUND,from);return;
+            }
+            m.airBreed=null;m.ambientUnproved=true;
+        }
+        if(m.groundBreed!=null){
+            if(tickNativeGroundBreed(m,from,owner,gameTime)){
+                publishBody(turn,BodyPost.GROUND,from);return;
+            }
+            m.groundBreed=null;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
+            m.nativeGroundEntityPath=false;m.stockEntityPath=false;
+        }
+        if(m.nativeParent!=null){
+            if(tickNativeFollowParent(m,from,owner,gameTime)){
+                tickAnimal(m,owner,activate);publishBody(turn,BodyPost.GROUND,from);return;
+            }
+            m.nativeParent=null;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
+            m.nativeGroundEntityPath=false;m.stockEntityPath=false;
+        }
+        transferFarmTempt(m);
+        // The grounded cow constructor was reserved for the earlier
+        // player Tempt owner; the actual first empty or ordinary
+        // nontempting stationary roster instead selects Stroll/Look
+        // from that same untouched stream. Never restart partial Tempt.
+        if(m.groundMotion!=null&&m.age==0&&m.groundMotion.quiet()==0&&canonicalFarmStroll(m)
+                &&(players.isEmpty()&&nearbyPlayers.isEmpty()&&naturalPlayers.isEmpty()||currentFarmLook(m)!=null)){
+            m.pigStroll=StockPigStroll.State.initial(m.groundMotion.random());m.groundMotion=null;
+        }
+        if(m.pigStroll!=null){
+            if(tickNativeFarmStroll(m,from,owner,gameTime)){
+                tickAnimal(m,owner,activate);publishBody(turn,BodyPost.GROUND,from);return;
+            }
+            m.pigStroll=null;m.farmTempt=false;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
+            m.nativeGroundEntityPath=false;m.stockEntityPath=false;
+        }
+        if(m.sheepTravel!=null){
+            if(tickNativeFarmStroll(m,from,owner,gameTime)){
+                tickAnimal(m,owner,activate);publishBody(turn,BodyPost.GROUND,from);return;
+            }
+            m.sheepTravel=null;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
+            m.nativeGroundEntityPath=false;m.stockEntityPath=false;
+        }
+        if(m.sheepEat!=null){
+            if(tickNativeSheepEat(m,from,owner)){
+                tickAnimal(m,owner,activate);publishBody(turn,BodyPost.GROUND,from);return;
+            }
+            m.sheepEat=null;m.ambientUnproved=true;
+        }
+        // The complete owned native zero-input float turn is a
+        // separate route. No approximate wandering/float random is
+        // consumed if its actual held physical candidate succeeds.
+        if(m.dryStroll!=null){
+            if(tickNativeDryStroll(m,owner)){
+                tickAnimal(m,owner,activate);publishBody(turn,BodyPost.GROUND,from);return;
+            }
+            m.dryStroll=null;
+        }
+        if(m.floatGoal!=null){
+            if(tickNativeFloatGoal(m,owner)){
+                tickAnimal(m,owner,activate);publishBody(turn,BodyPost.GROUND,from);
+                return;
+            }
+            m.floatGoal=null; // unproved movement/look/peer, never restart a partial stream
+        }
+        // Native Mob.base_tick_end is before AI and before the zombie's
+        // later burn roll. Only the continuously witnessed seeded idle
+        // body subset opts in; legacy and unsupported turns keep their
+        // previous random streams.
+        var freezeContact=nativeFreezeContact(m,owner);
+        int cactusContacts=nativeCactusContacts(m,owner);
+        if(freezeContact!=null){
+            var sound=m.freezeAmbient.tick(m.freezeKind,m.pos,m.freezeRandom,m.presentation.silent());
+            if(sound!=null)ambientSounds.accept(sound);
+        }else if(cactusContacts>0){
+            var sound=m.cactusAmbient.tick(m.cactusKind,m.pos,m.cactusRandom,m.presentation.silent());
+            if(sound!=null)ambientSounds.accept(sound);
+        }else if(m.breathingTurn){
+            var sound=m.breathingAmbient.tick(m.breathingKind,m.pos,m.breathingRandom,m.presentation.silent());
+            if(sound!=null)ambientSounds.accept(sound);
+        }else if(m.slime!=null)m.slime.ambient(m.aiRandom);
+        else if(m.voidRandom!=null){
+            var sound=m.voidAmbient.tick(m.voidVoice,m.pos,m.voidRandom,m.presentation.silent());
+            if(sound!=null)ambientSounds.accept(sound);
+        }else if(m.groundMotion==null)tickIdleAmbient(m,owner,sunDue);
+        // Monster.updateNoActionTime runs before the NoAI/immobile thinking gate.
+        boolean pursuing=false,eating=false;
+        if(!m.noAi()){
+            if(m.noAction<Integer.MAX_VALUE)m.noAction++;
+            boolean stationary=stationaryAlertObserver(m,owner);
+            boolean movingAlert=m.externallyAlerted&&ordinaryMovingAlertObserver(m,owner);
+            pursuing=m.hostile()&&difficulty>0&&pursue(m,stationary,movingAlert,gameTime,owner);
+            if(m.growth!=null){
+                if(m.panicTicks>0){pursuing=panicMovement(m);if(runsOrdinaryGoals(m))m.tempt.stop();}
+                else{
+                    pursuing=breedMovement(m,activate,owner);
+                    if(pursuing&&runsOrdinaryGoals(m))m.tempt.stop();
+                    if(!pursuing)pursuing=temptMovement(m);
+                }
+                // Native FollowParentGoal has no controls. It can run
+                // after the higher-priority movement goals, not only
+                // while their flags are idle.
+                if(followParent(m,pursuing))pursuing=true;
+            }
+            if(m.groundFollow!=null){
+                if(m.tempt.player()==null||!groundFollowBody(m)||!tickGroundFollow(m,gameTime)){
+                    retireGroundFollow(m);
+                    var p=nearbyPlayers.get(m.tempt.player());
+                    if(p!=null)steerPath(m,p.position(),.10,false);
+                }
+            }
+            eating=grazing(m,pursuing,activate);
+            if(!pursuing&&!eating)wanderMovement(m);
+            else m.wanderTarget=null;
+            // Native think_after runs Animal.animal_step after the
+            // goals, before travel and the late age change. In particular
+            // an animal actually thinking at age -1 or +1 cannot carry
+            // an old love timer across the transition to age zero.
+            // NoAI skips this early step; tickAnimal still does the
+            // independent late step after the natural age change.
+            if(m.growth!=null&&m.growth.age()!=0)m.growth.resetLove();
+            // Only the dry, isolated, zero-speed attribute witness.
+            // Native MoveControl sets speed from the actual attribute,
+            // not Java's legacy hard-coded navigation speed.
+            if(stationary){m.dx=m.dz=0;m.path.clear();}
+        }else{
+            m.dx=m.dz=0;
+            var v=m.velocity;
+            double vy=m.blaze!=null&&!m.ground&&v.y()<0?v.y()*.6:v.y();
+            m.velocity=new Vec3(snapSmall(v.x()),snapSmall(vy),snapSmall(v.z()));
+            if(freezeContact!=null){
+                finishNativeFreeze(m,owner,freezeContact);
+                tickAnimal(m,owner,activate);publishBody(turn,BodyPost.GROUND,from);return;
+            }
+            if(cactusContacts>0){
+                finishNativeCactus(m,owner,cactusContacts);
+                tickAnimal(m,owner,activate);publishBody(turn,BodyPost.GROUND,from);return;
+            }
             if(m.motionEffects!=null&&!m.motionEffectsLost){
-                if(!pursuing&&!eating&&m.dx==0&&m.dz==0&&m.wanderTarget==null&&m.path.isEmpty()&&m.target==null
-                        &&m.mate==null&&tickNativeMotionEffects(m,from,owner,false)){
-                    tickAnimal(m,owner,activate);finishResidentAttack(m,owner);finishAlert(m);
-                    world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
+                if(tickNativeMotionEffects(m,from,owner,true)){
+                    tickAnimal(m,owner,activate);publishBody(turn,BodyPost.GROUND,from);return;
                 }
                 m.motionEffectsLost=true;
             }
-            var v=m.velocity;
-            double vy;
-            if(m.blaze!=null){
-                Player aim=players.get(m.target);
-                Mob residentAim=aim==null?residentTarget(m,m.target):null;
-                Double aimEye=aim!=null?Double.valueOf(aim.position().y()+aim.eyes()):
-                        residentAim==null?null:Double.valueOf(residentAim.pos.y()+residentAim.eyeHeight());
-                vy=m.blaze.hover(v.y()*.91,m.pos.y()+m.eyeHeight(),aimEye,m.aiRandom);
-            }else vy=v.y()-(m.noGravity?0:.08);
-            if(!pursuing&&!eating&&m.dx==0&&m.dz==0&&m.wanderTarget==null&&m.path.isEmpty()&&m.target==null
-                    &&m.mate==null&&tickNativeLivingSlimeFloor(m,from,owner)){
-                tickAnimal(m,owner,activate);finishResidentAttack(m,owner);finishAlert(m);
-                world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
-            }
-            LiveItemEntities.NativeLivingWater wetCarry=null;
-            // This continuous shallow lane starts where the actual loaded
-            // body's first native base tick is already wet (no splash).
-            // A deeper/unsupported/nonzero-input turn permanently retires
-            // it: the general FloatGoal and living splash RNG owner remains
-            // outside this receipt.
-            if((m.age==0||m.nativeShallowWater)&&!m.noAi()&&!pursuing&&!eating&&m.dx==0&&m.dz==0
-                    &&m.wanderTarget==null&&m.path.isEmpty()&&m.target==null&&m.panicTicks==0
-                    &&m.stuck==LiveItemEntities.ResidentStuck.NONE&&!m.pendingLidMove&&knownCarryPeer(m)
-                    &&simpleVerticalBody(m,owner,from)&&EntityNumbers.intOr(m.original.children().get("Air"),300)==300){
-                wetCarry=world.nativeShallowWaterTravel(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),v,m.noGravity,
-                        m.shallowWaterDistance,wanted->isolatedDryCarry(m,wanted)&&owner.simpleCarryResidents(m.box(),wanted));
-                if(wetCarry!=null)m.shallowWaterDistance=wetCarry.movedDistance();
-            }
-            m.nativeShallowWater=wetCarry!=null;
-            var fluid=wetCarry!=null?LiveItemEntities.Fluid.WATER:world.fluid(m.pos);
-            if(wetCarry==null&&fluid!=LiveItemEntities.Fluid.NONE&&m.aiRandom.nextFloat()<.8)
-                vy+=.04;
-            if(pursuing&&m.ground&&!m.path.isEmpty()&&m.path.getFirst().y()>Math.floor(m.pos.y()+.01))vy=.42;
-            var ask=wetCarry!=null?wetCarry.wanted():new Vec3(v.x()*.5+m.dx,vy,v.z()*.5+m.dz);
-            // Native ai_start_as clamps existing motion, and a zero-input
-            // move_relative adds positive zero on each axis. Movement runs
-            // before default gravity and air drag. The horizontal carry
-            // witnesses exclude sticking, peers and unknown colliders.
-            LiveItemEntities.Move nativeMove=null;
-            LiveItemEntities.DryFloor nativeFloor=null;
-            LiveItemEntities.DryInside nativeInside=null;
-            LiveItemEntities.NativeLivingHoney nativeHoney=null;
-            boolean nativeClimbExit=false;
-            boolean nativeCollision=false;
-            boolean entryGround=m.ground;
-            var plainAsk=new Vec3(snapSmall(v.x())+0.0,snapSmall(v.y())+0.0,snapSmall(v.z())+0.0);
-            if(fluid==LiveItemEntities.Fluid.NONE&&!pursuing&&!eating&&m.dx==0&&m.dz==0
-                    &&simpleVerticalBody(m,owner,from)
-                    &&m.wanderTarget==null&&m.path.isEmpty()&&m.target==null&&m.panicTicks==0){
-                world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,m.ground,true);
-                // Native climb_clamp resets fall and caps the current
-                // zero-input carry on a stock climbable before self travel.
-                // Only unblocked airborne exits into air are proved (no
-                // jump, sticking, climb step sound, ground or wing effects).
-                if(!entryGround&&m.stuck==LiveItemEntities.ResidentStuck.NONE
-                        &&Double.isFinite(m.fallDistance)&&m.fallDistance>=0){
-                    double most=(double).15F;
-                    var clamped=new Vec3(Math.clamp(plainAsk.x(),-most,most),Math.max(plainAsk.y(),-most),
-                            Math.clamp(plainAsk.z(),-most,most));
-                    var climb=world.simpleDryClimbExit(m.pos,m.width(),m.height(),clamped);
-                    if(climb!=null&&knownCarryPeer(m)&&isolatedDryCarry(m,clamped)&&owner.simpleCarryResidents(m.box(),clamped)){
-                        nativeMove=climb;plainAsk=clamped;nativeClimbExit=true;
-                    }
-                }
-                if(nativeMove==null&&!entryGround&&!m.pendingLidMove&&m.stuck==LiveItemEntities.ResidentStuck.NONE
-                        &&ambientSounds!=null&&knownCarryPeer(m)&&isolatedDryCarry(m,plainAsk)&&owner.simpleCarryResidents(m.box(),plainAsk)){
-                    nativeHoney=world.nativeLivingHoney(m.box(),m.pos,(float)m.width(),(float)m.height(),plainAsk,m.fallDistance,m.noGravity,false);
-                    if(nativeHoney!=null){
-                        nativeMove=nativeHoney.move();
-                        nativeInside=new LiveItemEntities.DryInside(nativeMove,new LiveItemEntities.LivingFall(
-                                new calcite.game.BodyKinematics.Fall(nativeHoney.fall(),java.util.OptionalDouble.empty()),LiveItemEntities.ResidentStuck.NONE));
-                    }
-                }
-                if(nativeMove==null&&plainAsk.x()==0&&plainAsk.z()==0){
-                    var request=m.stuck==LiveItemEntities.ResidentStuck.NONE?plainAsk:m.stuck.scale(plainAsk);
-                    if(owner.simpleCarryResidents(m.box(),request)){
-                        if(!m.ground)nativeMove=world.simpleDryVertical(m.pos,m.width(),m.height(),request.y());
-                        if(nativeMove==null)nativeFloor=world.simpleDryFloorCarry(m.pos,m.width(),m.height(),request,entryGround);
-                    }
-                }else if(nativeMove==null&&m.stuck==LiveItemEntities.ResidentStuck.NONE
-                        &&isolatedDryCarry(m,plainAsk)&&owner.simpleCarryResidents(m.box(),plainAsk)){
-                    if(!entryGround)nativeMove=world.simpleDryAir(m.pos,m.width(),m.height(),plainAsk);
-                    if(nativeMove==null)nativeFloor=world.simpleDryFloorCarry(m.pos,m.width(),m.height(),plainAsk,entryGround);
-                }
-                if(nativeMove==null&&nativeFloor==null&&m.stuck==LiveItemEntities.ResidentStuck.NONE
-                        &&Double.isFinite(m.fallDistance)&&m.fallDistance>=0&&knownCarryPeer(m)
-                        &&isolatedDryCarry(m,plainAsk)&&owner.simpleCarryResidents(m.box(),plainAsk)){
-                    nativeFloor=world.simpleDryNeutralShapeCarry(m.pos,m.width(),m.height(),plainAsk,entryGround);
-                    nativeCollision=nativeFloor!=null;
-                }
-                if(nativeFloor!=null&&nativeFloor.honey()){
-                    // HoneyBlock's side slide requires feet below its top,
-                    // already excluded by the collision witness. The separate
-                    // positive-fall honey sound/event 54 is not owned here:
-                    // admit only honey landings with zero accumulated and
-                    // actual downward fall, and no pending sticky multiplier.
-                    var onHoney=nativeFloor.move();
-                    if(m.stuck!=LiveItemEntities.ResidentStuck.NONE
-                            ||(onHoney.onGround()&&(m.fallDistance!=0.0||onHoney.position().y()<m.pos.y())))nativeFloor=null;
-                }
-                if(nativeFloor!=null)nativeMove=nativeFloor.move();
-                if(nativeMove==null&&!entryGround&&knownCarryPeer(m)){
-                    boolean consuming=m.stuck!=LiveItemEntities.ResidentStuck.NONE;
-                    var wanted=consuming?m.stuck.scale(plainAsk):plainAsk;
-                    if(isolatedDryCarry(m,wanted)&&owner.simpleCarryResidents(m.box(),wanted)){
-                        nativeInside=world.simpleDryInside(m.box(),m.pos,(float)m.width(),(float)m.height(),wanted,m.fallDistance,consuming);
-                        if(nativeInside!=null)nativeMove=nativeInside.move();
-                    }
-                }
-                if(nativeMove==null&&!entryGround&&m.stuck==LiveItemEntities.ResidentStuck.NONE
-                        &&Double.isFinite(m.fallDistance)&&m.fallDistance>=0&&knownCarryPeer(m)
-                        &&isolatedDryCarry(m,plainAsk)&&owner.simpleCarryResidents(m.box(),plainAsk)){
-                    nativeMove=world.simpleDryCollision(m.pos,m.width(),m.height(),plainAsk);
-                    nativeCollision=nativeMove!=null;
-                }
-                if(nativeMove!=null)ask=plainAsk;
-            }
-            boolean nativeDryCarry=nativeMove!=null;
-            // Native unstuck_move consumes the multiplier and sets delta
-            // movement to zero before collision. Use the witnessed native
-            // dry carry lane or the existing dry no-gravity lane;
-            // other legacy Java gravity/fluid travel is still incomplete.
-            boolean dryNoGravity=m.noGravity&&m.blaze==null&&fluid==LiveItemEntities.Fluid.NONE
-                    &&!world.residentInWater(m.box())&&!world.residentInLava(m.box());
-            boolean unstuck=(nativeDryCarry||dryNoGravity)&&m.stuck!=LiveItemEntities.ResidentStuck.NONE;
-            if(unstuck)ask=m.stuck.scale(ask);
-            m.stuck=LiveItemEntities.ResidentStuck.NONE;
-            if(!nativeDryCarry)world.discardNativeResidentReads();
-            var moved=wetCarry!=null?wetCarry.move():nativeDryCarry?nativeMove:world.moveBody(m.pos,ask,m.width(),m.height());
-            var to=ChunkPos.containing(moved.position().x(),moved.position().z());
-            if(!world.available(to)){world.discardNativeResidentReads();m.velocity=new Vec3(0,0,0);if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);tickAnimal(m,owner,activate);finishResidentAttack(m,owner);finishAlert(m);m.endTurn();m.age++;dirty.add(from);continue;}
-            if(!from.equals(to))activate.at(to);
-            if(m.look!=null)m.look.body(m.pos,moved.position(),m.yaw);
-            var next=moved.position();
-            var delta=new Vec3(next.x()-m.pos.x(),next.y()-m.pos.y(),next.z()-m.pos.z());
+            // Native NoAI skips travel, not finish_moves/inside_walk.
+            // Witness the dry stationary, nonlanding ordinary body.
+            var still=new Vec3(0,0,0);
+            LiveItemEntities.LivingFall inside=null;
+            world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,m.ground,false);
             boolean lid=m.pendingLidMove;
-            var landingDelta=lid?new Vec3(m.pendingLid.x()+delta.x(),m.pendingLid.y()+delta.y(),m.pendingLid.z()+delta.z()):delta;
-            var inside=lid?world.residentLivingEffectsWithLid(m.box(),m.pos,(float)m.width(),(float)m.height(),ask,delta,
-                    nativeClimbExit?0:m.fallDistance,moved.onGround()&&m.blaze==null,m.pendingLid.y()):nativeInside!=null?nativeInside.contact():
-                    world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),ask,delta,
-                            nativeClimbExit?0:m.fallDistance,moved.onGround()&&m.blaze==null);
-            var fall=inside.fall();
-            boolean emissionAsked=false;
-            if(!m.movementEmissionLost){
-                boolean plainEmission=nativeDryCarry&&!nativeClimbExit&&nativeInside==null&&!nativeCollision&&!unstuck&&!lid
-                        &&knownCarryPeer(m)&&ambientSounds!=null&&world.headlessFrameAudienceFree()
-                        &&(nativeFloor==null?!moved.onGround():!nativeFloor.honey()&&nativeFloor.friction()==.6F&&nativeFloor.speed()==1F);
-                if(!plainEmission)m.movementEmissionLost=true;
-                else{
-                    // Native Living.emit uses the resolved horizontal movement,
-                    // not a recomputed position difference. This witness has
-                    // no horizontal clipping; preserve the f32 accumulation.
-                    float gone=(float)(Math.sqrt(ask.x()*ask.x()+ask.z()*ask.z())*(double).6F);
-                    m.moveEmissionDistance+=gone;
-                    if(moved.onGround()&&m.moveEmissionDistance>m.nextEmissionStep){
-                        var sound=neutralAdultStep(m,next);
-                        if(sound!=null&&owner.noSlimeReceivers(next)&&world.acceptNativeNeutralMovementEvents(m.uuid,moved,m.pos,
-                                (float)m.width(),(float)m.height(),ask,true,fall.landedDistance().isPresent())){
-                            emissionAsked=true;m.nextEmissionStep=(float)((int)m.moveEmissionDistance+1L);
-                            if(!m.presentation.silent())ambientSounds.accept(sound);
-                        }else m.movementEmissionLost=true;
-                    }
-                }
+            LiveItemEntities.NativeLivingHoney honey=null;
+            if(!lid&&!m.ground&&m.stuck==LiveItemEntities.ResidentStuck.NONE
+                    &&ambientSounds!=null&&simpleStillLivingBody(m,owner,still)&&simpleVerticalBody(m,owner,from)){
+                honey=world.nativeLivingHoney(m.box(),m.pos,(float)m.width(),(float)m.height(),m.velocity,m.fallDistance,m.noGravity,true);
             }
-            boolean acceptedBodyReads=emissionAsked||nativeHoney!=null;
-            if(nativeDryCarry&&!acceptedBodyReads)acceptedBodyReads=world.acceptNativeResidentReads(moved,m.pos,(float)m.width(),(float)m.height(),ask,delta);
-            else world.discardNativeResidentReads();
-            m.fallDistance=fall.pendingDistance();
-            if(lid){m.pendingLidMove=false;m.pendingLid=new Vec3(0,0,0);}
-            if(nativeDryCarry||dryNoGravity)m.stuck=inside.stuck();
-            relocate(m,next);m.ground=moved.onGround();
-            var mv=moved.velocity();
-            if(wetCarry!=null)m.velocity=wetCarry.velocity();
-            else if(nativeDryCarry){
-                // Native Body.restitute stops carried Y on a neutral floor.
-                // Otherwise carry the unclipped snap (or unstuck_move's reset).
-                // Living.travel_in_air adds gravity *after* that restitution,
-                // then modified_friction(0.98f32, 1.0f32), promoted to f64.
-                float drag=1F-(1F-.98F)*1F;
-                // NoGravity changes gravity_now to zero, not the pre-move
-                // snap, the neutral restitution, or the f32 air drag.
-                double gravity=m.noGravity?0:.08;
-                // travel_in_air samples friction at entry, before the move.
-                // Landing from air does not apply the ground factor until the
-                // next turn; leaving the proven floor still applies it once.
-                float friction=entryGround&&nativeFloor!=null?1F-(1F-nativeFloor.friction())*1F:1F;
-                float across=friction*(1F-(1F-.91F)*1F);
-                // Body.slow_by_block acts at the resolved feet before
-                // living air drag. All four admitted unmodified adults
-                // have zero movement_efficiency, hence the stock factor.
-                double speed=nativeFloor!=null?(double)nativeFloor.speed():1.0;
-                // For the neutral airborne collision lane, the real
-                // collector already resolved Body.restitute, including
-                // the signed zero of a blocked positive component.
-                if(nativeCollision){
-                    m.velocity=new Vec3((mv.x()*speed)*(double)across,
-                            (mv.y()-gravity)*(double)drag,(mv.z()*speed)*(double)across);
-                }else m.velocity=new Vec3(unstuck?0:(plainAsk.x()*speed)*(double)across,
-                        ((unstuck||moved.onGround()?0:plainAsk.y())-gravity)*(double)drag,
-                        unstuck?0:(plainAsk.z()*speed)*(double)across);
-            }else m.velocity=unstuck?new Vec3(0,0,0):new Vec3(mv.x()*.91,m.ground?0:mv.y()*.98,mv.z()*.91);
-            if(nativeHoney!=null){m.velocity=nativeHoney.velocity();finishLivingHoney(m,nativeHoney);}
-            finishLivingLanding(m,owner,fall,landingDelta,emissionAsked);
-            if(!lid)finishOrdinaryBodyRain(m,acceptedBodyReads);
+            if(honey!=null){
+                m.velocity=honey.velocity();m.fallDistance=honey.fall();finishLivingHoney(m,honey);
+                finishOrdinaryBodyRain(m,true);
+            }
+            if(lid)inside=world.residentLivingEffectsWithLid(m.box(),m.pos,(float)m.width(),(float)m.height(),still,still,m.fallDistance,m.ground,m.pendingLid.y());
+            if(honey==null&&inside==null&&m.breathingTurn&&m.breathingWet){
+                if(m.breathingBubble){
+                    var bubble=world.nativeNoAiBubble(m.pos,(float)m.width(),(float)m.height(),m.velocity);
+                    // The earlier complete current owner already accepted
+                    // these same held ordinary submerged cells this turn.
+                    if(bubble==null)throw new IllegalStateException("lost native submerged bubble contact");
+                    m.velocity=bubble;
+                }
+                inside=world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),still,still,m.fallDistance,m.ground);
+            }
+            if(honey==null&&inside==null&&(!m.ground||m.fallDistance>0)&&simpleStillLivingBody(m,owner,still)){
+                inside=m.ground
+                        ?world.stillDrySupportedReset(m.box(),m.pos,(float)m.width(),(float)m.height(),m.fallDistance)
+                        :world.stillDryResidentContact(m.box(),m.pos,(float)m.width(),(float)m.height(),m.fallDistance);
+            }
+            // Preserve the previously admitted vertical witness on
+            // worlds/owners that cannot certify the expanded still cut.
+            if(honey==null&&inside==null&&!m.ground&&simpleVerticalBody(m,owner,from)&&owner.simpleCarryResidents(m.box(),still)
+                    &&world.simpleDryVertical(m.pos,m.width(),m.height(),0)!=null){
+                inside=world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),still,still,m.fallDistance,false);
+            }
+            if(inside!=null){
+                boolean accepted=world.acceptNativeResidentReads(null,m.pos,(float)m.width(),(float)m.height(),still,still);
+                m.fallDistance=inside.fall().pendingDistance();
+                // No self move consumes the native one-use Body.stuck;
+                // a later air-only still turn must not erase it.
+                if(inside.stuck()!=LiveItemEntities.ResidentStuck.NONE)m.stuck=inside.stuck();
+                if(lid){
+                    var pushed=m.pendingLid;m.pendingLid=new Vec3(0,0,0);m.pendingLidMove=false;
+                    finishLivingLanding(m,owner,inside.fall(),pushed);
+                }
+                if(!lid)finishOrdinaryBodyRain(m,accepted);
+                else if(m.shortBurnTurn)m.retireSavedAmbient();
+            }else if(m.shortBurnTurn)m.retireSavedAmbient();
+            world.discardNativeResidentReads();
+            if(m.slime!=null){
+                var sound=m.slime.finish(m.ground,m.presentation.silent(),m.pos,m.aiRandom);
+                if(sound!=null)ambientSounds.accept(sound);
+            }
             if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);
             else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);
             tickAnimal(m,owner,activate);
-            finishResidentAttack(m,owner);finishAlert(m);world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);dirty.add(to);
+            publishBody(turn,BodyPost.GROUND,from);
             if(m.slime!=null&&m.pos.y()<world.minY()-64){owner.destroyedStockBody(m.uuid);remove(m);}
+            return;
         }
-        if(includeFireballs)fireballs.tick(ticking,relisted,activate,owner,gameTime);
-        // Native updateDirtyEffects publishes flags after entityTickList, not mid-turn.
-        if(visibilityChanged!=null)for(var mob:visibilityChanged)mob.effects=mob.wards.effectView();
-        if(farmPlayerPresent!=null&&(players.size()!=1||!players.containsKey(farmPlayerPresent))){farmPlayerPresent=null;playerPresence++;}
-        players.clear();nearbyPlayers.clear();naturalPlayers.clear();despawnPlayers.clear();
+        if(m.groundMotion!=null){
+            if(pursuing&&!eating&&m.groundFollow!=null&&tickNativeGroundMotion(m,from,owner)){
+                tickAnimal(m,owner,activate);finishResidentAttack(m,owner);finishAlert(m);
+                publishBody(turn,BodyPost.GROUND,from);return;
+            }
+            retireGroundMotion(m);
+        }
+        if(m.look!=null)m.pitch=m.look.tick(m.pos,m.eyeHeight(),!m.path.isEmpty());
+        if(m.motionEffects!=null&&!m.motionEffectsLost){
+            if(!pursuing&&!eating&&m.dx==0&&m.dz==0&&m.wanderTarget==null&&m.path.isEmpty()&&m.target==null
+                    &&m.mate==null&&tickNativeMotionEffects(m,from,owner,false)){
+                tickAnimal(m,owner,activate);finishResidentAttack(m,owner);finishAlert(m);
+                publishBody(turn,BodyPost.GROUND,from);return;
+            }
+            m.motionEffectsLost=true;
+        }
+        var v=m.velocity;
+        double vy;
+        if(m.blaze!=null){
+            Player aim=players.get(m.target);
+            Mob residentAim=aim==null?residentTarget(m,m.target):null;
+            Double aimEye=aim!=null?Double.valueOf(aim.position().y()+aim.eyes()):
+                    residentAim==null?null:Double.valueOf(residentAim.pos.y()+residentAim.eyeHeight());
+            vy=m.blaze.hover(v.y()*.91,m.pos.y()+m.eyeHeight(),aimEye,m.aiRandom);
+        }else vy=v.y()-(m.noGravity?0:.08);
+        if(!pursuing&&!eating&&m.dx==0&&m.dz==0&&m.wanderTarget==null&&m.path.isEmpty()&&m.target==null
+                &&m.mate==null&&tickNativeLivingSlimeFloor(m,from,owner)){
+            tickAnimal(m,owner,activate);finishResidentAttack(m,owner);finishAlert(m);
+            publishBody(turn,BodyPost.GROUND,from);return;
+        }
+        LiveItemEntities.NativeLivingWater wetCarry=null;
+        // This continuous shallow lane starts where the actual loaded
+        // body's first native base tick is already wet (no splash).
+        // A deeper/unsupported/nonzero-input turn permanently retires
+        // it: the general FloatGoal and living splash RNG owner remains
+        // outside this receipt.
+        if((m.age==0||m.nativeShallowWater)&&!m.noAi()&&!pursuing&&!eating&&m.dx==0&&m.dz==0
+                &&m.wanderTarget==null&&m.path.isEmpty()&&m.target==null&&m.panicTicks==0
+                &&m.stuck==LiveItemEntities.ResidentStuck.NONE&&!m.pendingLidMove&&knownCarryPeer(m)
+                &&simpleVerticalBody(m,owner,from)&&EntityNumbers.intOr(m.original.children().get("Air"),300)==300){
+            wetCarry=world.nativeShallowWaterTravel(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),v,m.noGravity,
+                    m.shallowWaterDistance,wanted->isolatedDryCarry(m,wanted)&&owner.simpleCarryResidents(m.box(),wanted));
+            if(wetCarry!=null)m.shallowWaterDistance=wetCarry.movedDistance();
+        }
+        m.nativeShallowWater=wetCarry!=null;
+        var fluid=wetCarry!=null?LiveItemEntities.Fluid.WATER:world.fluid(m.pos);
+        if(wetCarry==null&&fluid!=LiveItemEntities.Fluid.NONE&&m.aiRandom.nextFloat()<.8)
+            vy+=.04;
+        if(pursuing&&m.ground&&!m.path.isEmpty()&&m.path.getFirst().y()>Math.floor(m.pos.y()+.01))vy=.42;
+        var ask=wetCarry!=null?wetCarry.wanted():new Vec3(v.x()*.5+m.dx,vy,v.z()*.5+m.dz);
+        // Native ai_start_as clamps existing motion, and a zero-input
+        // move_relative adds positive zero on each axis. Movement runs
+        // before default gravity and air drag. The horizontal carry
+        // witnesses exclude sticking, peers and unknown colliders.
+        LiveItemEntities.Move nativeMove=null;
+        LiveItemEntities.DryFloor nativeFloor=null;
+        LiveItemEntities.DryInside nativeInside=null;
+        LiveItemEntities.NativeLivingHoney nativeHoney=null;
+        boolean nativeClimbExit=false;
+        boolean nativeCollision=false;
+        boolean entryGround=m.ground;
+        var plainAsk=new Vec3(snapSmall(v.x())+0.0,snapSmall(v.y())+0.0,snapSmall(v.z())+0.0);
+        if(fluid==LiveItemEntities.Fluid.NONE&&!pursuing&&!eating&&m.dx==0&&m.dz==0
+                &&simpleVerticalBody(m,owner,from)
+                &&m.wanderTarget==null&&m.path.isEmpty()&&m.target==null&&m.panicTicks==0){
+            world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,m.ground,true);
+            // Native climb_clamp resets fall and caps the current
+            // zero-input carry on a stock climbable before self travel.
+            // Only unblocked airborne exits into air are proved (no
+            // jump, sticking, climb step sound, ground or wing effects).
+            if(!entryGround&&m.stuck==LiveItemEntities.ResidentStuck.NONE
+                    &&Double.isFinite(m.fallDistance)&&m.fallDistance>=0){
+                double most=(double).15F;
+                var clamped=new Vec3(Math.clamp(plainAsk.x(),-most,most),Math.max(plainAsk.y(),-most),
+                        Math.clamp(plainAsk.z(),-most,most));
+                var climb=world.simpleDryClimbExit(m.pos,m.width(),m.height(),clamped);
+                if(climb!=null&&knownCarryPeer(m)&&isolatedDryCarry(m,clamped)&&owner.simpleCarryResidents(m.box(),clamped)){
+                    nativeMove=climb;plainAsk=clamped;nativeClimbExit=true;
+                }
+            }
+            if(nativeMove==null&&!entryGround&&!m.pendingLidMove&&m.stuck==LiveItemEntities.ResidentStuck.NONE
+                    &&ambientSounds!=null&&knownCarryPeer(m)&&isolatedDryCarry(m,plainAsk)&&owner.simpleCarryResidents(m.box(),plainAsk)){
+                nativeHoney=world.nativeLivingHoney(m.box(),m.pos,(float)m.width(),(float)m.height(),plainAsk,m.fallDistance,m.noGravity,false);
+                if(nativeHoney!=null){
+                    nativeMove=nativeHoney.move();
+                    nativeInside=new LiveItemEntities.DryInside(nativeMove,new LiveItemEntities.LivingFall(
+                            new calcite.game.BodyKinematics.Fall(nativeHoney.fall(),java.util.OptionalDouble.empty()),LiveItemEntities.ResidentStuck.NONE));
+                }
+            }
+            if(nativeMove==null&&plainAsk.x()==0&&plainAsk.z()==0){
+                var request=m.stuck==LiveItemEntities.ResidentStuck.NONE?plainAsk:m.stuck.scale(plainAsk);
+                if(owner.simpleCarryResidents(m.box(),request)){
+                    if(!m.ground)nativeMove=world.simpleDryVertical(m.pos,m.width(),m.height(),request.y());
+                    if(nativeMove==null)nativeFloor=world.simpleDryFloorCarry(m.pos,m.width(),m.height(),request,entryGround);
+                }
+            }else if(nativeMove==null&&m.stuck==LiveItemEntities.ResidentStuck.NONE
+                    &&isolatedDryCarry(m,plainAsk)&&owner.simpleCarryResidents(m.box(),plainAsk)){
+                if(!entryGround)nativeMove=world.simpleDryAir(m.pos,m.width(),m.height(),plainAsk);
+                if(nativeMove==null)nativeFloor=world.simpleDryFloorCarry(m.pos,m.width(),m.height(),plainAsk,entryGround);
+            }
+            if(nativeMove==null&&nativeFloor==null&&m.stuck==LiveItemEntities.ResidentStuck.NONE
+                    &&Double.isFinite(m.fallDistance)&&m.fallDistance>=0&&knownCarryPeer(m)
+                    &&isolatedDryCarry(m,plainAsk)&&owner.simpleCarryResidents(m.box(),plainAsk)){
+                nativeFloor=world.simpleDryNeutralShapeCarry(m.pos,m.width(),m.height(),plainAsk,entryGround);
+                nativeCollision=nativeFloor!=null;
+            }
+            if(nativeFloor!=null&&nativeFloor.honey()){
+                // HoneyBlock's side slide requires feet below its top,
+                // already excluded by the collision witness. The separate
+                // positive-fall honey sound/event 54 is not owned here:
+                // admit only honey landings with zero accumulated and
+                // actual downward fall, and no pending sticky multiplier.
+                var onHoney=nativeFloor.move();
+                if(m.stuck!=LiveItemEntities.ResidentStuck.NONE
+                        ||(onHoney.onGround()&&(m.fallDistance!=0.0||onHoney.position().y()<m.pos.y())))nativeFloor=null;
+            }
+            if(nativeFloor!=null)nativeMove=nativeFloor.move();
+            if(nativeMove==null&&!entryGround&&knownCarryPeer(m)){
+                boolean consuming=m.stuck!=LiveItemEntities.ResidentStuck.NONE;
+                var wanted=consuming?m.stuck.scale(plainAsk):plainAsk;
+                if(isolatedDryCarry(m,wanted)&&owner.simpleCarryResidents(m.box(),wanted)){
+                    nativeInside=world.simpleDryInside(m.box(),m.pos,(float)m.width(),(float)m.height(),wanted,m.fallDistance,consuming);
+                    if(nativeInside!=null)nativeMove=nativeInside.move();
+                }
+            }
+            if(nativeMove==null&&!entryGround&&m.stuck==LiveItemEntities.ResidentStuck.NONE
+                    &&Double.isFinite(m.fallDistance)&&m.fallDistance>=0&&knownCarryPeer(m)
+                    &&isolatedDryCarry(m,plainAsk)&&owner.simpleCarryResidents(m.box(),plainAsk)){
+                nativeMove=world.simpleDryCollision(m.pos,m.width(),m.height(),plainAsk);
+                nativeCollision=nativeMove!=null;
+            }
+            if(nativeMove!=null)ask=plainAsk;
+        }
+        boolean nativeDryCarry=nativeMove!=null;
+        // Native unstuck_move consumes the multiplier and sets delta
+        // movement to zero before collision. Use the witnessed native
+        // dry carry lane or the existing dry no-gravity lane;
+        // other legacy Java gravity/fluid travel is still incomplete.
+        boolean dryNoGravity=m.noGravity&&m.blaze==null&&fluid==LiveItemEntities.Fluid.NONE
+                &&!world.residentInWater(m.box())&&!world.residentInLava(m.box());
+        boolean unstuck=(nativeDryCarry||dryNoGravity)&&m.stuck!=LiveItemEntities.ResidentStuck.NONE;
+        if(unstuck)ask=m.stuck.scale(ask);
+        m.stuck=LiveItemEntities.ResidentStuck.NONE;
+        if(!nativeDryCarry)world.discardNativeResidentReads();
+        var moved=wetCarry!=null?wetCarry.move():nativeDryCarry?nativeMove:world.moveBody(m.pos,ask,m.width(),m.height());
+        var to=ChunkPos.containing(moved.position().x(),moved.position().z());
+        if(!world.available(to)){world.discardNativeResidentReads();m.velocity=new Vec3(0,0,0);if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);tickAnimal(m,owner,activate);finishResidentAttack(m,owner);finishAlert(m);publishBody(turn,BodyPost.BODY,from);return;}
+        if(!from.equals(to))activate.at(to);
+        if(m.look!=null)m.look.body(m.pos,moved.position(),m.yaw);
+        var next=moved.position();
+        var delta=new Vec3(next.x()-m.pos.x(),next.y()-m.pos.y(),next.z()-m.pos.z());
+        boolean lid=m.pendingLidMove;
+        var landingDelta=lid?new Vec3(m.pendingLid.x()+delta.x(),m.pendingLid.y()+delta.y(),m.pendingLid.z()+delta.z()):delta;
+        var inside=lid?world.residentLivingEffectsWithLid(m.box(),m.pos,(float)m.width(),(float)m.height(),ask,delta,
+                nativeClimbExit?0:m.fallDistance,moved.onGround()&&m.blaze==null,m.pendingLid.y()):nativeInside!=null?nativeInside.contact():
+                world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),ask,delta,
+                        nativeClimbExit?0:m.fallDistance,moved.onGround()&&m.blaze==null);
+        var fall=inside.fall();
+        boolean emissionAsked=false;
+        if(!m.movementEmissionLost){
+            boolean plainEmission=nativeDryCarry&&!nativeClimbExit&&nativeInside==null&&!nativeCollision&&!unstuck&&!lid
+                    &&knownCarryPeer(m)&&ambientSounds!=null&&world.headlessFrameAudienceFree()
+                    &&(nativeFloor==null?!moved.onGround():!nativeFloor.honey()&&nativeFloor.friction()==.6F&&nativeFloor.speed()==1F);
+            if(!plainEmission)m.movementEmissionLost=true;
+            else{
+                // Native Living.emit uses the resolved horizontal movement,
+                // not a recomputed position difference. This witness has
+                // no horizontal clipping; preserve the f32 accumulation.
+                float gone=(float)(Math.sqrt(ask.x()*ask.x()+ask.z()*ask.z())*(double).6F);
+                m.moveEmissionDistance+=gone;
+                if(moved.onGround()&&m.moveEmissionDistance>m.nextEmissionStep){
+                    var sound=neutralAdultStep(m,next);
+                    if(sound!=null&&owner.noSlimeReceivers(next)&&world.acceptNativeNeutralMovementEvents(m.uuid,moved,m.pos,
+                            (float)m.width(),(float)m.height(),ask,true,fall.landedDistance().isPresent())){
+                        emissionAsked=true;m.nextEmissionStep=(float)((int)m.moveEmissionDistance+1L);
+                        if(!m.presentation.silent())ambientSounds.accept(sound);
+                    }else m.movementEmissionLost=true;
+                }
+            }
+        }
+        boolean acceptedBodyReads=emissionAsked||nativeHoney!=null;
+        if(nativeDryCarry&&!acceptedBodyReads)acceptedBodyReads=world.acceptNativeResidentReads(moved,m.pos,(float)m.width(),(float)m.height(),ask,delta);
+        else world.discardNativeResidentReads();
+        m.fallDistance=fall.pendingDistance();
+        if(lid){m.pendingLidMove=false;m.pendingLid=new Vec3(0,0,0);}
+        if(nativeDryCarry||dryNoGravity)m.stuck=inside.stuck();
+        relocate(m,next);m.ground=moved.onGround();
+        var mv=moved.velocity();
+        if(wetCarry!=null)m.velocity=wetCarry.velocity();
+        else if(nativeDryCarry){
+            // Native Body.restitute stops carried Y on a neutral floor.
+            // Otherwise carry the unclipped snap (or unstuck_move's reset).
+            // Living.travel_in_air adds gravity *after* that restitution,
+            // then modified_friction(0.98f32, 1.0f32), promoted to f64.
+            float drag=1F-(1F-.98F)*1F;
+            // NoGravity changes gravity_now to zero, not the pre-move
+            // snap, the neutral restitution, or the f32 air drag.
+            double gravity=m.noGravity?0:.08;
+            // travel_in_air samples friction at entry, before the move.
+            // Landing from air does not apply the ground factor until the
+            // next turn; leaving the proven floor still applies it once.
+            float friction=entryGround&&nativeFloor!=null?1F-(1F-nativeFloor.friction())*1F:1F;
+            float across=friction*(1F-(1F-.91F)*1F);
+            // Body.slow_by_block acts at the resolved feet before
+            // living air drag. All four admitted unmodified adults
+            // have zero movement_efficiency, hence the stock factor.
+            double speed=nativeFloor!=null?(double)nativeFloor.speed():1.0;
+            // For the neutral airborne collision lane, the real
+            // collector already resolved Body.restitute, including
+            // the signed zero of a blocked positive component.
+            if(nativeCollision){
+                m.velocity=new Vec3((mv.x()*speed)*(double)across,
+                        (mv.y()-gravity)*(double)drag,(mv.z()*speed)*(double)across);
+            }else m.velocity=new Vec3(unstuck?0:(plainAsk.x()*speed)*(double)across,
+                    ((unstuck||moved.onGround()?0:plainAsk.y())-gravity)*(double)drag,
+                    unstuck?0:(plainAsk.z()*speed)*(double)across);
+        }else m.velocity=unstuck?new Vec3(0,0,0):new Vec3(mv.x()*.91,m.ground?0:mv.y()*.98,mv.z()*.91);
+        if(nativeHoney!=null){m.velocity=nativeHoney.velocity();finishLivingHoney(m,nativeHoney);}
+        finishLivingLanding(m,owner,fall,landingDelta,emissionAsked);
+        if(!lid)finishOrdinaryBodyRain(m,acceptedBodyReads);
+        if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);
+        else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);
+        tickAnimal(m,owner,activate);
+        finishResidentAttack(m,owner);finishAlert(m);publishBody(turn,BodyPost.GROUND_MOVED,to);
+        if(m.slime!=null&&m.pos.y()<world.minY()-64){owner.destroyedStockBody(m.uuid);remove(m);}
+    }
+    private void publishBody(PreparedMobTurn turn,BodyPost post,ChunkPos destination)throws IOException{
+        if(turn.stage!=BodyStage.BASE&&turn.stage!=BodyStage.TRAVEL)
+            throw new IllegalStateException("body completion already consumed");
+        if(post!=BodyPost.BODY)world.finishNativeHitGround();
+        turn.body.endTurn();turn.body.age++;dirty.add(turn.from);
+        if(post==BodyPost.GROUND_MOVED)dirty.add(destination);
+        turn.stage=BodyStage.SETTLED;
     }
     private boolean tickNativeLivingSlimeFloor(Mob m,ChunkPos from,LiveItemEntities owner)throws IOException{
         if(!world.headlessFrameAudienceFree()||ambientSounds==null||!simpleVerticalBody(m,owner,from)||!knownCarryPeer(m)
@@ -5227,6 +5318,12 @@ final class LiveResidentMobs {
         }
         return true;
     }
+    private record DespawnCut(boolean peaceful,boolean friendly,boolean persistent,
+                              boolean removable,int idle,double nearestSquared) {
+        NaturalMobDistance.Result check(java.util.random.RandomGenerator rng){
+            return NaturalMobDistance.check(peaceful,friendly,persistent,removable,idle,nearestSquared,()->rng.nextInt(800));
+        }
+    }
     private boolean despawn(Mob mob,int difficulty){
         // These source cases cannot change idle time or consume a draw at any distance.
         if(difficulty==0&&mob.hostile())return true;
@@ -5247,8 +5344,8 @@ final class LiveResidentMobs {
             nearest=despawnPlayers.bandDistance(mob.pos);
         }else for(var player:naturalPlayers.values())
             nearest=Math.min(nearest,distanceSquared(mob.pos,player.position()));
-        var result=NaturalMobDistance.check(difficulty==0,!mob.hostile(),persistent,removable,
-                mob.noAction,nearest,()->mob.despawnRandom.nextInt(800));
+        var followers=new DespawnCut(difficulty==0,!mob.hostile(),persistent,removable,mob.noAction,nearest);
+        var result=followers.check(mob.despawnRandom);
         if(result==NaturalMobDistance.Result.RESET_IDLE)mob.noAction=0;
         return result==NaturalMobDistance.Result.DISCARD;
     }
