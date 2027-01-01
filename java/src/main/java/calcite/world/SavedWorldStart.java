@@ -6390,20 +6390,86 @@ requireKnownSave();
         }finally{if(!retained)result.close();}
     }
 
+    /** Opaque physical result consumed once only by the actual live
+     * owner which lent its captured before/after rows. */
+    public static final class MixedEntityAccepted {
+        private calcite.runtime.LiveItemEntities.MixedEntityImages owner;
+        private final Map<ChunkPos,ItemEntityAnvil.Snapshot> saved;
+        private MixedEntityAccepted(calcite.runtime.LiveItemEntities.MixedEntityImages owner,
+                Map<ChunkPos,ItemEntityAnvil.Snapshot> saved){this.owner=owner;this.saved=saved;}
+        public Map<ChunkPos,ItemEntityAnvil.Snapshot> consume(calcite.runtime.LiveItemEntities.MixedEntityImages expected)throws IOException{
+            if(owner==null||owner!=expected)throw new IOException("foreign or reused mixed entity physical receipt");
+            owner=null;return saved;
+        }
+    }
+    private final class MixedEntityCut implements AutoCloseable{
+        final calcite.runtime.TicketedStockWorld.MultiDimension.MixedEntitySelection selection;
+        final List<calcite.runtime.LiveItemEntities.MixedEntityImages> images;
+        final List<ItemEntityAnvil.PreparedMixed> prepared=new ArrayList<>(3);
+        boolean begun,finished;
+        MixedEntityCut(calcite.runtime.TicketedStockWorld.MultiDimension.MixedEntitySelection selection){
+            this.selection=selection;images=selection.images();
+        }
+        boolean begin(){
+            if(!selection.current(SavedWorldStart.this))return false;
+            for(var image:images)if(!image.begin()){for(var earlier:images)earlier.refuse(null);return false;}
+            begun=true;return true;
+        }
+        void publish(List<StockWorldRescue.OrdinaryEntityReceipt> receipts)throws IOException{
+            if(!begun||finished||receipts.size()!=prepared.size())throw new IOException("mixed entity receipts changed");
+            for(int i=0;i<prepared.size();i++){
+                var stage=prepared.get(i);var image=images.get(i);
+                var result=stage.publish(receipts.get(i),()->{if(stockEntityCheckpointWriteWitness!=null)stockEntityCheckpointWriteWitness.run();});
+                image.accept(new MixedEntityAccepted(image,stage.accept(result)));
+            }
+            finished=true;
+        }
+        void refuse(Throwable failure){if(begun&&!finished){for(var image:images)image.refuse(failure);finished=true;}}
+        @Override public void close()throws IOException{
+            IOException failure=null;
+            for(var stage:prepared)try{stage.close();}catch(IOException next){if(failure==null)failure=next;else failure.addSuppressed(next);}
+            if(failure!=null)throw failure;
+        }
+    }
+    private MixedEntityCut captureMixedEntity(calcite.runtime.TicketedStockWorld.MultiDimension.MixedEntitySelection selection)throws IOException{
+        if(selection==null||!selection.current(this)||selection.images().size()>3)return null;
+        var selected=selection.images();
+        var cut=new MixedEntityCut(selection);boolean retained=false;int count=0;long bytes=0;
+        long timestamp=Clock.systemUTC().instant().getEpochSecond();
+        if(timestamp<0||timestamp>0xffff_ffffL)throw new IOException("invalid mixed entity timestamp");
+        var dimensions=new HashSet<String>();
+        try{
+            for(var image:selected){
+                var dim=image.dimension();var store=stockEntityStores.get(dim);
+                if(!Set.of(OVERWORLD,END,NETHER).contains(dim)||!dimensions.add(dim)||
+                        !stockStorageOpened.contains(dim)||store==null||!image.owns(store)||!image.current()||
+                        (count+=image.before().size())>16)return null;
+                final ItemEntityAnvil.PreparedMixed ready;
+                try{ready=store.prepareMixed(store.capture(image.before(),image.after(),(int)timestamp),root);}
+                catch(IOException refused){return null;}
+                if(ready==null)return null;cut.prepared.add(ready);
+                if((bytes+=ready.heldBytes())>(16L<<20))return null;
+            }
+            retained=true;return cut;
+        }finally{if(!retained)cut.close();}
+    }
+
     /** A synchronous tick-owner handoff: only the named ordinary peer-free
      * stock level plus the complete current set of selected ancillary rows.
      * Other deferred families and unnamed metadata bases keep the old path. */
     public synchronized boolean checkpointOrdinaryLevelAndAncillary(StockClockSave clock,long gameTime,
             WorldClockBanks clocks,long lastPlayed,PlayJoinPackets.Difficulty difficulty,SavedWorldWeather.Banks weather,
             Map<String,PreparedWorldBorder.Settings> borders,StockFunctionSchedule schedule,
-            StockRandomSequenceSave sequences,StockStopwatchSave watches,long now)throws IOException{
+            StockRandomSequenceSave sequences,StockStopwatchSave watches,long now,
+            calcite.runtime.TicketedStockWorld.MultiDimension.MixedEntitySelection selectedEntities)throws IOException{
         if(clock!=stockClockSave||!ordinaryAncillaryReadyScope(schedule,sequences,watches)||!clock.levelRetryEnabled
                 ||!ordinaryMixedMapsIdle()||mixedPoiPublishing||stockRegionInbox.diagnostic().total()!=0||
                 !rescue.ordinaryOwedFamilies().isEmpty())return false;
         var pois=captureMixedPoi();if(pois==null)return false;
-        try(pois){
+        try(pois;var entities=captureMixedEntity(selectedEntities)){
+            if(entities==null)return false;
             var fixed=captureFixedMixed();if(fixed==null)return false;
-            var ancillary=captureOrdinaryAncillaryReady(schedule,sequences,watches,fixed.rows.isEmpty()&&pois.cuts.isEmpty()?2:0);
+            var ancillary=captureOrdinaryAncillaryReady(schedule,sequences,watches,fixed.rows.isEmpty()&&pois.cuts.isEmpty()&&entities.prepared.isEmpty()?2:0);
             if(ancillary==null)return false;
             clock.requireStage(clocks,weather,borders,false);
             var metadata=clock.captureMetadata(gameTime,clocks,lastPlayed,difficulty,weather,borders,false);
@@ -6415,12 +6481,13 @@ requireKnownSave();
                 fixed.prepare();
                 var images=plan.journalImages();var fixedStages=fixed.stages();
                 var poiReady=pois.ready();
-                var receiptBox=new ArrayList<StockWorldRescue.OrdinarySpatialReceipt>();
+                var receiptBox=new StockWorldRescue.OrdinaryMixedReceipts[1];
                 plan.seal(ignored->{
                     if(!pois.current())return; // original owner selection changed before append
-                    var receipts=rescue.ordinaryMixedImages(images,ready.rows,fixedStages,poiReady,metadata.savedTick,
-                            ()->publication.part=SaveWriteUncertain.Part.WORLD_TIME);
-                    if(receipts!=null)receiptBox.addAll(receipts);
+                    receiptBox[0]=rescue.ordinaryMixedImages(images,ready.rows,fixedStages,poiReady,entities.prepared,metadata.savedTick,()->{
+                        if(!entities.begin())return false;
+                        publication.part=SaveWriteUncertain.Part.WORLD_TIME;return true;
+                    });
                 });
                 if(publication.part==null)return false; // no complete frame admitted; original scalar route
                 var snapshot=metadata.snapshot;
@@ -6430,9 +6497,14 @@ requireKnownSave();
                 try(receipt){
                     // The level receipt remains in flight (journal cannot
                     // retire) until every already-handed POI region is forced.
-                    try{publication.part=SaveWriteUncertain.Part.POI;pois.publish(receiptBox);}
+                    try{publication.part=SaveWriteUncertain.Part.POI;pois.publish(receiptBox[0].pois());}
                     catch(IOException|RuntimeException failure){
                         var uncertain=new SaveWriteUncertain(SaveWriteUncertain.Part.POI,failure);
+                        uncertainSave=uncertain;throw uncertain;
+                    }
+                    try{publication.part=SaveWriteUncertain.Part.ENTITIES;entities.publish(receiptBox[0].entities());}
+                    catch(IOException|RuntimeException failure){
+                        var uncertain=new SaveWriteUncertain(SaveWriteUncertain.Part.ENTITIES,failure);
                         uncertainSave=uncertain;throw uncertain;
                     }
                     publication.part=SaveWriteUncertain.Part.WORLD_TIME;receipt.publish();
@@ -6443,9 +6515,14 @@ requireKnownSave();
                 fixed.publish(publication,now);
                 return true;
             }catch(IOException|RuntimeException failure){
+                entities.refuse(publication.part==null?null:failure);
                 if(publication.part==null)throw failure;
                 if(uncertainSave!=null)throw uncertainSave;
                 var uncertain=new SaveWriteUncertain(publication.part,failure);uncertainSave=uncertain;throw uncertain;
+            }catch(Error fatal){
+                entities.refuse(publication.part==null?null:fatal);
+                if(publication.part!=null&&uncertainSave==null)uncertainSave=new SaveWriteUncertain(publication.part,fatal);
+                throw fatal;
             }
         }
     }

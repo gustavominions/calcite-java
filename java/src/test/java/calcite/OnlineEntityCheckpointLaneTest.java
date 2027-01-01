@@ -29,7 +29,7 @@ public final class OnlineEntityCheckpointLaneTest {
     static CompoundTag body(Path world,ChunkPos at)throws IOException{return EntityChunkData.readCurrent(at,
             OnlineFirstLevelSidecarReadTest.decode(physical(world,at))).entities().getFirst();}
     static int age(Path world,ChunkPos at)throws IOException{return ((ShortTag)body(world,at).children().get("Age")).value();}
-    static int[] ages(Path world)throws IOException{return new int[]{age(world,A),age(world,B)};}
+    public static int[] ages(Path world)throws IOException{return new int[]{age(world,A),age(world,B)};}
     static void equalAges(Path root,int[] first,int extra)throws IOException{
         check(age(root,A)==first[0]+extra&&age(root,B)==first[1]+extra,"physical ages "+Arrays.toString(ages(root))+" expected "+Arrays.toString(first)+" + "+extra);
     }
@@ -37,7 +37,7 @@ public final class OnlineEntityCheckpointLaneTest {
         var data=LevelDatFile.readCurrent(world);
         check(data.time()==time&&data.difficulty().name().equalsIgnoreCase(difficulty.name()),"physical metadata "+data.time()+" "+data.difficulty());
     }
-    static void fixture(Path root,Path assets)throws Exception{
+    public static void fixture(Path root,Path assets)throws Exception{
         StockWorldInitializer.createFlat(root,assets,42);
         var realm=root.resolve("dimensions/minecraft/overworld");
         var region=Files.createDirectories(realm.resolve("region"));
@@ -53,12 +53,18 @@ public final class OnlineEntityCheckpointLaneTest {
         var tickets=Files.createDirectories(realm.resolve("data/minecraft")).resolve("chunk_tickets.dat");
         Files.write(tickets,AnvilCompression.GZIP.compress(OnlineFirstLevelSidecarReadTest.encode(new CompoundTag(Map.of("DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),"data",ticketData)))));
     }
-    static PreparedCohortService.TicketedWorld open(SavedWorldStart save,ExecutorService lane,Path assets,
+    public static PreparedCohortService.TicketedWorld open(SavedWorldStart save,ExecutorService lane,Path assets,
             PinnedVanillaRegistrySnapshot registry,boolean candidate)throws Exception{
+        return open(save,lane,assets,registry,candidate,()->{});
+    }
+    @FunctionalInterface public interface BeforeTurns {void run()throws IOException;}
+    public static PreparedCohortService.TicketedWorld open(SavedWorldStart save,ExecutorService lane,Path assets,
+            PinnedVanillaRegistrySnapshot registry,boolean candidate,BeforeTurns beforeTurns)throws Exception{
         save.enableTicketedBootstrap();
         var factory=new OnlineWorldFactory(assets,registry,new LiveBlockPublications(),(d,e)->{},new TickRate()::runs,true);
         factory.ordinaryEntityCheckpoints(candidate);
         var owner=factory.open(save,lane);
+        beforeTurns.run();
         owner.bindFunctionRunner(ignored->{});
         owner.bindEntityIds(StockEntityCheckpointCohortIds.create(),1);
         owner.stockGameRules().set("random_tick_speed",0);owner.stockGameRules().set("spawn_mobs",0);
@@ -69,7 +75,7 @@ public final class OnlineEntityCheckpointLaneTest {
         for(int i=0;i<6;i++)step(owner);
         owner.checkpointLocalWorld();return owner;
     }
-    static void step(PreparedCohortService.TicketedWorld owner)throws IOException{
+    public static void step(PreparedCohortService.TicketedWorld owner)throws IOException{
         owner.handedMillis(1000+owner.gameTime()*50);owner.settleBeforeGlobalPhase();owner.tick();
     }
     static void drain(ExecutorService lane)throws Exception{lane.submit(()->{}).get(10,TimeUnit.SECONDS);}

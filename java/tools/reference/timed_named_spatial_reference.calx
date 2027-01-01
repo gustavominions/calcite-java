@@ -1,0 +1,44 @@
+/// Native CAL-3267 actual two-log recover against the Java disposable source.
+module test.timed_named_spatial_reference
+import std.env.{args}
+import std.fs.{read,list}
+import std.path.{join}
+import storage.rescue.{Recovery,recover}
+import storage.regions.{RegionStorage}
+import storage.world.{WorldFolder}
+import server.log.{Entry}
+import world.pos.{ChunkPos}
+fn at(x:i32)->ChunkPos{return ChunkPos{x:x,z:10}}
+pub fn main(){
+    assert(args().len()==1,"expected Java private witness")
+    let root=args()[0].copy()
+    let dir=join(root.copy(),"world")
+    let logs=join(root.copy(),"rescue")
+    let expected=join(root.copy(),"expected")
+    let saver=read(join(logs.copy(),"journal-1.bin"))!
+    let entities=read(join(logs.copy(),"entities-minecraft_overworld-1.bin"))!
+    var lines=List<Entry>()
+    let owner=WorldFolder.open(root.copy(),String("world"),mut lines)!
+    let Recovery.Done(done)=recover(logs.copy(),dir.copy(),String("world"),String("2027-01-01_12-00-00"),none,mut lines) else panic("native mixed cut failed: {lines}")
+    assert(done.levels==1 and done.chunks==2 and done.entities==1,"native applied counts differ")
+    assert(read(join(dir.copy(),"level.dat"))! ==read(join(expected.copy(),"level.dat"))!,"level differs")
+    assert(read(join(dir.copy(),"level.dat_old"))! ==read(join(expected.copy(),"level.dat_old"))!,"previous level differs")
+    var total:usize=0
+    let groups:List<(str,List<i32>)>=[("region",[10,11,12,40]),("entities",[41,42])]
+    for (folder,xs) in groups {
+        var st=RegionStorage.new(join(dir.copy(),"dimensions/minecraft/overworld/{folder}"),false)
+        for x in xs {
+            let got=st.read_stored(at(x),mut lines)! ?? panic("native selected slot absent")
+            let want=read(join(expected.copy(),"{folder}-{x}-10"))!
+            assert(got.sectors[..want.len()]==want,"raw region/sidecar differs {folder}/{x}")
+            total+=want.len()
+        }
+        st.close()!
+    }
+    let archives=list(logs.copy())!
+    assert(archives.len()==1,"original oversized-containing journals not archived")
+    let archive=join(logs.copy(),archives[0].copy())
+    assert(read(join(archive.copy(),"journal-1.bin"))! ==saver and read(join(archive.copy(),"entities-minecraft_overworld-1.bin"))! ==entities,"original journals changed")
+    owner.close(mut lines)
+    println("native named timed recovery: 1 level, 2 terrain, 1 entity publication, 6 physical raw slots / {total} bytes, both exact original journals")
+}

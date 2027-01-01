@@ -3064,12 +3064,48 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         public boolean ordinaryMixedMetadataIdle()throws IOException{
             check();
             if(!emptyPregenRoster()||!managed.isEmpty()||pregen!=null&&pregen.pending()||
-                    queuedEntityWorld!=null||!queuedTerrainWorlds.isEmpty()||hasOrdinaryEntityCheckpointWork()||
+                    queuedEntityWorld!=null||!queuedTerrainWorlds.isEmpty()||
                     !save.ordinaryMixedMapsIdle())return false;
             for(var world:dimensions.values())
                 if(world.portalSave!=null&&world.portalSave.pending(world.level.portalTicketTimers())||
                         world.simulation.periodicTerrainWork(timeline.gameTime))return false;
             return true;
+        }
+
+        /** Complete selected live ordinary entity sources or no mixed
+         * admission. A busy late callback/transfer stays on the old path. */
+        public static final class MixedEntitySelection{
+            private final MultiDimension owner;
+            private final List<LiveItemEntities.MixedEntityImages> selected;
+            private MixedEntitySelection(MultiDimension owner,List<LiveItemEntities.MixedEntityImages> selected){this.owner=owner;this.selected=List.copyOf(selected);}
+            public List<LiveItemEntities.MixedEntityImages> images(){return selected;}
+            public boolean current(SavedWorldStart save){
+                owner.check();if(owner.save!=save||!owner.emptyPregenRoster()||!owner.managed.isEmpty()||
+                        owner.pregen!=null&&owner.pregen.pending()||owner.queuedEntityWorld!=null)return false;
+                for(var image:selected)if(!image.current())return false;
+                for(var world:owner.dimensions.values())if(world.items!=null){
+                    if(!world.items.mixedEntityAvailable())return false;
+                    if(world.items.hasEntityCheckpointWork()&&(world.privateManagedItems!=null||world.itemSave!=save||
+                            selected.stream().noneMatch(image->image.dimension().equals(world.spec.dimension()))))return false;
+                }
+                return true;
+            }
+        }
+        public MixedEntitySelection captureOrdinaryMixedEntities()throws IOException{
+            check();var selected=new ArrayList<LiveItemEntities.MixedEntityImages>();int rows=0;
+            for(var dim:List.of("minecraft:overworld","minecraft:the_end","minecraft:the_nether")){
+                var world=dimensions.get(dim);
+                if(world==null||world.items==null)continue;
+                if(!world.items.mixedEntityAvailable())return null;
+                if(!world.items.hasEntityCheckpointWork())continue;
+                if(world.privateManagedItems!=null||world.itemSave!=save)return null;
+                var cut=world.items.captureMixedEntity(dim);
+                if(cut==null||(rows+=cut.before().size())>16)return null;
+                selected.add(cut);
+            }
+            for(var world:dimensions.values())if(world.items!=null&&!List.of("minecraft:overworld","minecraft:the_end","minecraft:the_nether").contains(world.spec.dimension())
+                    &&world.items.hasEntityCheckpointWork())return null;
+            return new MixedEntitySelection(this,selected);
         }
 
         private TicketedStockWorld queuedEntityWorld;

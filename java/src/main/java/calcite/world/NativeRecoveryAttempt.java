@@ -452,6 +452,8 @@ final class NativeRecoveryAttempt {
         if(selection!=null&&plan.timedHasOmitted())
             verifyTimedTerrainBeforeImages(world,replaced,plan,timedFamily(selection.fileDigests(),TimedFamily.TERRAIN),selection,true);
         if(selection!=null&&plan.timedRetainedObservation())verifyRetainedObservationBeforeImages(world,replaced,plan,selection,true);
+        if(selection!=null&&plan.timedNamedSpatialLevel())verifyTimedFileBeforeImages(world,replaced,Map.of(
+                RescueJournalPlan.CLOCK_LEVEL,selection.fileDigests().get(RescueJournalPlan.CLOCK_LEVEL)));
         if(entityOriginals!=null)verifyOversizedEntityBeforeImages(world,replaced,plan,entityOriginals,true);
         if(selection!=null&&(selection.backupPlayers()||plan.timedExactFileCohort()))TimedPlayerBackupRecovery.verifyArchive(world,replaced,plan,selection,true);
         // Move the exact logs into the attempt before archiving it. A cut during these
@@ -649,9 +651,10 @@ final class NativeRecoveryAttempt {
                             throw new IOException("native timed omitted-only current/kept slot/header differs: "+slot);
                         continue;
                     }
-                    if(prior!=null&&!original.equals(timedTerrainDigest(prior,at)))
+                    boolean namedEntity=plan.timedNamedSpatialLevel()&&key.folder().endsWith("/entities");
+                    if(prior!=null&&!original.equals(timedSpatialDigest(prior,at,namedEntity)))
                         throw new IOException("native timed written-past terrain before-image differs: "+slot);
-                    if(!original.equals(timedTerrainDigest(region,at))&&prior==null)
+                    if(!original.equals(timedSpatialDigest(region,at,namedEntity))&&prior==null)
                         throw new IOException("native timed written-past terrain before-image missing: "+slot);
                     if(plan.timedOversized()&&plan.oversizedTerrain().contains(slot)&&selection.older().contains(slot)){
                         var first=prior==null?region:prior;
@@ -669,6 +672,14 @@ final class NativeRecoveryAttempt {
         var raw=region.readJournalRecord(at).orElseThrow(()->new IOException("native timed omitted-only terrain missing: "+at));
         RescueJournalPlan.validateRetainedTerrain(at,raw);
         return RescueJournalPlan.omittedOnlyTerrainDigest(region.timestamp(at),raw);
+    }
+
+    private static String timedSpatialDigest(AnvilRegionFile region,ChunkPos at,boolean namedEntity)throws IOException{
+        if(!namedEntity)return timedTerrainDigest(region,at);
+        if(region.isExternal(at))throw new IOException("native timed named entity is external: "+at);
+        var raw=region.readJournalRecord(at).orElseThrow(()->new IOException("native timed named entity is missing: "+at));
+        RescueJournalPlan.oversizedEntityIdentity(at,raw);
+        return RescueJournalPlan.mixedOversizedTerrainDigest(region.timestamp(at),raw);
     }
 
     private static String timedTerrainDigest(AnvilRegionFile region,ChunkPos at)throws IOException{

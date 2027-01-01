@@ -617,6 +617,122 @@ public final class ItemEntityAnvil {
         return new EntitySaveReceipt(cut,issuedGeneration,journalReceipt);
     }
 
+    /** Existing inline coalescible ordinary source, lent to the named
+     * mixed coordinator. No new MCA, external sidecar or new entity kind.
+     * The original CAS and packed cut are checked on held descriptors. */
+    final class PreparedMixed implements AutoCloseable {
+        private final EntitySaveCut cut;
+        private final List<StockPoiPeriodicCut.Identity> parents;
+        private final Map<Region,List<Map.Entry<ChunkPos,Publication>>> groups;
+        private final LinkedHashMap<Region,AnvilRegionFile> files=new LinkedHashMap<>();
+        private final Map<Region,StockPoiPeriodicCut.Identity> identities=new LinkedHashMap<>();
+        private final Map<ChunkPos,byte[]> before=new LinkedHashMap<>();
+        private boolean used,closed;
+        private long heldBytes;
+        long heldBytes(){return heldBytes;}
+        private PreparedMixed(EntitySaveCut cut,List<StockPoiPeriodicCut.Identity> parents,
+                Map<Region,List<Map.Entry<ChunkPos,Publication>>> groups){
+            this.cut=cut;this.parents=parents;this.groups=groups;
+        }
+        private void verifyParents()throws IOException{for(var parent:parents)parent.verify();}
+        private void verifySources()throws IOException{
+            verifyParents();
+            for(var group:groups.entrySet()){
+                var key=group.getKey();var file=files.get(key);identities.get(key).verify();
+                if(!file.diagnostics().isEmpty())throw new IOException("unsafe mixed entity region");
+                for(var row:group.getValue()){
+                    var at=row.getKey();var edit=row.getValue();
+                    if(file.isExternal(at)||!Files.notExists(directory.resolve(at.externalFilename()),LinkOption.NOFOLLOW_LINKS)||
+                            !Arrays.equals(file.read(at).orElse(null),before.get(at)))
+                        throw new IOException("mixed entity source changed "+at);
+                    if(edit.clear()!=null){
+                        file.checkReplacePreflight(at);
+                        if(!edit.clear().matches(clearWitness(file,at)))throw new IOException("mixed entity clear source changed");
+                    }else file.checkEncodedReplacePreflight(at,edit.payload().length,AnvilCompression.DEFLATE);
+                }
+            }
+        }
+        StockWorldRescue.OrdinaryEntityIntent ready()throws IOException{
+            synchronized(ItemEntityAnvil.this){
+                if(used||closed||cut.issued||cut.generation!=generation)throw new IOException("stale mixed entity cut");
+                verifySources();return cut.journalIntent;
+            }
+        }
+        java.util.Set<Object> identities(){return identities.values().stream().map(StockPoiPeriodicCut.Identity::key).collect(java.util.stream.Collectors.toUnmodifiableSet());}
+        EntitySaveReceipt publish(StockWorldRescue.OrdinaryEntityReceipt journalReceipt,Runnable beginWrite)throws IOException{
+            synchronized(ItemEntityAnvil.this){
+                if(journalReceipt==null||!journalReceipt.matches(ready()))throw new IOException("foreign mixed entity journal receipt");
+                used=true;cut.issued=true;long issuedGeneration=++generation;writeStarted=true;
+                beginWrite.run();verifySources();
+                for(var group:groups.entrySet()){
+                    var key=group.getKey();var file=files.get(key);
+                    observe(FencePhase.JOURNALED,key,file);verifySourcesFor(key);
+                    publishRegion(file,group.getValue(),cut.timestamp);
+                    observe(FencePhase.WRITTEN,key,file);file.force();
+                    observe(FencePhase.SYNCED,key,file);
+                    for(var row:group.getValue()){
+                        var at=row.getKey();var payload=row.getValue().payload();
+                        var exact=payload==null?null:java.nio.ByteBuffer.allocate(5+payload.length).putInt(payload.length+1).put((byte)2).put(payload).array();
+                        if(!Arrays.equals(exact,file.readJournalRecord(at).orElse(null)))throw new IOException("mixed entity physical result differs "+at);
+                    }
+                    identities.get(key).verify();verifyParents();
+                }
+                close();verifyParents();for(var identity:identities.values())identity.verify();
+                return new EntitySaveReceipt(cut,issuedGeneration,journalReceipt);
+            }
+        }
+        // Earlier regions have already physically advanced. Check only
+        // this still-held original before-image before its own write.
+        private void verifySourcesFor(Region key)throws IOException{
+            verifyParents();identities.get(key).verify();
+            var file=files.get(key);
+            for(var row:groups.get(key)){
+                var at=row.getKey();
+                if(file.isExternal(at)||!Files.notExists(directory.resolve(at.externalFilename()),LinkOption.NOFOLLOW_LINKS)||
+                        !Arrays.equals(file.read(at).orElse(null),before.get(at)))
+                    throw new IOException("mixed entity region changed "+at);
+                if(row.getValue().clear()!=null&&!row.getValue().clear().matches(clearWitness(file,at)))
+                    throw new IOException("mixed entity clear source changed");
+            }
+        }
+        Map<ChunkPos,Snapshot> accept(EntitySaveReceipt receipt)throws IOException{return receipt.accept(cut);}
+        @Override public void close()throws IOException{
+            if(closed)return;closed=true;IOException failure=null;
+            for(var file:files.values())try{file.close();}catch(IOException next){if(failure==null)failure=next;else failure.addSuppressed(next);}
+            if(failure!=null)throw failure;
+        }
+    }
+    synchronized PreparedMixed prepareMixed(EntitySaveCut cut,Path root)throws IOException{
+        if(!coalescedOrdinarySync||cut.owner!=this||cut.issued||cut.generation!=generation||
+                cut.journal!=journal||cut.journalIntent==null||cut.edits.isEmpty()||
+                !cut.edits.keySet().equals(cut.before.keySet())||cut.edits.size()>16)return null;
+        var parents=StockPoiPeriodicCut.parents(root,directory);if(parents==null)return null;
+        var groups=new LinkedHashMap<Region,List<Map.Entry<ChunkPos,Publication>>>();
+        for(var row:cut.edits.entrySet())groups.computeIfAbsent(new Region(row.getKey().regionX(),row.getKey().regionZ()),
+                ignored->new ArrayList<>()).add(row);
+        for(var group:groups.entrySet())if(!coalescible(group.getKey(),group.getValue(),cut.before,cut.after))return null;
+        var ready=new PreparedMixed(cut,parents,groups);boolean retained=false;long bytes=0;
+        var fileKeys=new HashSet<Object>();
+        try{
+            for(var group:groups.entrySet()){
+                var key=group.getKey();
+                var path=directory.resolve(new ChunkPos(key.x<<5,key.z<<5).regionFilename());
+                var identity=StockPoiPeriodicCut.Identity.capture(path,false);
+                if(identity==null||!fileKeys.add(identity.key()))return null;
+                var file=AnvilRegionFile.openExistingInlineDeferred(directory,key.x,key.z);
+                ready.files.put(key,file);ready.identities.put(key,identity);
+                for(var row:group.getValue()){
+                    var at=row.getKey();var raw=file.read(at).orElse(null);
+                    if(raw==null||!cut.before.get(at).digest().orElse("").equals(SavedWorldWritePlan.digest(raw)))return null;
+                    var packed=row.getValue().payload();
+                    if((bytes+=raw.length+(packed==null?0:2L*packed.length+5))>(16L<<20))return null;
+                    ready.before.put(at,raw);
+                }
+            }
+            ready.heldBytes=bytes;ready.ready();retained=true;return ready;
+        }finally{if(!retained)ready.close();}
+    }
+
     private boolean coalescible(Region key,List<Map.Entry<ChunkPos,Publication>> edits,Map<ChunkPos,Snapshot> before,Map<ChunkPos,Snapshot> after)throws IOException{
         if(edits.isEmpty()||edits.size()>16)return false;
         long held=0;var identities=new HashSet<IntArrayTag>();

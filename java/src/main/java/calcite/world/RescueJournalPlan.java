@@ -98,6 +98,11 @@ final class RescueJournalPlan {
         boolean timedRetainedPlayers(){return timedHasOmitted()&&!files.isEmpty()
                 &&files.stream().allMatch(row->PLAYER.matcher(row.key()).matches());}
         boolean timedRetainedObservation(){return timedRetainedCommand()||timedRetainedPlayers();}
+        /** Same complete timed owner across its one canonical saver and
+         * one ordinary entity-thread log. No provider or unrelated mark. */
+        boolean timedNamedSpatialLevel(){return timedWitness!=null&&!oversizedTerrain.isEmpty()
+                &&files.size()==1&&files.getFirst().key().equals(CLOCK_LEVEL)
+                &&regions.stream().anyMatch(RegionWrites::entities)&&timedPlayerBaseLevel!=null;}
         boolean timedTerrainWitness(){return mixedTimed()||timedOversized();}
         boolean unmarkedOversizedEntity(){return !oversizedEntityKeys.isEmpty();}
         Set<String> oversizedEntityWitnessKeys(){
@@ -208,6 +213,25 @@ final class RescueJournalPlan {
             int prefix = a.prefix.compareTo(b.prefix);
             return prefix == 0 ? Long.compareUnsigned(a.number,b.number) : prefix;
         });
+        // Native CAL-3267 written_past uses one saver and the dimension's
+        // ordinary entity thread with the SAME ID/base/mark. Keep wholly
+        // independent marks and unrelated writer histories outside this cut.
+        String namedEntityFolder=null;
+        if(logs.size()==2&&!logs.getFirst().saver()&&logs.getLast().saver()){
+            var first=logs.getFirst();var last=logs.getLast();
+            var a=RescueJournalFrames.read(first.bytes);var b=RescueJournalFrames.read(last.bytes);
+            if(a.problem()==null&&b.problem()==null&&a.torn()==0&&b.torn()==0
+                    &&a.header()!=null&&b.header()!=null&&!a.batches().isEmpty()&&!b.batches().isEmpty()
+                    &&a.header().id().equals(b.header().id())&&a.header().levelHash().matches("[0-9a-f]{64}")
+                    &&a.header().levelHash().equals(b.header().levelHash())
+                    &&a.header().levelTime().isEmpty()&&b.header().levelTime().isEmpty()){
+                String mark=nativePastMarks.get(a.header().id());
+                if(mark!=null&&!mark.endsWith("-all"))for(String dim:List.of("overworld","the_nether","the_end"))
+                    if(first.prefix.equals("entities-minecraft_"+dim))namedEntityFolder="dimensions/minecraft/"+dim+"/entities";
+            }
+        }
+        final String namedFolder=namedEntityFolder;
+        boolean namedTimed=namedFolder!=null;
         var known = new HashSet<String>();
         var saverKnown = new HashSet<String>();
         var latest = new LinkedHashMap<String,Seen>();
@@ -238,7 +262,7 @@ final class RescueJournalPlan {
             if(mark!=null){
                 // Bounded native marks: one complete ordinary saver, known ID.
                 // Mixed histories and unsupported records cannot enter this slice.
-                if(logs.size()!=1||!log.saver()||!header.id().matches("[0-9a-f]{1,64}")||
+                if((!namedTimed&&(logs.size()!=1||!log.saver()))||!header.id().matches("[0-9a-f]{1,64}")||
                         !mark.startsWith("rescue-past-"+header.id()+"-")||read.torn()!=0||read.batches().isEmpty())
                     throw unsupportedMark(log.name,mark);
                 if(mark.equals("rescue-past-"+header.id()+"-all"))allPastMark=mark;
@@ -261,7 +285,10 @@ final class RescueJournalPlan {
                     // metadata batch, with level first and both bank rows.
                     var keys=batch.records().stream().map(RescueJournalFrames.Record::key)
                             .collect(java.util.stream.Collectors.toSet());
-                    if(batch.records().size()==1&&keys.equals(Set.of(CLOCK_LEVEL)))timedSoloLevel=true;
+                    if(namedTimed&&log.saver()&&batch.records().stream().filter(row->row.key().equals(CLOCK_LEVEL)).count()==1
+                            &&batch.records().stream().allMatch(row->row.tick()==batch.tick()
+                                &&(row.key().equals(CLOCK_LEVEL)||row.key().startsWith(namedFolder.substring(0,namedFolder.length()-8)+"region/c."))))timedSoloLevel=true;
+                    else if(batch.records().size()==1&&keys.equals(Set.of(CLOCK_LEVEL)))timedSoloLevel=true;
                     else if(batch.records().size()==3&&batch.records().getFirst().key().equals(CLOCK_LEVEL)
                             &&keys.equals(CLOCK_RULES)&&batch.records().stream().allMatch(row->row.tick()==batch.tick()))timedClockRules=true;
                     else if(batch.records().size()==2&&batch.records().getFirst().key().equals(CLOCK_LEVEL)
@@ -276,6 +303,9 @@ final class RescueJournalPlan {
                         if (record.kind() != FILE_RECORD) throw new IOException("non-file record past the header");
                         Target target = target(key);
                         byte[] payload = record.payload();
+                        if(namedTimed&&(!log.saver()?(target.kind!=Kind.ENTITIES||!namedFolder.equals(target.folder)):
+                                !(target.kind==Kind.LEVEL||target.kind==Kind.TERRAIN&&target.folder.equals(namedFolder.substring(0,namedFolder.length()-8)+"region"))))
+                            throw new IOException("native timed named source contains a foreign record");
                         if(mark!=null){
                             // Timed stock families have distinct exact
                             // validators: inline terrain, UUID primaries and
@@ -288,7 +318,9 @@ final class RescueJournalPlan {
                             boolean player=timedPastMark!=null&&target.kind==Kind.PLAYER;
                             boolean saved=timedPastMark!=null&&target.kind==Kind.SAVED&&timedSavedKind(key)!=null;
                             boolean clockLevel=timedPastMark!=null&&target.kind==Kind.LEVEL&&key.equals(CLOCK_LEVEL);
-                            if(payload.length==0||(!terrain&&!player&&!saved&&!clockLevel))throw unsupportedMark(log.name,mark);
+                            boolean ordinaryEntity=namedTimed&&!log.saver()&&target.kind==Kind.ENTITIES&&payload.length<=255L*AnvilRegionFile.SECTOR_BYTES;
+                            if(payload.length==0||(!terrain&&!player&&!saved&&!clockLevel&&!ordinaryEntity))throw unsupportedMark(log.name,mark);
+                            if(ordinaryEntity)oversizedEntityIdentity(target.position,payload);
                         }
                         try { validate(target,payload,mark!=null&&timedPastMark!=null?timedSavedKind(key):null); }
                         catch(AnvilCompression.SizeLimit quota){
@@ -390,6 +422,27 @@ final class RescueJournalPlan {
             }
             if(entityRegions.size()>16)throw new IOException("native oversized entity fallback exceeds bounded existing region scope");
         }
+        if(namedTimed){
+            var ids=new HashSet<Tag>();
+            var physicalRegions=new HashSet<String>();
+            for(var row:latest.values())if(row.target.position!=null){
+                var at=row.target.position;physicalRegions.add(row.target.folder+"/"+at.regionFilename());
+            }
+            for(String key:timedOversizedOnlySeen){var slot=target(key);physicalRegions.add(slot.folder+"/"+slot.position.regionFilename());}
+            long count=latest.values().stream().filter(row->row.target.kind==Kind.ENTITIES).count();
+            if(!timedSoloLevel||timedOtherPair||timedClockRules||ambiguousSoloLevel
+                    ||timedClockBackupDigest==null||!timedClockBackupDigest.equals(timedPlayerBaseLevel)
+                    ||!latest.containsKey(CLOCK_LEVEL)||count==0||count>64||latest.size()+timedOversizedOnlySeen.size()>128||physicalRegions.size()>16
+                    ||timedOversizedSeen.isEmpty()||timedOversizedOnlySeen.isEmpty()
+                    ||!latest.keySet().containsAll(oversized.keySet().stream().filter(key->!timedOversizedOnlySeen.contains(key)).toList()))
+                throw unsupportedMark(previous.name,timedPastMark);
+            for(var row:latest.values())if(row.target.kind==Kind.ENTITIES&&
+                    !ids.add(oversizedEntityIdentity(row.target.position,row.payload()).children().get("UUID")))
+                throw new IOException("native timed named source duplicates stock item UUID");
+            // The existing physical level is the exact saver header or its
+            // same-world selected replacement. No backup inference.
+            timedClockBackupDigest=null;
+        }
         boolean omittedOnly=timedPastMark!=null&&!timedOversizedOnlySeen.isEmpty()&&latest.isEmpty()
                 &&timedOversizedOnlySeen.equals(oversized.keySet());
         if(timedPastMark!=null&&!timedOversizedSeen.isEmpty()){
@@ -397,14 +450,16 @@ final class RescueJournalPlan {
             boolean omittedMixed=!timedOversizedOnlySeen.isEmpty()&&!fallback.isEmpty()
                     &&java.util.Collections.disjoint(timedOversizedOnlySeen,latest.keySet())
                     &&latest.keySet().containsAll(fallback)
-                    &&ordinaryTimedOversizedMix(latest);
+                    &&(namedTimed||ordinaryTimedOversizedMix(latest));
             boolean previousMixed=timedOversizedOnlySeen.isEmpty()&&latest.keySet().containsAll(oversized.keySet())
-                    &&ordinaryTimedOversizedMix(latest);
+                    &&(namedTimed||ordinaryTimedOversizedMix(latest));
             if(!timedOversizedSeen.equals(oversized.keySet())||!omittedOnly&&!omittedMixed&&!previousMixed)
                 throw unsupportedMark(previous.name,timedPastMark);
         }
         String timedPlayerLevelPrior=null;
-        if(timedClockRules){
+        if(namedTimed){
+            // The complete distinct source family was checked above.
+        }else if(timedClockRules){
             // Reuse only existing typed current primary owners with real
             // prior/latest records. Never reinterpret a loose pair,
             // metadata-only level, terrain or additional saver as this cut.

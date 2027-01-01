@@ -1227,7 +1227,9 @@ public final class LiveItemEntities {
     private long pickupSerial;
     private static final class DirtyColumns extends HashSet<ChunkPos>{
         private Set<ChunkPos> afterCut;
+        private long epoch;
         @Override public boolean add(ChunkPos at){
+            epoch++;
             if(afterCut!=null)afterCut.add(at);
             return super.add(at);
         }
@@ -5158,6 +5160,71 @@ public final class LiveItemEntities {
         public Map<ChunkPos,ItemEntityAnvil.Snapshot> before(){return Map.copyOf(rows.before());}
         public Map<ChunkPos,List<CompoundTag>> after(){return Map.copyOf(rows.after());}
     }
+    /** Actual existing live entity owner selected by a peer-free mixed
+     * periodic checkpoint. Capture is read-only; take dirty custody only
+     * after all selected physical before-images have been prepared. */
+    public static final class MixedEntityImages{
+        private final LiveItemEntities source;
+        private final String dimension;
+        private final EntityRows rows;
+        private final long epoch;
+        private boolean begun,finished;
+        private MixedEntityImages(LiveItemEntities source,String dimension,EntityRows rows){
+            this.source=source;this.dimension=dimension;this.rows=rows;epoch=source.dirty.epoch;
+        }
+        public String dimension(){return dimension;}
+        public boolean owns(ItemEntityAnvil storage){source.check();return source.storage==storage;}
+        public Map<ChunkPos,ItemEntityAnvil.Snapshot> before(){return Map.copyOf(rows.before());}
+        public Map<ChunkPos,List<CompoundTag>> after(){return Map.copyOf(rows.after());}
+        public boolean current(){
+            source.check();
+            if(begun||finished||source.hasEntityCheckpoint()||source.mixedEntityEvents()||
+                    epoch!=source.dirty.epoch||!source.dirty.equals(rows.before().keySet()))return false;
+            for(var old:rows.before().entrySet()){
+                var col=source.columns.get(old.getKey());if(col==null||col.saved!=old.getValue())return false;
+            }
+            return true;
+        }
+        public boolean begin(){
+            if(!current())return false;
+            source.dirty.begin();source.mixedEntity=this;begun=true;return true;
+        }
+        public void accept(calcite.world.SavedWorldStart.MixedEntityAccepted receipt)throws IOException{
+            source.check();
+            if(!begun||finished||source.mixedEntity!=this)throw new IOException("mixed entity owner no longer active");
+            var saved=receipt.consume(this);
+            if(!saved.keySet().equals(rows.before().keySet()))throw new IOException("mixed entity physical receipt keys differ");
+            for(var old:rows.before().entrySet()){
+                var col=source.columns.get(old.getKey());
+                if(col==null||col.saved!=old.getValue()||!source.dirty.contains(old.getKey()))
+                    throw new IOException("mixed entity physical receipt lost live column");
+            }
+            saved.forEach((at,value)->source.columns.get(at).saved=value);
+            source.dirty.accept();source.mixedEntity=null;finished=true;
+        }
+        public void refuse(Throwable failure){
+            source.check();
+            if(!begun||finished)return;
+            if(source.mixedEntity==this){source.dirty.refuse();source.mixedEntity=null;}
+            if(failure!=null)source.entityCheckpointFailure=failure instanceof IOException io?io:new IOException("mixed entity publication failed",failure);
+            finished=true;
+        }
+    }
+    private MixedEntityImages mixedEntity;
+    private boolean mixedEntityEvents(){
+        if(pendingTransfers||pendingArrowLand()||!destroyedScoreHolders.isEmpty())return true;
+        for(var column:columns.keySet())
+            if(snowballs.pendingDripleafAt(column)||snowballs.pendingPhysicalLandAt(column)||mobs.pendingPhysicalFireballLandAt(column))return true;
+        return false;
+    }
+    boolean mixedEntityAvailable(){check();return !hasEntityCheckpoint()&&!mixedEntityEvents()&&dirty.size()<=16;}
+    MixedEntityImages captureMixedEntity(String dimension)throws IOException{
+        check();if(!mixedEntityAvailable()||dirty.isEmpty())return null;
+        // Do not finish any gameplay callbacks or transfers during read-only
+        // mixed selection. Those keep the prior actual scalar path.
+        return new MixedEntityImages(this,dimension,collectEntityRows());
+    }
+
     private record EntityCheckpoint(EntityRows rows,calcite.world.SavedWorldStart.StockEntityCheckpoint receipt){}
     private EntityCheckpoint entityCheckpoint;
     private IOException entityCheckpointFailure;
@@ -5177,7 +5244,8 @@ public final class LiveItemEntities {
      * Dirty additions even to already-dirty columns are retained in a second
      * generation. Every direct save/unload still drains this earlier cut. */
     boolean collectEntityCheckpoint(calcite.world.SavedWorldStart save,boolean wait)throws IOException{
-        check();if(entityCheckpointFailure!=null)throw new IOException("stock entity checkpoint failed",entityCheckpointFailure);
+        check();if(mixedEntity!=null)throw new IOException("mixed entity checkpoint still publishing");
+        if(entityCheckpointFailure!=null)throw new IOException("stock entity checkpoint failed",entityCheckpointFailure);
         var held=entityCheckpoint;if(held==null)return true;
         if(!wait&&!held.receipt().done())return false;
         try{
@@ -5200,7 +5268,7 @@ public final class LiveItemEntities {
             throw failure;
         }finally{entityCheckpoint=null;}
     }
-    boolean hasEntityCheckpoint(){return entityCheckpoint!=null||entityCheckpointFailure!=null;}
+    boolean hasEntityCheckpoint(){return entityCheckpoint!=null||entityCheckpointFailure!=null||mixedEntity!=null;}
     /** Physical entity-sidecar transaction only; its caller owns that fence. */
     void flushEntityRows(int timestamp,Runnable beginWrite)throws IOException{
         check();if(hasEntityCheckpoint())throw new IOException("earlier entity checkpoint requires its world collector");

@@ -190,8 +190,9 @@ final class StockWorldRescue implements AutoCloseable {
     // and missing level or ancillary rows do not enter this route.
     private List<RescueJournalFrames.Record> ordinaryMixedRecords(Map<Path,byte[]> metadata,
             List<WorldTimeFiles.OrdinaryReadySavedData> rows,List<WorldTimeFiles.PreparedFixedOrdinary<?>> fixed,
-            List<StockJournaledPoiCut.Ready> pois,long capturedTick)throws IOException{
-        if((rows.size()<2&&fixed.isEmpty()&&pois.isEmpty())||rows.size()>3||fixed.size()>6||pois.size()>3||capturedTick!=tick)
+            List<StockJournaledPoiCut.Ready> pois,List<ItemEntityAnvil.PreparedMixed> entities,
+            List<OrdinaryEntityIntent> intents,long capturedTick)throws IOException{
+        if((rows.size()<2&&fixed.isEmpty()&&pois.isEmpty()&&entities.isEmpty())||rows.size()>3||fixed.size()>6||pois.size()>3||entities.size()>3||capturedTick!=tick)
             throw new IOException("ordinary mixed owner/tick changed");
         var clocks="data/minecraft/world_clocks.dat";var rules="data/minecraft/game_rules.dat";
         var keys=List.of(StockEmptyRaidsData.key("minecraft:overworld"),StockEmptyRaidsData.key("minecraft:the_end"),
@@ -263,7 +264,27 @@ final class StockWorldRescue implements AutoCloseable {
             }
             if(spatial.put(dim,cut.rows)!=null)throw new IOException("duplicate mixed POI dimension");
         }
-        var records=new ArrayList<RescueJournalFrames.Record>(payloads.size()+spatialCount);
+        var entityRows=new java.util.LinkedHashMap<String,List<RescueJournalFrames.Record>>();
+        int entityCount=0;
+        for(var prepared:entities){
+            final OrdinaryEntityIntent intent;
+            try{intent=prepared.ready();}catch(IOException changed){return List.of();}
+            if(intent==null||intent.issued||intent.journal.owner!=this)throw new IOException("foreign mixed entity intent");
+            String dimension=null;
+            for(var candidate:List.of("overworld","the_end","the_nether"))
+                if(intent.journal.folder.equals("dimensions/minecraft/"+candidate+"/entities"))dimension=candidate;
+            if(dimension==null)throw new IOException("unsupported mixed entity dimension");
+            for(var identity:prepared.identities())if(!identities.add(identity))throw new IOException("aliased mixed entity region");
+            var exact=intent.recordsAt(capturedTick);
+            for(var record:exact){
+                if(!record.key().startsWith(intent.journal.folder+"/")||!spatialKeys.add(record.key())||++entityCount>16)
+                    throw new IOException("duplicate mixed entity record");
+                RescueJournalPlan.validateCheckpointRecord(1,record.key(),record.payload());
+            }
+            if(exact.isEmpty()||entityRows.put(dimension,exact)!=null)throw new IOException("empty or duplicate mixed entity dimension");
+            intents.add(intent);
+        }
+        var records=new ArrayList<RescueJournalFrames.Record>(payloads.size()+spatialCount+entityCount);
         for(var key:keys){
             if(payloads.containsKey(key)){
                 var raw=payloads.get(key);RescueJournalPlan.validateCheckpointRecord(1,key,raw);
@@ -272,21 +293,30 @@ final class StockWorldRescue implements AutoCloseable {
             // Native save_all traverses dimension saved data before its
             // chunk/POI flushes and only then saves the global level files.
             for(var dimension:List.of("overworld","the_end","the_nether"))
-                if(key.equals(StockEmptyRaidsData.key("minecraft:"+dimension)))
+                if(key.equals(StockEmptyRaidsData.key("minecraft:"+dimension))){
                     records.addAll(spatial.getOrDefault(dimension,List.of()));
+                    records.addAll(entityRows.getOrDefault(dimension,List.of()));
+                }
         }
         return records;
     }
-    synchronized List<OrdinarySpatialReceipt> ordinaryMixedImages(Map<Path,byte[]> metadata,
+    record OrdinaryMixedReceipts(List<OrdinarySpatialReceipt> pois,List<OrdinaryEntityReceipt> entities){}
+    synchronized OrdinaryMixedReceipts ordinaryMixedImages(Map<Path,byte[]> metadata,
             List<WorldTimeFiles.OrdinaryReadySavedData> rows,List<WorldTimeFiles.PreparedFixedOrdinary<?>> fixed,
-            List<StockJournaledPoiCut.Ready> pois,long capturedTick,Runnable beforeAppend)throws IOException{
-        var records=ordinaryMixedRecords(metadata,rows,fixed,pois,capturedTick);
+            List<StockJournaledPoiCut.Ready> pois,List<ItemEntityAnvil.PreparedMixed> entities,long capturedTick,
+            java.util.function.BooleanSupplier beforeAppend)throws IOException{
+        var intents=new ArrayList<OrdinaryEntityIntent>();
+        var records=ordinaryMixedRecords(metadata,rows,fixed,pois,entities,intents,capturedTick);
         if(records.isEmpty()||!rotation.ordinaryMixedRoom(records))return null;
-        beforeAppend.run();
+        if(!beforeAppend.getAsBoolean())return null;
         for(var ready:pois)ready.source().issued=true;
+        for(var intent:intents)intent.issued=true;
         rotation.appendOrdinaryMixed(capturedTick,records.stream()
                 .map(r->new RescueJournalRotation.Entry(r,generation,true)).toList());
-        return pois.stream().map(ready->new OrdinarySpatialReceipt(ready,capturedTick,ready.source().rows)).toList();
+        var entityReceipts=new ArrayList<OrdinaryEntityReceipt>();
+        for(var intent:intents)entityReceipts.add(new OrdinaryEntityReceipt(intent,generation,capturedTick,intent.recordsAt(capturedTick)));
+        return new OrdinaryMixedReceipts(pois.stream().map(ready->new OrdinarySpatialReceipt(ready,capturedTick,ready.source().rows)).toList(),
+                List.copyOf(entityReceipts));
     }
     synchronized RescueJournalRotation.OrdinaryDebt retainFixedDebt(RescueJournalRotation.OrdinaryFile family,
             RescueJournalRotation.OrdinaryDebt prior,byte[] exact)throws IOException{return rotation.retainFixedDebt(family,prior,exact);}

@@ -916,10 +916,12 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             }
             private void checkpointStock(long nowNanos,boolean deferredEntities,boolean ordinaryPeriodicQueues)throws IOException {
                     drainStockCheckpoint(); // no overlapping metadata bases
-                    if(deferredSequences&&ordinaryPeriodicQueues&&world.ordinaryMixedMetadataIdle()
-                            &&save.checkpointOrdinaryLevelAndAncillary(clockSave,world.gameTime(),world.clocks(),
-                            Instant.now().toEpochMilli(),world.difficulty().orElseThrow().difficulty(),weather.snapshot(),
-                            save.borderSettings(),scheduleSave,sequenceSave,stopwatchSave,nowNanos))return;
+                    if(deferredSequences&&ordinaryPeriodicQueues&&world.ordinaryMixedMetadataIdle()){
+                        var entityCuts=world.captureOrdinaryMixedEntities();
+                        if(entityCuts!=null&&save.checkpointOrdinaryLevelAndAncillary(clockSave,world.gameTime(),world.clocks(),
+                                Instant.now().toEpochMilli(),world.difficulty().orElseThrow().difficulty(),weather.snapshot(),
+                                save.borderSettings(),scheduleSave,sequenceSave,stopwatchSave,nowNanos,entityCuts))return;
+                    }
                     world.checkpointOrdinaryWanderingTrader();
                     boolean savedDataHanded=deferredEntities&&!deferredSequences&&!world.hasOrdinaryEntityCheckpointWork()
                             &&save.beginStockSavedDataCheckpoint(scheduleSave,sequenceSave,stopwatchSave,metadataLane);
