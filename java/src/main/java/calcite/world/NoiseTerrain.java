@@ -136,6 +136,8 @@ public final class NoiseTerrain {
     private final long seed;
     private final int fluid, solid;
     private static final int PART_HEIGHT=192;
+    // Explicit source-reference lane until isolated whole raw-fill timing favors it.
+    private static final boolean NATIVE_TILE_ROWS=Boolean.getBoolean("calcite.referenceNativeAquiferTiles");
     private final FillScratch owned;
 
     /** Native SurfaceLevels.fn_density/fn_part: two bounded work buffers, not saved samples.
@@ -383,14 +385,26 @@ public final class NoiseTerrain {
                 else density.writeBaseTerrain(context,volume,scratch.buffer(part,volume.size()));
                 if(bulk!=null)applied[part]=bulk.addTo(samples[part],volume);
             }
+            // Native terrain.fill_noise_impl groups already-filled
+            // interpolation cells into 4x8x4 tile layers. The stock pure
+            // water aquifer may prove their nonpositive material once.
+            int[] rows=NATIVE_TILE_ROWS&&aquatic!=null&&aquatic.ordinaryBoxProofs()&&adjustment==null&&blend==null&&given==null
+                    &&defaultSolid==solid&&!density.legacyRandom()&&ordinaryCarveCut(chunkX,chunkZ)
+                    ?ordinaryTileRows(samples,h,bx,low,bz,aquatic):null;
             for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
-                int c=horizontal(x,z);
+                int c=horizontal(x,z),tile=((z>>2)*4+(x>>2))*h;
                 for(int y=high-1;y>=low;y--) {
                     int part=(y-low)/segmentHeight, local=(y-low)%segmentHeight;
                     float d=samples[part][(x*16+z)*Math.min(segmentHeight,h-part*segmentHeight)+local];
                     // In each pinned graph the beardifier is added at the final density root, before the aquifer.
                     if(adjustment!=null&&(applied==null||!applied[part]))d+=adjustment.sample(bx+x,y,bz+z);
-                    int id=aquatic==null?material(y,d,defaultSolid):aquatic.substance(bx+x,y,bz+z,d);
+                    int row=rows==null?TerrainAquifer.UNKNOWN_ROW:rows[tile+y-low];
+                    int id;
+                    if(aquatic==null)id=material(y,d,defaultSolid);
+                    else if(row!=TerrainAquifer.UNKNOWN_ROW){
+                        id=row==TerrainAquifer.SOLID_ROW||d>0f?defaultSolid:row;
+                        aquatic.clearMark();
+                    }else id=aquatic.substance(bx+x,y,bz+z,d);
                     blocks[((y-level.minY)<<8)|c]=id;
                     if(id!=AIR) surface[c]=Math.max(surface[c],y+1);
                     if(id==defaultSolid) floor[c]=Math.max(floor[c],y+1);
@@ -400,6 +414,31 @@ public final class NoiseTerrain {
             }
         }
         return new CpuFill(new Chunk(level,blocks,floor,surface,marks.stream().map(List::copyOf).toList()),retained);
+    }
+
+    private static int[] ordinaryTileRows(float[][] samples,int height,int bx,int low,int bz,TerrainAquifer aquatic){
+        int[] rows=new int[16*height];Arrays.fill(rows,TerrainAquifer.UNKNOWN_ROW);
+        // The selected Overworld family has native cell_height eight;
+        // the fixed 192 split and level bounds are aligned to it.
+        if((height&7)!=0)return rows;
+        for(int tz=0;tz<4;tz++)for(int tx=0;tx<4;tx++){
+            int tile=(tz*4+tx)*height;
+            for(int start=0;start<height;start+=8){
+                int part=start/PART_HEIGHT,local=start%PART_HEIGHT,n=Math.min(PART_HEIGHT,height-part*PART_HEIGHT);
+                float[] slice=samples[part];
+                int nonSolid=0;
+                // Native classify_tile_density only needs zero, or >=6,
+                // nonpositive blocks for the row proof; every mixed row's
+                // individual signs are still read at the actual writer.
+                filled: for(int x=tx*4;x<tx*4+4;x++)for(int z=tz*4;z<tz*4+4;z++){
+                    int at=(x*16+z)*n+local;
+                    for(int y=0;y<8;y++)if(!(slice[at+y]>0f)&&++nonSolid==6)break filled;
+                }
+                if(nonSolid==0)Arrays.fill(rows,tile+start,tile+start+8,TerrainAquifer.SOLID_ROW);
+                else if(nonSolid>=6||aquatic.globalRows(low+start,low+start+8))aquatic.proveRows(rows,tile+start,bx+tx*4,low+start,bz+tz*4,low+start+8);
+            }
+        }
+        return rows;
     }
 
     /** Native StructureWorld.base_height_program, distinct from the

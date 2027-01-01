@@ -43,6 +43,9 @@ final class TerrainAquifer {
     private final byte[] bandState;
     private final int[] bandLevel;
     private final Status[] bandFluid;
+    // Native box_voronoi_pruned scratch: union of at most 3×4×3 cells.
+    private Cell[] boxCells;
+    private int[] boxMinDistance;
     private final Map<Long,Integer> pointSurfaces=new HashMap<>();
     private final int surfaceX,surfaceZ,surfaceWidth,surfaceDepth;
     private final int[] bulkSurfaces;
@@ -132,6 +135,87 @@ final class TerrainAquifer {
     }
 
     boolean marksFluid() { return marked; }
+    void clearMark(){marked=false;}
+    boolean ordinaryBoxProofs(){return bandState!=null&&!preseeded;}
+    // Native filled-row global/lava overrides; only the selected stock
+    // water aquifer can use this ordinary branch.
+    static final int UNKNOWN_ROW=-1,SOLID_ROW=-2;
+    record BoxProof(int kind,int level,int fluid){}
+    private static final BoxProof NO_BOX=new BoxProof(0,0,0);
+
+    BoxProof boxUniformOrMax(int x0,int y0,int z0,int x1,int y1,int z1){
+        if(!ordinaryBoxProofs()||x1<x0||y1<y0||z1<z0)return NO_BOX;
+        int xa0=(x0-5)>>4,xa1=(x1-5)>>4,ya0=Math.floorDiv(y0+1,12),ya1=Math.floorDiv(y1+1,12),
+                za0=(z0-5)>>4,za1=(z1-5)>>4;
+        if(xa1-xa0>1||ya1-ya0>1||za1-za0>1||!bandInBounds(xa0,ya0,za0)||!bandInBounds(xa1,ya1,za1))
+            return NO_BOX;
+        Status common=null;boolean uniform=true;
+        bands: for(int ya=ya0;ya<=ya1;ya++)for(int za=za0;za<=za1;za++)for(int xa=xa0;xa<=xa1;xa++){
+            int b=index(xa,ya,za);byte state=bandState[b];
+            // The Java band state also contains the first-hit marker;
+            // native box proof may classify a not-yet-queried band directly.
+            if(state<2)state=classifyBand(xa,ya,za,b);
+            if(state!=3){uniform=false;break bands;}
+            Status found=bandFluid[b];
+            if(common==null)common=found;
+            else if(!common.equals(found)){uniform=false;break bands;}
+        }
+        if(uniform&&common!=null)return new BoxProof(2,common.level,common.block);
+        // Exact native box_voronoi_pruned. m_box is the best farthest
+        // distance among the intersection of all bands' neighborhoods.
+        // Cells outside the m_box+70 strict cutoff cannot participate
+        // in any of the pressure/scheduling comparisons.
+        if(boxCells==null){boxCells=new Cell[36];boxMinDistance=new int[36];}
+        int n=0,mBox=Integer.MAX_VALUE;
+        for(int gx=xa0;gx<=xa1+1;gx++){
+            boolean inX=gx>=xa1&&gx<=xa0+1;
+            for(int gy=ya0-1;gy<=ya1+1;gy++){
+                boolean inXY=inX&&gy>=ya1-1&&gy<=ya0+1;
+                for(int gz=za0;gz<=za1+1;gz++){
+                    Cell c=cell(gx,gy,gz);
+                    int dx=c.x<x0?x0-c.x:c.x>x1?c.x-x1:0,
+                        dy=c.y<y0?y0-c.y:c.y>y1?c.y-y1:0,
+                        dz=c.z<z0?z0-c.z:c.z>z1?c.z-z1:0;
+                    boxCells[n]=c;boxMinDistance[n++]=dx*dx+dy*dy+dz*dz;
+                    if(inXY&&gz>=za1&&gz<=za0+1){
+                        int mx=Math.max(Math.abs(c.x-x0),Math.abs(c.x-x1)),
+                            my=Math.max(Math.abs(c.y-y0),Math.abs(c.y-y1)),
+                            mz=Math.max(Math.abs(c.z-z0),Math.abs(c.z-z1));
+                        mBox=Math.min(mBox,mx*mx+my*my+mz*mz);
+                    }
+                }
+            }
+        }
+        if(mBox==Integer.MAX_VALUE)return NO_BOX;
+        int cutoff=mBox+70,max=NO_SURFACE;
+        Status first=null;uniform=true;
+        for(int k=0;k<n;k++)if(boxMinDistance[k]<cutoff){
+            Status status=learn(boxCells[k]);max=Math.max(max,status.level);
+            if(first==null)first=status;else if(!first.equals(status))uniform=false;
+        }
+        if(first==null)return NO_BOX;
+        return uniform?new BoxProof(2,first.level,first.block):new BoxProof(1,max,air);
+    }
+
+    /** Native filled-layer proof for the unblended ordinary stock water
+     * aquifer. Positive density still selects solid; never bypass the
+     * real water-over-lava scheduling case. */
+    boolean globalRows(int bottom,int top){return bottom>skipAbove||top-1<Math.min(-54,sea);}
+    void proveRows(int[] rows,int at,int wx,int bottom,int wz,int top){
+        if(!ordinaryBoxProofs()){java.util.Arrays.fill(rows,at,at+top-bottom,UNKNOWN_ROW);return;}
+        int guard=Math.min(-54,sea);
+        BoxProof box=globalRows(bottom,top)?NO_BOX:boxUniformOrMax(wx,bottom,wz,wx+3,top-1,wz+3);
+        for(int y=bottom;y<top;y++){
+            int fluid=UNKNOWN_ROW;
+            if(y<guard)fluid=lava;
+            else if(y>skipAbove)fluid=global(y).at(y,air);
+            else if(box.kind==2){
+                int f=y<box.level?box.fluid:air;
+                if(f!=water||y-1>=guard)fluid=f;
+            }else if(box.kind==1&&y>=box.level+5)fluid=air;
+            rows[at+y-bottom]=fluid;
+        }
+    }
 
     int skyAbove(){return Math.max(sea,skipAbove+1);}
 
