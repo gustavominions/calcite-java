@@ -27,11 +27,19 @@ public final class PersistentSkyLight {
     private final LightStates states;
     private final FixedBlockLight.StateSource blocks;
     private final SourceChunks chunks;
+    private final boolean nativeSeedPass;
     private final SkyLightLayerStore store = new SkyLightLayerStore();
     private final FixedBlockLight.PendingChecks checks = new FixedBlockLight.PendingChecks();
     private final ArrayDeque<Work> decreases = new ArrayDeque<>(), increases = new ArrayDeque<>();
 
     public PersistentSkyLight(LightStates states, FixedBlockLight.StateSource blocks, SourceChunks chunks) {
+        this(states,blocks,chunks,false);
+    }
+
+    /** Detached comparison of the same held engine with its native
+     * source-seeding implementation; no default owner change yet. */
+    PersistentSkyLight(LightStates states, FixedBlockLight.StateSource blocks, SourceChunks chunks,boolean nativeSeedPass) {
+        this.nativeSeedPass=nativeSeedPass;
         this.states = Objects.requireNonNull(states, "light states");
         this.blocks = Objects.requireNonNull(blocks, "block states");
         this.chunks = Objects.requireNonNull(chunks, "sky-source chunks");
@@ -69,6 +77,11 @@ public final class PersistentSkyLight {
 
     /** Enables the column then adds direct level-15 sources in section/Y and local Z/X order. */
     public void propagateChunk(ChunkPos column) {
+        if(nativeSeedPass)propagateChunkNative(column);
+        else propagateChunkScalar(column);
+    }
+
+    private void propagateChunkScalar(ChunkPos column) {
         store.setLightEnabled(column, true);
         int bottom = store.bottomSectionY(), top = store.topSectionY(column);
         int minX = column.x() << 4, minZ = column.z() << 4;
@@ -102,6 +115,94 @@ public final class PersistentSkyLight {
             }
             if (!sourcesBelow) break;
         }
+    }
+
+    private void propagateChunkNative(ChunkPos column) {
+        store.setLightEnabled(column, true);
+        int bottom = store.bottomSectionY(), top = store.topSectionY(column);
+        int minX = column.x() << 4, minZ = column.z() << 4;
+        int[] around = null;
+        int deepest = Integer.MIN_VALUE, maxAround = Integer.MIN_VALUE;
+        for (int sy = top - 1; sy >= bottom; sy--) {
+            var section = new Section(column.x(), sy, column.z());
+            NibbleLayer layer = store.borrowedUpdatingLayerForWrite(section);
+            if (layer == null) continue;
+            if (around == null) {
+                around = new int[324];
+                for (int z = -1; z <= 16; z++) for (int x = -1; x <= 16; x++) {
+                    int height = lowest(minX + x, minZ + z, Integer.MIN_VALUE);
+                    around[x + 1 + 18 * (z + 1)] = height;
+                    maxAround = Math.max(maxAround, height);
+                    if (x >= 0 && x < 16 && z >= 0 && z < 16)
+                        deepest = Math.max(deepest, height);
+                }
+            }
+            int minY = sy << 4, maxY = minY + 15;
+            // Native Engine.propagate_light_sources: first mark all the
+            // direct sky cells, whole sections/planes where every column
+            // has a source, then the remaining individual columns. Never
+            // clear an existing indirect, saved or non-source nibble.
+            if (deepest <= minY) {
+                layer.fillWith(15);
+            } else {
+                int y = maxY;
+                while (y >= minY && y >= deepest) {
+                    layer.setSlice(y & 15, 15);
+                    y--;
+                }
+                if (y >= minY) {
+                    for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+                        int low = Math.max(minY, around[x + 1 + 18 * (z + 1)]);
+                        for (int at = y; at >= low; at--)
+                            layer.set(x, at & 15, z, 15);
+                    }
+                }
+            }
+            // The marks above do not change which FIFO entries are
+            // necessary. Skip the entirely under-source sections and in
+            // a fully lit interior visit just the same 60 border cells
+            // in Z/X order, rather than rediscovering no-op entries.
+            boolean sourcesBelow;
+            if (maxAround < minY) {
+                sourcesBelow = true;
+            } else if (deepest < minY) {
+                sourcesBelow = true;
+                for (int z = 0; z < 16; z++) {
+                    if (z == 0 || z == 15) {
+                        for (int x = 0; x < 16; x++)
+                            pushSkyColumn(minX, minZ, x, z, minY, maxY, around);
+                    } else {
+                        pushSkyColumn(minX, minZ, 0, z, minY, maxY, around);
+                        pushSkyColumn(minX, minZ, 15, z, minY, maxY, around);
+                    }
+                }
+            } else {
+                sourcesBelow = false;
+                for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++)
+                    sourcesBelow |= pushSkyColumn(minX, minZ, x, z, minY, maxY, around);
+            }
+            if (!sourcesBelow) break;
+        }
+    }
+
+    /** Native push_sky_column, FIFO path only (no Dial pruning).
+     * Source entries start at the last level that can face a higher
+     * neighbor, or simply the lowest downward edge in this section. */
+    private boolean pushSkyColumn(int minX,int minZ,int x,int z,int minY,int maxY,int[] around) {
+        int index=x+1+18*(z+1), here=around[index];
+        if(here>maxY)return false;
+        int north=around[index-18],south=around[index+18],west=around[index-1],east=around[index+1];
+        int neighbor=Math.max(Math.max(north,south),Math.max(west,east)),low=Math.max(minY,here);
+        if(neighbor>low){
+            for(int y=Math.min(maxY,neighbor-1);y>=low;y--){
+                int ways=(y==here?1<<DOWN:0)|(y<north?1<<NORTH:0)|(y<south?1<<SOUTH:0)
+                        |(y<west?1<<WEST:0)|(y<east?1<<EAST:0);
+                enqueue(increases,new BlockPos(minX+x,y,minZ+z),15,ways,false);
+            }
+        }else if(here>=minY){
+            enqueue(increases,new BlockPos(minX+x,here,minZ+z),15,1<<DOWN,false);
+        }
+        return here<minY;
     }
 
     public Run runLightUpdates() {

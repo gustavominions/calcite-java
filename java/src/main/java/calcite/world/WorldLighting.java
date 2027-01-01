@@ -60,6 +60,13 @@ public final class WorldLighting {
 
     WorldLighting(int minY,int sections,boolean hasSky,LightStates states,Chunks chunks,
                   PersistentSkyLight.SourceChunks sources,boolean stableChunks) {
+        this(minY,sections,hasSky,states,chunks,sources,stableChunks,false);
+    }
+
+    /** Explicit package-local A/B construction. Production holders
+     * keep their original default until the native seed pass is measured. */
+    WorldLighting(int minY,int sections,boolean hasSky,LightStates states,Chunks chunks,
+                  PersistentSkyLight.SourceChunks sources,boolean stableChunks,boolean nativeSkySeedPass) {
         this.stableChunks=stableChunks;
         if ((minY & 15) != 0 || minY < -2032 || sections < 1 || sections > (2032 - minY) / 16)
             throw new IllegalArgumentException("light sections must fit within -2032 to 2032");
@@ -69,7 +76,7 @@ public final class WorldLighting {
         this.chunks = Objects.requireNonNull(chunks, "chunks");
         this.sources = Objects.requireNonNull(sources, "sky-source chunks");
         block = new PersistentBlockLight(states, this::state);
-        sky = hasSky ? new PersistentSkyLight(states, this::state, sources) : null;
+        sky = hasSky ? new PersistentSkyLight(states, this::state, sources,nativeSkySeedPass) : null;
     }
 
     /**

@@ -1,0 +1,4 @@
+native sky scene 0: initialized 0, first 12175, second 9304, repeated 1, nine saved columns
+native sky scene 1: initialized 0, first 201435, second 44729, repeated 10892, nine saved columns
+native sky scene 2: initialized 0, first 316078, second 147715, repeated 22155, nine saved columns
+native sky seed: 3650903 bytes, SHA-256 67171e340dacae31d6d31d49a01734273d62ade0af00e8dbe622608f6ecea330

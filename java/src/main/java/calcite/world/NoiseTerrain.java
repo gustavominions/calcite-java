@@ -154,6 +154,12 @@ public final class NoiseTerrain {
         static FillScratch faces(StockCornerFaces faces){return new FillScratch(faces);}
         private TerrainDensity fields;
         private ClimateRouter.Context context;
+        private StockTileWriter.Scratch tileWriter;
+
+        StockTileWriter.Scratch tileWriter(){
+            if(tileWriter==null)tileWriter=new StockTileWriter.Scratch();
+            return tileWriter;
+        }
 
         ClimateRouter.Context begin(TerrainDensity density) {
             if(fields==null){fields=density;context=density.context();}
@@ -392,6 +398,9 @@ public final class NoiseTerrain {
                 }
                 if(density.writeEarlyTiles(context,bx,low,bz,h,samples,rows,aquatic)==null)rows=null;
             }
+            // Only the guarded early material owner can use the new
+            // Y-outer writer. The historic post-only lane stays intact.
+            boolean earlyWriter=rows!=null&&StockTileWriter.enabled();
             if(rows==null)for(int part=0;part<parts;part++) {
                 int start=part*segmentHeight, size=Math.min(segmentHeight,h-start);
                 var volume=new TerrainNoise.Volume(16,size,16,bx,low+start,bz,1,1,1);
@@ -403,7 +412,10 @@ public final class NoiseTerrain {
             // Native D310 row reduction still applies to the actually
             // sampled unknown holes, never to untouched proved words.
             if(ordinary&&(NATIVE_TILE_ROWS||rows!=null))rows=ordinaryTileRows(samples,h,bx,low,bz,aquatic,rows);
-            for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
+            if(earlyWriter){
+                var writeScratch=scratch==null?new StockTileWriter.Scratch():scratch.tileWriter();
+                StockTileWriter.fill(samples,rows,h,bx,low,bz,level.minY,defaultSolid,AIR,blocks,floor,surface,density,aquatic,marks,writeScratch);
+            }else for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
                 int c=horizontal(x,z),tile=((z>>2)*4+(x>>2))*h;
                 for(int y=high-1;y>=low;y--) {
                     int row=rows==null?TerrainAquifer.UNKNOWN_ROW:rows[tile+y-low],id;
