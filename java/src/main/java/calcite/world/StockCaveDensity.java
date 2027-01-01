@@ -36,6 +36,12 @@ final class StockCaveDensity {
 
     private static final boolean NATIVE_VOLUME=Boolean.parseBoolean(System.getProperty("calcite.referenceNativeCaveVolume","true"));
     static boolean nativeVolumeEnabled(){return NATIVE_VOLUME;}
+    // Separate opt-in; the previously measured masked volume default and
+    // every scalar, foreign or unproved source stay unchanged.
+    private static final boolean SHALLOW_MIN=Boolean.getBoolean("calcite.referenceStockShallowMin");
+    static boolean shallowMinEnabled(){return SHALLOW_MIN;}
+    record ShallowCounts(int active,int shallow,int omitted){}
+
 
     /** One bounded scratch owner per early corner cut context. Native
      * masked sampler nodes fill their active lanes over the exact volume;
@@ -48,6 +54,13 @@ final class StockCaveDensity {
         final float[] bottomAlpha=new float[49],topAlpha=new float[49];
         final byte[] active=new byte[LIMIT],deep=new byte[LIMIT],selected=new byte[LIMIT],choices=new byte[LIMIT];
         final NoiseLattice.VolumeScratch noise=new NoiseLattice.VolumeScratch();
+        float[] boundThickness;
+        byte[] boundNeeded;
+        int boundActive,boundShallow,boundOmitted;
+        ShallowCounts shallowCounts(){return new ShallowCounts(boundActive,boundShallow,boundOmitted);}
+        void prepareBound(){
+            if(boundNeeded==null){boundThickness=new float[LIMIT];boundNeeded=new byte[LIMIT];}
+        }
     }
 
     // Exact native Select thresholds, one branch scale per live lane.
@@ -86,10 +99,24 @@ final class StockCaveDensity {
      * stock corner lanes. The original shallow/deep/rarity/zero masks
      * remain authoritative; caller-owned inactive output is untouched. */
     void fill(TerrainNoise.Volume v,float[] terrain,byte[] active,float[] out,Elevation elevation,VolumeScratch s){
+        fill(v,terrain,active,out,elevation,s,false);
+    }
+
+    /** Only the decoded stock graph/ordinary native corner caller may
+     * pass authenticatedBound. The finite layer and coordinate proof is
+     * rechecked before any new lane is omitted. */
+    void fill(TerrainNoise.Volume v,float[] terrain,byte[] active,float[] out,Elevation elevation,VolumeScratch s,
+              boolean authenticatedBound){
         int n=v.size();
         if(!TerrainNoise.nativeVolumeEligible(v)||v.width()>5||v.depth()>5||v.height()>49
                 ||terrain.length<n||active.length<n||out.length<n||out==terrain)
             throw new IllegalArgumentException("outside bounded stock cave volume");
+        s.boundActive=s.boundShallow=s.boundOmitted=0;
+        boolean bound=authenticatedBound&&spaghetti1.finiteCaveNoise()&&spaghetti2.finiteCaveNoise()
+                &&v.x()>=-30_000_000&&v.z()>=-30_000_000&&v.y()>=-64
+                &&(long)v.x()+(v.width()-1L)*v.stepX()<=30_000_000
+                &&(long)v.z()+(v.depth()-1L)*v.stepZ()<=30_000_000
+                &&(long)v.y()+(v.height()-1L)*v.stepY()<=320;
         boolean deep=false,live=false;
         for(int i=0;i<n;i++){
             boolean enabled=active[i]!=0,d=enabled&&!DensitySelector.inRange(terrain[i],-1_000_000f,1.5625f);
@@ -119,11 +146,42 @@ final class StockCaveDensity {
         noiseVolume(rough,v,1,1,s.work,s.selected,s);
         for(int i=0;i<n;i++)if(active[i]!=0)s.roughValues[i]=s.selected[i]==0?0f:s.roughValues[i]*(Math.abs(s.work[i])+-.4f);
 
-        noiseVolume(rarity,v,2,1,s.work,active,s);
-        select(spaghetti1,spaghetti2,v,active,s.work,THREE_LIMITS,THREE_SCALE,THREE_GAIN,s.first,s);
-        noiseVolume(thickness3,v,1,1,s.work,active,s);
-        for(int i=0;i<n;i++)if(active[i]!=0){
-            float thickness=mul(s.work[i],-.011500001f)+-.0765f;
+        byte[] needed=active;
+        if(bound){
+            s.prepareBound();
+            needed=s.boundNeeded;
+            // Import only the perf branch's strict finite min proof into
+            // the new native masked-volume owner. No saturation, LastCells
+            // or changed arithmetic: thickness is now an independently
+            // sampled lower-bound operand (same exact f32 operation).
+            noiseVolume(thickness3,v,1,1,s.boundThickness,active,s);
+            for(int i=0;i<n;i++){
+                if(active[i]==0){needed[i]=0;continue;}
+                s.boundActive++;
+                float thickness=mul(s.boundThickness[i],-.011500001f)+-.0765f;
+                s.boundThickness[i]=thickness;
+                if(s.deep[i]==0){
+                    s.boundShallow++;
+                    // max(abs(spag1),abs(spag2)) is finite and >= 0;
+                    // addition, clamp and multiplication by 5 are
+                    // monotone. Keep strict inequality, including all
+                    // zero/tie/NaN controls on the original route.
+                    float known=Math.min(terrain[i],mul(s.entranceValues[i],5f));
+                    float lower=mul(s.roughValues[i]+Math.clamp(thickness,-1f,1f),5f);
+                    if(known!=0f&&lower!=0f&&Float.isFinite(known)&&Float.isFinite(lower)&&Float.isFinite(s.entranceValues[i])
+                            &&Float.isFinite(s.roughValues[i])&&Float.isFinite(thickness)&&known<lower){
+                        out[i]=known;needed[i]=0;s.boundOmitted++;continue;
+                    }
+                }
+                needed[i]=1;
+            }
+            if(s.boundActive==s.boundOmitted)return;
+        }
+        noiseVolume(rarity,v,2,1,s.work,needed,s);
+        select(spaghetti1,spaghetti2,v,needed,s.work,THREE_LIMITS,THREE_SCALE,THREE_GAIN,s.first,s);
+        if(!bound)noiseVolume(thickness3,v,1,1,s.work,active,s);
+        for(int i=0;i<n;i++)if(needed[i]!=0){
+            float thickness=bound?s.boundThickness[i]:mul(s.work[i],-.011500001f)+-.0765f;
             float spaghetti3d=Math.clamp(s.first[i]+thickness,-1f,1f);
             float caveEntrance=Math.min(s.entranceValues[i],s.roughValues[i]+spaghetti3d);
             // Retain the selected branch's exact scalar operation order.

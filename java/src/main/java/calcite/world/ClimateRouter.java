@@ -54,6 +54,9 @@ public final class ClimateRouter {
         private StockFiveGrid.BoundMemo earlyBoundMemo;
         private DensityBlended.VolumeLoan earlyBlended;
         private StockCaveDensity.VolumeScratch caveVolumeScratch;
+        StockCaveDensity.ShallowCounts caveShallowCounts(){
+            return caveVolumeScratch==null?new StockCaveDensity.ShallowCounts(0,0,0):caveVolumeScratch.shallowCounts();
+        }
         private BlendAccess blendAccess;
         private int epoch;
         private final StockFindTop.Source findTopNodes=this::call;
@@ -579,7 +582,7 @@ public final class ClimateRouter {
             s.active[i]=(byte)(live?1:0);
             if(live)s.terrain[i]=c.asVolume(terrain,v.x()+x*4,v.y()+y*8,v.z()+z*4);
         }
-        stockCaves.fill(v,s.terrain,s.active,s.output,(x,y,z)->c.asVolume(243,x,y,z),s);
+        stockCaves.fill(v,s.terrain,s.active,s.output,(x,y,z)->c.asVolume(243,x,y,z),s,StockCaveDensity.shallowMinEnabled());
         for(i=0;i<v.size();i++)if(!present[i]){
             int y=i%ny;float bottom=s.bottomAlpha[y],top=s.topAlpha[y],vMain;
             if(bottom==0f)vMain=bottomConstant;

@@ -1,0 +1,9 @@
+scalar 13 exact actual native terrain frames
+direct 13 exact actual native terrain frames
+verified 13 sealed cases 266044 binary bytes a87cdd21d274e35dc41accdc25f195ec8d9709f851ea8ddfc3aa16ab02b99897
+scalar p50 ms 25.1932335 CPU ms 26.66666666666666
+direct p50 ms 23.84242 CPU ms 26.000000000000007
+direct p50 ms 24.0274015 CPU ms 24.66666666666666
+scalar p50 ms 26.528035 CPU ms 27.33333333333334
+scalar p50 ms 26.1989395 CPU ms 28.16666666666666
+direct p50 ms 23.4974565 CPU ms 24.33333333333335

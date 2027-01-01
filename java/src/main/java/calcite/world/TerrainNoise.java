@@ -232,6 +232,19 @@ public final class TerrainNoise {
         return result;
     }
 
+    /** Finite ordinary normal lattice proof for the authenticated stock
+     * cave min bound. Coordinate domain is additionally checked by its
+     * caller. These are deliberately tighter than the public codec. */
+    boolean finiteCaveNoise(){
+        if(mode!=Mode.STACK||smeared||parametersRange==null
+                ||!Float.isFinite(parametersRange.min())||!Float.isFinite(parametersRange.max())
+                ||!Float.isFinite(range.min())||!Float.isFinite(range.max())
+                ||Math.abs(range.min())>1e6f||Math.abs(range.max())>1e6f)return false;
+        for(var l:layers)if(!Double.isFinite(l.frequency)||l.frequency<=0||l.frequency>1.0
+                ||!Float.isFinite(l.amplitude)||l.fudge!=0.0)return false;
+        return true;
+    }
+
     static boolean nativeVolumeEligible(Volume v){
         return v.width<=16&&v.height<=384&&v.depth<=16
                 &&(long)v.x+(v.width-1L)*v.stepX<=Integer.MAX_VALUE

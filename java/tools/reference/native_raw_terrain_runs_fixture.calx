@@ -1,0 +1,58 @@
+/// Direct native rig.terrain.write_filled, with raw ordered synthetic rows.
+module test.native_raw_terrain_runs_fixture
+import std.env.{args}
+import std.fs.{write}
+import std.hash.{sha256}
+import std.bytes.{hex}
+import world.blocks.{default_offsets,first_states}
+import registry.builtin.{builtin_entries}
+import worldgen.terrain.{air_filled}
+import rig.terrain.{write_filled}
+
+fn state(name:str)->u32{
+    let blocks=builtin_entries(5)
+    for i in 0usize..blocks.len(){if blocks[i]==name{return first_states()[i]+default_offsets()[i]}}
+    panic("missing state {name}")
+}
+fn num(out:mut List<u8>,v:i32){
+    for shift in [24u32,16u32,8u32,0u32]{out.push(u8.wrap(u32.wrap(v)>>shift))}
+}
+pub fn main(){
+    assert(args().len()==1,"raw run reference output")
+    let cave=state("cave_air")
+    let void_air=state("void_air")
+    let stone=state("stone")
+    var out=List<u8>();num(mut out,8)
+    for mode in 0..8{
+        let height=if mode==4 or mode==7{16}else if mode==6{512}else{384}
+        let bottom=if mode==7{0}else if mode==4{-16}else{-height/2}
+        var f=air_filled(bottom,height)
+        let size=f.state_len()
+        for i in 0usize..size{
+            let value=match mode{
+                0=>0u32,
+                1=>stone,
+                2=>if i<317usize{stone}else if i<4095usize{cave}else{0u32},
+                3=>if i%16384usize<8193usize{void_air}else if i%16384usize<12289usize{stone}else{0u32},
+                4=>if (i&1usize)==0usize{stone}else{cave},
+                5=>if i<4096usize+3usize{stone}else if i<12288usize-1usize{cave}else if i<12288usize+7usize{void_air}else{0u32},
+                6=>if i%71usize==0usize{37700u32}else if i%8192usize<43usize{cave}else{0u32},
+                _=>if (i%3usize)==0usize{0u32}else if (i%3usize)==1usize{65536u32}else{100001u32},
+            }
+            f.set_state(i,value)
+        }
+        for col in 0usize..256usize{
+            f.ocean_floor[col]=bottom+i32.wrap(col%usize.wrap(height+1))
+            f.world_surface[col]=bottom+i32.wrap((col*3usize+17usize)%usize.wrap(height+1))
+        }
+        for s in 0usize..f.marked.len(){
+            if s%2usize==0usize{f.marked[s]=[0u16,15u16,4095u16,u16.wrap((s*137usize)&4095usize)]}
+        }
+        var body=List<u8>();write_filled(f,mut body)
+        num(mut out,mode);num(mut out,bottom);num(mut out,height)
+        num(mut out,i32.wrap(body.len()));out.extend(body)
+    }
+    let len=out.len();let hash=hex(sha256(out.copy()))
+    write(args()[0].copy(),out)!
+    println("native raw terrain runs: eight full filled profiles, {len} bytes, SHA-256 {hash}")
+}

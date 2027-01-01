@@ -335,3 +335,196 @@ given-fill/carve cuts. The earlier both-flags explicit check
 was also exact. No stage, raw result or authority was relaxed.
 Promoted regression log SHA-256
 `5b2532673fea5c10dc4d767922c6ce1568a9c7c6b07111321f8be85283254503`.
+
+## Explicit strict shallow minimum mask
+
+The historical performance branch
+`87ae848d0017d90c000c54e49215c930f1593f9b` has a strict
+finite stock shallow-min prebound in its scalar StockCaveDensity.
+The current native masked-volume route previously evaluated
+the rarity selector and both spaghetti 3D noise stacks in every
+active cave lane. Import only that exact algebra into the
+authenticated bounded stock volume owner, not the older scalar
+LastCells, saturation, or a general density approximation.
+
+Enable the candidate with
+`-Dcalcite.referenceStockShallowMin=true`; off by default.
+The existing authenticated stock graph/ordinary early corner
+guard, bounded world coordinates, normal nonsmeared layers,
+finite weights/parameters/range and finite coordinate scales
+must all hold. All other scalar, deep, foreign, blended, given
+and untreated paths remain as before. The additional thickness
+plane and needed mask belong to the existing scratch context
+and are allocated lazily only on this candidate.
+
+For a shallow lane, after the original entrance, roughness and
+thickness calculations, the original result is
+
+`min(terrain, 5*min(entrance, rough+clamp(max(abs(a),abs(b))+thickness,-1,1)))`.
+
+The two seeded stock spaghetti noise stacks have finite amplitudes
+and frequencies, no smear or exceptional coordinate input; their
+wrapped ordinary lattices have finite bounded gradient/fade/lerp
+arithmetic. Therefore `max(abs(a),abs(b)) >= 0`. Define the actual
+binary32 operands with the source zero-multiply semantics:
+
+- `known = min(terrain, mul(entrance,5))`
+- `lower = mul(rough + clamp(thickness,-1,1),5)`
+
+If both are finite and nonzero, the component operands are finite,
+and `known < lower` strictly, monotonic addition, clamp and positive
+multiplication prove that the omitted branch cannot win. Emit
+`known` directly; do not sample the rarity or two selected noise
+stacks for that lane. Ties, signed-zero comparisons, NaN/nonfinite
+inputs, the deep branch and an unproved noise source run the
+original volume expression. This is the same finite monotonic
+proof as the historical scalar lane, applied via the native
+Min/Select masked-volume pattern; no changed octave ordering,
+amplitude math, cross-cut result cache or speculative bound.
+
+Pinned Calx `0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0`, compiler
+`ff3db0faa92327a95489169732761d34c24ce9a7`. `sampler.calx`'s
+finite Min skip/masked-fill owner SHA-256
+`bfd3cfde1682a967bbec2b234dbbf8ae2e8fe9749a04cbe4631067669c970967`.
+The existing decoded stock table identity and the full-volume
+raw arithmetic proof remain authoritative.
+
+The old early-fill JFR (before the current cave volume and tile
+writer defaults) has 155 execution samples; 73 include NoiseLattice,
+34 include StockCaveDensity, 23 include DensityBlended. These are
+inclusive historical stack attributions rather than current speed
+estimates. `StockShallowMinOwnerTest` counts in the six actual
+two-frame benchmark fills (the original amplified-origin and
+overworld-origin seeds/positions, actual sky-pruned extent):
+2,326 of 4,473 active remaining main-cave lanes omitted (3,409
+shallow lanes), 6,978 logical rarity/spaghetti stack-lane samples
+not requested. The first tile's original point source stays
+untouched. Three additional Large Biomes cuts exercise the same
+owner. This is reduced work, **not** a measured throughput claim.
+
+Untimed correctness with the candidate explicitly enabled:
+
+- `NativeCaveVolumeTest --shallow-min`: 15,996 independently native
+  f32 and 2,202 mixed active lanes, 1,797 untouched poison slots,
+  original cave hash
+  `91c9656a5cc8e265e972766673d0ef5dd2deab19ebcc5cd36a2cd5b73f7fabc3`.
+  4,125 of 16,716 bounded active lanes omitted; unadmitted
+  non-normal source and exterior cuts decline, all-inactive and
+  invalid shape controls unchanged.
+- `NativeEarlyAquiferTileProofTest`: 5,760 actual native layer
+  decisions / 46,080 rows, 720 sky-pruned layers, 734,464 untouched
+  poison slots, 162,560 unknown raw f32, first-tile and 49 existing
+  refusal controls exact.
+- `NativeOwnedDensityScratchTest`: 84 native whole frames,
+  7,741,440 states / 690,944 bytes, 36 native raw frames / 891,648
+  f32, interleaved scratch poisoning exact.
+- `NativeGivenFillCrossTest`: 14 ordinary/given CPU fills,
+  140,664 packed words, 1,890 aquifer cells, 950,272 native carve
+  checks, 3,628 marks and original exact hash
+  `846511288c928b0cc1bc8e893a60e27a6c33ec280ace3bc10c2b3b514ccd2e11`.
+- The existing actual Calx rig adapter and the Java candidate
+  matched **83/83** sealed terrain frames, result metadata and
+  every binary blob byte (1,105,852 bytes in total). Every prior
+  native sealed digest was independently verified. To replay:
+  `python3 java/tools/reference/verify-native-stock-shallow-min.py PINNED_NATIVE_CHECKOUT PINNED_ADAPTER JAVA_CLASSPATH VERIFIED_STOCK_ASSET_DIR`.
+
+The feature remains opt-in until separately measured on the
+complete exact two-frame protocol and broad warm terrain workload.
+No default, whole-server speed, TPS or Calx timing claim follows.
+
+### measured acceptance at 423ea6f (remain optional)
+
+Base Java revision `423ea6fd4b1062ec0f62ba6c8d0d75d080f3caf9`
+with the candidate compiled as a small overlay. Both lanes used the
+same classes; A explicitly disabled the strict shallow min property
+and B enabled it. The other ordinary native early/volume/tile
+defaults were unchanged. No writer variant was included. All
+project work halted for the separate CPU-isolated protocols below
+(underlying host remains shared). OpenJDK 21.0.13.1+2 Debian,
+AMD EPYC 9V74.
+
+**Actual raw two-frame A/B.** CPU 8, fixed 512 MiB heap, six
+fresh JVMs ABBAAB, 150 warm and 60 measured sweeps each, with
+initial/final checks. Same 747-byte input SHA-256
+`cb4ce3c101468928fb50fb31ab488b2bc897f0b044f99f26e9d863bfdb758321`
+and 56,976-byte binary output SHA-256
+`746e934a740881f5a2b3a75c57cfcb940b33595bc42f725e207cd0885634b78e`.
+Each sweep compared every actual native result object and raw
+blob; all 2,544 frames and six independent native preflight
+frames exact. Each fork's process CPU is its mean per measured
+two-frame sweep.
+
+| fork | lane | p50 ms | p95 ms | process CPU ms/sweep |
+|---:|:---:|---:|---:|---:|
+| 1 | A | 24.998 | 32.666 | 26.167 |
+| 2 | B | 25.737 | 30.996 | 26.500 |
+| 3 | B | 24.877 | 30.375 | 26.000 |
+| 4 | A | 26.046 | 50.298 | 30.667 |
+| 5 | A | 25.309 | 32.720 | 26.667 |
+| 6 | B | 26.085 | 37.809 | 27.500 |
+
+Pooled p50 A/B 25.402/25.580 ms (+0.70%), p95
+42.528/32.357 ms (-23.92%), median fork mean process CPU
+26.667/26.500 ms (-0.63%). Only one of three paired p50
+and CPU comparisons favors B. Pair B/A changes (p50 / p95 /
+process CPU): +2.96% / -5.11% / +1.27%; -4.49% / -39.61% /
+-15.22%; +3.07% / +15.56% / +3.13%. One A fork has a larger
+tail. This is not a robust material raw speed gain.
+
+**Broad warm stock fills.** The raw two-frame sweep also
+contains unaffected singleton columns, so separately exercise
+the existing 48-chunk broad cut, CPU 7, fixed 500 MiB,
+SerialGC, ActiveProcessorCount=1. All 180 warm and 18 measured
+batches (9,504 chunks) compare to the complete block/height/mark
+digest `c428c3945547b4a4f24f169e777632940d9da227b242d6f8aa3d6f264eb1d37e`.
+Six ABBAAB fresh JVMs, each 30 warm batches followed by three
+measured batches. The diagnostics are captured outside the
+actual fill timer; process CPU includes background JVM work.
+
+| fork | lane | p50 wall ms | p50 main CPU ms | p50 process CPU ms | allocated bytes |
+|---:|:---:|---:|---:|---:|---:|
+| 1 | A | 94.874 | 90.471 | 100 | 40,915,584 |
+| 2 | B | 92.693 | 89.073 | 100 | 41,211,648 |
+| 3 | B | 94.613 | 89.984 | 90 | 41,211,648 |
+| 4 | A | 94.504 | 90.120 | 100 | 40,915,584 |
+| 5 | A | 94.805 | 90.136 | 100 | 40,915,584 |
+| 6 | B | 97.624 | 93.088 | 100 | 41,211,648 |
+
+| metric | pooled p50 A | B | pooled p95 A | B |
+|---|---:|---:|---:|---:|
+| wall ms | 94.805 | 94.613 | 107.870 | 104.925 |
+| main CPU ms | 90.136 | 89.984 | 92.633 | 95.638 |
+| process CPU ms | 100.000 | 100.000 | 110.000 | 100.000 |
+| allocated bytes | 40,915,584 | 41,211,648 | 40,915,736 | 41,211,800 |
+
+Median-of-fork medians are the same as these pooled p50s:
+wall 94.805/94.613 ms (-0.20%), main CPU 90.136/89.984
+ms (-0.17%), process CPU 100/100 ms, allocated bytes
+40,915,584/41,211,648 (+0.72%). Adjacent wall median
+changes -2.30%, +0.11%, +2.97%; no consistent broad win.
+The broad empirical p95 is the max of nine measured batches
+per lane, so it is only a bounded observation, not a
+tail-throughput claim.
+
+**Decision:** retain the strict finite branch-mask proof as an
+explicit source-reference flag only. The logical omission of
+2,326 active lanes does not establish a meaningful wall/CPU
+gain on either measured workload, and allocation increased.
+Do not enable by default or run another speculative variant of
+this proof. No change to the existing native cave volume and
+tile-writer default decisions, no global speed/TPS claim.
+
+Raw evidence:
+- [raw per-fork and all 360 measured sweep samples](evidence/native-stock-shallow-min-raw.json)
+- [broad 18 measured batches and diagnostics](evidence/native-stock-shallow-min-broad.tsv)
+- [broad six warmup summaries](evidence/native-stock-shallow-min-warm.tsv)
+
+Reproduction: Java classes from the specified base plus the
+opt-in candidate, verified stock assets and pinned native
+adapter. With an isolated available CPU, run
+`taskset -c 8 python3 java/tools/bench_stock_shallow_min_raw.py --native PINNED_NATIVE --adapter PINNED_ADAPTER --classpath JAVA_CP --assets STOCK_ASSETS --tools java/tools --report RESULT.json --cpu 8`.
+For the broad run compile `java/tools/NativeCaveVolumeLongWarm.java`
+against the same classes, then use six independent JVMs ABBAAB:
+`taskset -c 7 java -Xms500m -Xmx500m -XX:+UseSerialGC -XX:ActiveProcessorCount=1 -Dcalcite.tileBenchWarmups=30 -Dcalcite.referenceStockShallowMin=false -cp BENCH_CP calcite.world.NativeCaveVolumeLongWarm bench`
+(A false, B true). The harness verifies the full batch digest
+after every warmup/measurement; no parity gate may be weakened.

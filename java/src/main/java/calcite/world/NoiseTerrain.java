@@ -84,6 +84,16 @@ public final class NoiseTerrain {
             System.arraycopy(states,0,copy,0,copy.length);
             return copy;
         }
+        /** Read-only direct raw output scan, only the already proved
+         * stock narrow/dense layout. Other output owners retain scalar. */
+        TerrainRunPairs terrainRunPairs(){
+            int length=level.height()*256;
+            if(wide||properties!=ChunkProperties.vanilla26_4_1()||
+                    oceanFloor.length!=256||worldSurface.length!=256||marks.size()!=level.height()/16)
+                return null;
+            if(narrow!=null)return narrow.terrainRunPairs();
+            return states.length!=length?null:TerrainRunPairs.dense(states,length);
+        }
         NarrowRegionBlocks narrowRegionCopy(int[] nonAir){
             if(narrow!=null||wide||properties!=ChunkProperties.vanilla26_4_1())
                 throw new IllegalArgumentException("expected stock fresh terrain source");

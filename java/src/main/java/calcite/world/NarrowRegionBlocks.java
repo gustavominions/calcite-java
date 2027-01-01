@@ -91,6 +91,9 @@ final class NarrowRegionBlocks {
         for(int i=0;i<SECTION;i++)into[i]=rows[at+i];
     }
 
+    /** Direct output run scan; private char array never escapes. */
+    TerrainRunPairs terrainRunPairs(){return TerrainRunPairs.narrow(rows,used,limit);}
+
     int[] denseCopy(){
         int[] dense=new int[limit];
         for(int i=0;i<used;i++)dense[i]=rows[i];

@@ -10,6 +10,9 @@ import java.util.Map;
 /** Pinned pre-surface fill and base-column oracle, not the live world generator. */
 public final class TerrainOracle {
     private static final int MAX_VALUES=1<<22;
+    // Measured direct stock layout for the raw terrain probe only.
+    // Other output callers retain the scalar writer.
+    private static final boolean DIRECT_RUNS=Boolean.parseBoolean(System.getProperty("calcite.referenceRawTerrainRunPairs","true"));
     private TerrainOracle() {}
     public record Result(Map<String,Object> output,List<byte[]> blobs) {}
     private record Op(boolean fill,int x,int z) {}
@@ -44,7 +47,7 @@ public final class TerrainOracle {
         ByteArrayOutputStream sink=new ByteArrayOutputStream();
         try (DataOutputStream out=new DataOutputStream(sink)) {
             for (var op:ops) {
-                if (op.fill) writeChunk(terrain.stoneChunk(op.x,op.z,level,null),out);
+                if (op.fill) writeChunk(terrain.stoneChunk(op.x,op.z,level,null),out,DIRECT_RUNS);
                 else writeColumn(terrain.stoneColumn(op.x,op.z,level),out);
             }
         } catch(TerrainAquifer.Limit error) {
@@ -54,6 +57,14 @@ public final class TerrainOracle {
     }
 
     static void writeChunk(NoiseTerrain.Chunk chunk,DataOutputStream out) throws IOException {
+        writeChunk(chunk,out,false);
+    }
+
+    static void writeChunk(NoiseTerrain.Chunk chunk,DataOutputStream out,boolean direct) throws IOException {
+        if(direct){
+            var pairs=chunk.terrainRunPairs();
+            if(pairs!=null){pairs.writeFilled(chunk,out);return;}
+        }
         var runs=new ArrayList<int[]>();
         var level=chunk.level();
         for(int y=level.minY();y<level.topExclusive();y++) for(int z=0;z<16;z++) for(int x=0;x<16;x++) {
