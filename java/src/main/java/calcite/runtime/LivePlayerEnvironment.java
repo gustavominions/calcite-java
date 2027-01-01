@@ -41,7 +41,18 @@ final class LivePlayerEnvironment {
     private int frostSpeedTicks;
     private long frostSpeedRevision;
     private boolean freezeShown,frostOwnerSeen;
-    private final boolean ordinarySpeedBase;
+    private final boolean ordinarySpeedBase,ordinaryServerBody;
+    private static boolean ordinaryServerBody(CompoundTag saved){
+        if(saved==null)return true;
+        var fields=saved.children();var attrs=fields.get("attributes");
+        if(attrs!=null&&(!(attrs instanceof ListTag list)||!list.elements().isEmpty()))return false;
+        for(var key:List.of("RootVehicle","Vehicle","ShoulderEntityLeft","ShoulderEntityRight","shoulder_entity_left",
+                "shoulder_entity_right","FallFlying","NoGravity","NoPhysics","SleepingX","sleeping_pos",
+                "current_explosion_impact_pos")){
+            var value=fields.get(key);if(value!=null&&number(value,Double.NaN)!=0)return false;
+        }
+        return ordinarySpeedBase(saved);
+    }
     private static final double STOCK_WALK_SPEED=(double).1F;
     private static final int MOVEMENT_SPEED=26;
     private static final String SPEED_NAME="minecraft:movement_speed",FROST_SPEED="minecraft:powder_snow";
@@ -97,7 +108,7 @@ final class LivePlayerEnvironment {
     // (including server movement after the last packet) is not a new weather owner.
     private calcite.game.Vec3 insideTickFeet,insideFrom,insideTo;
     private TicketedStockLevel insideLevel;
-    private boolean insideInvalid;
+    private boolean insideInvalid,quietAccepted,travelReadUnproved;
     private static boolean ordinaryInside(AuthoritativeMovement.Snapshot motion){
         var p=motion.profile();var b=p.body();var posture=p.posture();
         return (p.mode()==AuthoritativeMovement.Mode.SURVIVAL||p.mode()==AuthoritativeMovement.Mode.ADVENTURE)&&
@@ -135,7 +146,7 @@ final class LivePlayerEnvironment {
     }
     private boolean quietInside(AuthoritativeMovement.Snapshot motion,TicketedStockLevel level,StockPlayVitals vitals,StockPlayInventoryOwner inventory,int initialFire)
             throws IOException{
-        var to=motion.position();
+        var to=motion.position();quietAccepted=false;
         try{
             int frozen=vitals.status().frozen();
             if(!level.quietPlayerWeather()||insideInvalid||initialFire>1||fire>0||vitals.health()<=0||frozen!=0&&!ordinaryFrozenOwner(vitals,inventory)||
@@ -207,7 +218,7 @@ final class LivePlayerEnvironment {
             // With nonpositive fire after fire_tick this neither hisses nor draws;
             // after_inside sets the player's immunity wait even on a missed fluid shape.
             if(level.acceptResidentReads(plan)){
-                fire=-20;
+                quietAccepted=true;fire=-20;
                 // Powder freeze happens before EXTINGUISH in each collector
                 // step; Living.ai_end retains it in snow unless immune. Air
                 // or water thaw only after after_inside. No false hiss/RNG.
@@ -235,7 +246,7 @@ final class LivePlayerEnvironment {
     }
 
     LivePlayerEnvironment(CompoundTag saved) {
-        ordinarySpeedBase=ordinarySpeedBase(saved);
+        ordinarySpeedBase=ordinarySpeedBase(saved);ordinaryServerBody=ordinaryServerBody(saved);
         if(saved==null)return;
         var fields=saved.children();
         fire=(int)number(fields.get("Fire"),-20);
@@ -342,7 +353,7 @@ final class LivePlayerEnvironment {
                 new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny(flags(motion))),
                 new PlayEntityMetadata.Field(6,new PlayEntityMetadata.IntegerField(20,motion.profile().body().pose().wireId())))));
     }
-    void reset() { fire=-20;forgetMovement();sentAir=300;sentBurning=false;sentFrozen=0;frostSpeedTicks=0;frostOwnerSeen=false;inWater=false;inLava=false;climbing=false; }
+    void reset() { fire=-20;forgetMovement();travelReadUnproved=false;sentAir=300;sentBurning=false;sentFrozen=0;frostSpeedTicks=0;frostOwnerSeen=false;inWater=false;inLava=false;climbing=false; }
     double fallDistance(){return fall;}
     void resetFall(){fall=0;fallStart=null;}
     void clampGlidingFall(double vy){if(vy>-.5&&fall>1)fall=1;}
@@ -421,6 +432,11 @@ final class LivePlayerEnvironment {
     List<byte[]> tick(int entity,AuthoritativeMovement.Snapshot motion,TicketedStockLevel level,Rules rules,
                       StockPlayVitals vitals,StockPlayInventoryOwner inventory,
                       java.util.function.Consumer<byte[]> tracked)throws IOException {
+        return tick(entity,motion,level,rules,vitals,inventory,tracked,null);
+    }
+    List<byte[]> tick(int entity,AuthoritativeMovement.Snapshot motion,TicketedStockLevel level,Rules rules,
+                      StockPlayVitals vitals,StockPlayInventoryOwner inventory,
+                      java.util.function.Consumer<byte[]> tracked,StockPlayerTravel.Source travel)throws IOException {
         if(!motion.loaded()||motion.awaitingTeleport()||!motion.profile().body().alive()||!(vitals.health()>0)){
             forgetMovement();return List.of();
         }
@@ -476,7 +492,35 @@ final class LivePlayerEnvironment {
             }
         }
         long priorFrostSpeed=frostSpeedRevision;
-        boolean touchedInside=quietInside(motion,level,vitals,inventory,initialFire);
+        boolean touchedInside;
+        // The exact local, clear air body has no callbacks, sounds, game
+        // events, items or actor effects between its movement and snap.
+        // Its server leg is NOT acceptedMove: native owned=false never
+        // increases the player's fall or client movement counters here.
+        StockPlayerTravel.Turn carried=null;
+        if(travel!=null&&ordinaryServerBody&&!travelReadUnproved&&initialFire<=1&&fire<=0&&!water&&!lava&&!flame&&!climbing&&!touchedWater
+                &&contacts==null&&vitals.status().air()==300&&vitals.status().frozen()==0&&vitals.effects().chain().effects().isEmpty()
+                &&!insideInvalid&&(insideLevel==null||insideLevel==level)
+                &&(insideTickFeet==null||insideTickFeet.equals(motion.position()))
+                &&(insideFrom==null||insideFrom.equals(motion.position())&&insideTo.equals(motion.position()))
+                &&(previousLevel==null||previousLevel==level&&previousPosition.equals(motion.position()))
+                &&StockPlayerTravel.empty(inventory)){
+            carried=travel.begin(entity,motion,level);
+        }
+        try{
+            if(carried!=null){
+                insideFrom=motion.position();motion=carried.snapshot();insideTo=motion.position();insideLevel=level;
+            }
+            touchedInside=quietInside(motion,level,vitals,inventory,initialFire);
+            // Unrepresented prior inside callbacks may have left a
+            // persistent native stuck/body effect. Don't restart a dry
+            // travel witness from a later air cell with unknown history.
+            if(!quietAccepted)travelReadUnproved=true;
+        }finally{
+            if(carried!=null){
+                carried.close();motion=carried.snapshot();insideTickFeet=motion.position();
+            }
+        }
         var feet=motion.position();
         int ex=floor(feet.x()),ez=floor(feet.z());
         double eye=feet.y()+(float)motion.profile().body().pose().eyeHeight(motion.profile().body().scale());

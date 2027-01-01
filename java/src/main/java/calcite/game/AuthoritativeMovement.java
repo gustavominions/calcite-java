@@ -165,6 +165,66 @@ public final class AuthoritativeMovement {
         lastGood = physics.position();
     }
 
+    /** Native player body_of/travel/body_back, narrowly for an owner-verified
+     * clear held vertical air path. Not packet input, a teleport, or a new
+     * client movement authority. The caller proves the exact live terrain,
+     * ordinary attributes, absence of contacts/receivers and the owner cut. */
+    public final class DryServerTravel implements AutoCloseable {
+        private final Thread owner=Thread.currentThread();
+        private final Physics source,travelled;
+        private final Profile entryProfile;
+        private boolean published,closed;
+        private DryServerTravel(Physics source,Physics travelled){
+            this.source=source;this.travelled=travelled;entryProfile=profile;
+        }
+        public void bodyBack(){
+            if(Thread.currentThread()!=owner||published||closed||physics!=source||profile!=entryProfile)
+                throw new IllegalStateException("stale player body loan");
+            physics=travelled;published=true;
+        }
+        @Override public void close(){
+            if(Thread.currentThread()!=owner||closed)throw new IllegalStateException("stale player travel return");
+            closed=true;
+            if(published){
+                if(physics!=travelled||profile!=entryProfile)throw new IllegalStateException("player body changed during dry travel");
+                // Native do_tick restores first-good feet, not the retained
+                // vertical motion or collision flags from body_back.
+                physics=new Physics(source.position(),travelled.velocity(),travelled.onGround(),
+                        travelled.horizontalCollision(),travelled.verticalCollision(),travelled.verticalBelow(),
+                        travelled.supportingBlock(),travelled.blockless());
+            }
+        }
+    }
+    /** Owner only. The real collision owner must not hold an unconsumed
+     * sticky multiplier. Nothing is published by preparing this receipt. */
+    public DryServerTravel prepareHeldDryServerTravel(){
+        var s=snapshot();var b=profile.body();var v=physics.velocity();
+        if(disconnected!=null||!s.loaded()||s.awaitingTeleport()||
+                (profile.mode()!=Mode.SURVIVAL&&profile.mode()!=Mode.ADVENTURE)||
+                !profile.abilities().equals(Abilities.SURVIVAL)||!profile.posture().equals(Posture.ON_FOOT)||
+                !b.equals(Body.PLAYER)||physics.onGround()||physics.supportingBlock()!=null||physics.blockless()||
+                !(world instanceof MovementCollisionWorld collision)||collision.nativeStuckPending()||
+                v.x()!=0||v.z()!=0||!Double.isFinite(v.y())||Math.abs(v.y())>=1)return null;
+        // aiStep snaps small motion; zero-input move_relative adds positive zero.
+        double vy=(Math.abs(v.y())<.003?0:v.y())+0.0;
+        var wanted=new Vec3(0,vy,0);var p=physics.position();
+        var snapped=new Physics(p,wanted,false,physics.horizontalCollision(),physics.verticalCollision(),
+                physics.verticalBelow(),null,false);
+        var input=new Snapshot(snapped,s.facing(),s.profile(),s.firstGood(),s.lastGood(),s.knownMovement(),
+                s.tick(),s.movePackets(),s.knownPackets(),s.floating(),s.floatingTicks(),s.loaded(),s.awaitingTeleport());
+        // Actual existing collider, with no jump/crouch or retained stuck.
+        var moved=collision.simulate(input,wanted,false);
+        if(!moved.position().equals(new Vec3(p.x(),p.y()+vy,p.z()))||moved.onGround()||
+                moved.horizontalCollision()||vy!=0&&moved.verticalCollision()||
+                !moved.velocity().equals(wanted))return null;
+        // Body.collide_move retains vertical flags when a client-owned
+        // body does not move vertically. The ordinary air drag is f32.
+        float drag=1F-(1F-.98F)*1F;
+        var carried=new Physics(moved.position(),new Vec3(0,(vy-b.gravity())*(double)drag,0),
+                false,false,vy==0&&physics.verticalCollision(),vy==0&&physics.verticalBelow(),null,false);
+        return new DryServerTravel(physics,carried);
+    }
+
     /** Apply the look carried by a use-item packet without changing position or velocity. */
     public void useItemRotation(float yaw, float pitch) {
         float y = facing.yaw(), x = facing.pitch();

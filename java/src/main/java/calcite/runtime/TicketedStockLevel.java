@@ -56,6 +56,13 @@ public final class TicketedStockLevel implements AutoCloseable {
     }
     boolean quietPlayerWeather(){check();return playerRain!=null&&!closing&&residentReadWhole&&chunks.permitsOrdinaryResidentReads();}
     /** Player.inside uses in_rain (not ask_rain) even when its fire is already out. */
+    /** Existing one-player held owner, not a request to admit or move a
+     * ticket. Refuse regional/managed/unknown/loading and rainy turns. */
+    boolean stockDryPlayerTravelReady(int entity,AuthoritativeMovement.Snapshot player){
+        check();return quietPlayerWeather()&&!playerRaining.getAsBoolean()&&privateManagedWalker==-1&&privateManagedForced.isEmpty()
+                &&players.size()==1&&ownsLocalRelativeStart(entity,player)
+                &&stockDropperTickReady(ChunkPos.containing(player.position().x(),player.position().z()));
+    }
     void appendPlayerRain(BlockPos feet,int top,NativeResidentChunkReads.Plan plan){
         if(playerRaining.getAsBoolean()&&!playerRain.test(feet,plan))playerRain.test(new BlockPos(feet.x(),top,feet.z()),plan);
     }

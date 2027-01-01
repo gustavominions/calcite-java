@@ -4863,6 +4863,13 @@ public final class LiveItemEntities {
         }
         return true;
     }
+    /** Local player travel before do_tick snaps it back. No other body
+     * may be picked up/pushed, nor an opaque boat/holder guessed away. */
+    boolean stockPlayerAirTravelEmpty(Aabb body,Vec3 wanted){
+        check();return simpleCarryResidents(body,wanted)&&items.isEmpty()&&mobs.count()==0
+                &&mobs.fireballViews().isEmpty()&&orbs.views().isEmpty()&&fireworks.views().isEmpty()
+                &&snowballs.views().isEmpty()&&arrows.count()==0;
+    }
     /** An existing admitted body at its held-center edge. Missing neighbors
      * have no active resident body; a stale or opaque parked column is not
      * evidence of an empty one. Actual read/movement authorization is separate. */

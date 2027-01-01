@@ -1562,8 +1562,19 @@ public final class PreparedWorldPlay implements AutoCloseable {
             var pluginExperience=vitals.takePluginExperience(entry.join().entityId());
             if(!pluginExperience.isEmpty())play.emitPreparedPeer(pluginExperience);
             if(ticketLevel!=null&&entry!=null&&stockInventory!=null){
+                StockPlayerTravel.Source travel=null;
+                var dimension=currentDimension(entry.join().dimension());
+                try{if(play.preparedEntityInLevel()&&!play.residentShift()&&ticketShapes.pinnedStock()
+                        &&!entry.motion().snapshot().physics().onGround()
+                        &&world.dataPacks().enabled().equals(List.of("vanilla"))
+                        &&ticketWorld.liveHooks(dimension).map(h->h.world().stablePassiveSupport()).orElse(false)
+                        &&(cohortMovement==null||!cohortMovement.listensForMove()&&!cohortMovement.listensForMoveBlock())){
+                    var items=ticketWorld.liveItems(dimension).orElse(null);
+                    if(items!=null)travel=new StockPlayerTravel.Source(entry.motion(),ticketLevel,items,
+                            world.liveBorder(dimension).bounds(),p->{publishOrbBody(items,p);followResidents(items,p);});
+                }}catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
                 var packets=vitals.environmentTick(entry.join().entityId(),entry.motion().snapshot(),ticketLevel,stockInventory,
-                        this::publishTracked);
+                        this::publishTracked,travel);
                 if(!packets.isEmpty())play.emitPreparedPeer(packets);
                 var motion=entry.motion().snapshot();
                 if(motion.loaded()&&!motion.awaitingTeleport()&&motion.profile().body().alive()

@@ -188,6 +188,12 @@ public final class StockPlayVitals {
         check();try{return environment.tick(entity,motion,level,currentEnvironmentRules(),this,inventory,tracked);}
         catch(java.io.IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
+    java.util.List<byte[]> environmentTick(int entity,calcite.game.AuthoritativeMovement.Snapshot motion,
+            TicketedStockLevel level,StockPlayInventoryOwner inventory,java.util.function.Consumer<byte[]> tracked,
+            StockPlayerTravel.Source travel){
+        check();try{return environment.tick(entity,motion,level,currentEnvironmentRules(),this,inventory,tracked,travel);}
+        catch(java.io.IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
     void completedFall(java.util.function.BiConsumer<calcite.game.Vec3,calcite.game.Vec3> observer){
         check();environment.completedFall(observer);
     }
