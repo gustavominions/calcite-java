@@ -5679,6 +5679,17 @@ final class LiveResidentMobs {
         // increment after cooldown. Only accepted goes through armor/effects/absorption.
         return new Strike(target,amount,offered,accepted,push,healthDamage,timing,kind,m.playerMemory>0,m.jockey,fire,left);
     }
+    /** Existing held ordinary passive rows only. This projection never
+     * returns a mutable body or lets a foreign actor observe a local object. */
+    Optional<List<ResidentForeignSpatialCut.Value>> foreignPassiveRows(Set<ChunkPos> visible){
+        var rows=new ArrayList<ResidentForeignSpatialCut.Value>();
+        for(var m:mobs.values())if(visible.contains(m.column())){
+            if(!switch(m.name){case "minecraft:cow","minecraft:mooshroom","minecraft:pig","minecraft:sheep","minecraft:chicken"->true;default->false;}
+                    ||m.health<=0||m.death!=0||!knownCarryPeer(m)||m.pendingLidMove||m.stuck!=LiveItemEntities.ResidentStuck.NONE)return Optional.empty();
+            rows.add(new ResidentForeignSpatialCut.Value(m.id,m.uuid,m.name,ResidentForeignSpatialCut.MOBS,m.pos,m.box(),m.pushAdmission));
+        }
+        return Optional.of(List.copyOf(rows));
+    }
     void copyEntityReads(int dimension,java.util.function.Consumer<RegionActors.EntityRead> sink){
         for(var mob:mobs.values())sink.accept(entityRead(dimension,mob));
     }

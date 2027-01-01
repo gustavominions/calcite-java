@@ -774,6 +774,11 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
      * remains the reference/replay factory with its original scheduling. */
     public Cohort beginOrdinaryFresh(ChunkPos pos)throws IOException{
         Objects.requireNonNull(pos);
+        if(kind==Kind.NOISE&&dimension.equals("minecraft:overworld")&&dimensionType.equals("minecraft:overworld")
+                &&sky&&structures&&structureAssets!=null&&noise.equals("minecraft:overworld")
+                &&source.stockNearestSource(noise))
+            return FreshStockDecoration.scheduledWithStructures(pos,noise,seed,level,source,surfaces,carvers,facts,
+                    structureAssets.assets(),structureAssets.pools(),structureAssets.templates());
         if(!guardedPreTerrainOwner())return begin(pos);
         return FreshStockDecoration.scheduledWithoutStructures(pos,noise,seed,level,source,surfaces,carvers,facts,
                 structureAssets==null?null:structureAssets.templates());

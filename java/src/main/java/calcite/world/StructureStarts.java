@@ -68,6 +68,12 @@ final class StructureStarts {
     private StructureStartIndex index;
     private boolean nativeBlockSpreads;
     private final StructureChunkBits referenceWindows=new StructureChunkBits();
+    // A fresh scheduler's mathematical STARTS extent is separate
+    // from the mutable terrain/decoration closure. Never acquire a
+    // new starting column on a dependent terrain/placement lookup.
+    private Set<ChunkPos> scheduledBlocks;
+    private Set<ChunkPos> madeBlocks;
+    private ChunkPos buildingBlock;
 
     StructurePlacements.RingStages prepareStockRingStages(){return placement.prepareStockRingStages();}
 
@@ -257,6 +263,48 @@ final class StructureStarts {
         TerrainOracle.writeChunk(filled,out);
     }
 
+    boolean independentColdStartBlocks(List<ChunkPos> blocks){
+        return pristine==null&&placement.independentColdStartBlocks(blocks);
+    }
+    void beginScheduledBlocks(List<ChunkPos> blocks){
+        if(pristine!=null||nativeBlockSpreads||scheduledBlocks!=null||!starts.isEmpty()
+                ||emptyStarts.regionCount()!=0||index!=null||!independentColdStartBlocks(blocks))
+            throw new IllegalStateException("fresh independent stock starts required");
+        scheduledBlocks=Set.copyOf(blocks);
+        if(scheduledBlocks.size()!=blocks.size())throw new IllegalStateException("duplicate start block");
+        madeBlocks=new HashSet<>();
+    }
+    /** Actual native 4x4 STARTS order with the already-tested scalar
+     * structure factory. The independent spread-mask experiment is
+     * not enabled by this functional scheduler port. */
+    void advanceScheduledBlock(ChunkPos block){
+        if(scheduledBlocks==null||!scheduledBlocks.contains(block)||madeBlocks.contains(block)||buildingBlock!=null)
+            throw new IllegalStateException("outside pending scheduled starts");
+        int x0=Math.multiplyExact(block.x(),4),z0=Math.multiplyExact(block.z(),4);
+        int limit=30_000_000>>4;
+        if(x0<-limit||z0<-limit||x0>limit-4||z0>limit-4)
+            throw new IllegalStateException("scheduled starts outside world");
+        buildingBlock=block;
+        try{
+            for(int z=z0;z<z0+4;z++)for(int x=x0;x<x0+4;x++)startsAt(x,z);
+            madeBlocks.add(block);
+        }finally{buildingBlock=null;}
+    }
+    /** Immutable existing receipt; does not trigger another factory or
+     * grant a terrain body. Read only after the whole block succeeds. */
+    List<List<Start>> scheduledBlockRows(ChunkPos block){
+        if(madeBlocks==null||!madeBlocks.contains(block))throw new IllegalStateException("start block not made");
+        var rows=new ArrayList<List<Start>>(16);
+        int x0=block.x()<<2,z0=block.z()<<2;
+        for(int z=z0;z<z0+4;z++)for(int x=x0;x<x0+4;x++){
+            var at=new ChunkPos(x,z);
+            var row=starts.get(at);
+            if(row==null&&!emptyStarts.contains(x,z))throw new IllegalStateException("missing scheduled start row");
+            rows.add(row==null?List.of():row);
+        }
+        return List.copyOf(rows);
+    }
+
     /** Explicit native 4x4 source comparison owner. Retained views keep
      * their physical start authority and ordinary scalar defaults. */
     StructureStarts withNativeBlockSpreads(){
@@ -280,6 +328,8 @@ final class StructureStarts {
         var p=new ChunkPos(cx,cz);
         var found=starts.get(p);
         if(found!=null)return found;
+        if(scheduledBlocks!=null&&!new ChunkPos(cx>>2,cz>>2).equals(buildingBlock))
+            throw new IllegalStateException("start read before its admitted block: "+p);
         if(pristine==null&&spread==null&&window!=null){
             final int limit=30_000_000>>4;
             int x0=cx&~3,z0=cz&~3;

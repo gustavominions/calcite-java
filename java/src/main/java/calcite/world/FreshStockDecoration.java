@@ -92,9 +92,9 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     // Cold stock schedule confined to this admitted cohort. Its aligned
     // immutable quart rows never authorize an additional terrain body.
     private List<NativeStockBiomeSchedule.Job> nativeBiomeSchedule;
-    private boolean liveNativeBiomeSchedule;
+    private boolean liveNativeBiomeSchedule,liveNativeStarts;
     private Map<Integer,List<ChunkPos>> nativeBiomeRelease=Map.of();
-    private int nativeBiomeNext,nativeBiomeBlocks;
+    private int nativeBiomeNext,nativeBiomeBlocks,nativeStartBlocks;
 
     private StructurePlacements.RingStages roomRings;
     private final Map<ChunkPos,ChunkNbtDocument> saved;
@@ -168,12 +168,34 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         return cohort;
     }
 
+    /** The ordinary canonical all-fresh structured cohort already
+     * owns its geometry and mutable dependency cut. Schedule only
+     * mathematically independent STARTS blocks; unresolved overlapping
+     * native ring waits or edges preserve the original owner. */
+    static FreshStockDecoration scheduledWithStructures(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
+            ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,Path facts,
+            StructureAssets assets,JigsawPools pools,StockStructureTemplates templates)throws IOException{
+        var cohort=withStructures(center,name,seed,level,source,surfaces,carvers,facts,assets,pools,templates);
+        if(!cohort.narrowFreshBodies||!cohort.biomes.stockBlockEligible()||!NativeStockBiomeSchedule.blockBounds(cohort.terrainPlan))
+            return cohort;
+        var plan=NativeStockBiomeSchedule.plan(center,cohort.terrainPlan,cohort.decorationPlan);
+        var starts=NativeStockBiomeSchedule.startBlocks(plan);
+        if(!NativeStockBiomeSchedule.startBlockBounds(starts)||!cohort.structureCheck.independentColdStartBlocks(starts))
+            return cohort;
+        cohort.structureCheck.beginScheduledStarts(starts);
+        cohort.nativeBiomeSchedule=plan;
+        cohort.nativeBiomeRelease=NativeStockBiomeSchedule.pureHaloRelease(plan,cohort.terrainPlan);
+        cohort.liveNativeBiomeSchedule=true;cohort.liveNativeStarts=true;
+        cohort.skipEmptyNativeMarkers();
+        return cohort;
+    }
+
     private void skipEmptyNativeMarkers(){
         if(!liveNativeBiomeSchedule)return;
         while(nativeBiomeNext<nativeBiomeSchedule.size()){
             var k=nativeBiomeSchedule.get(nativeBiomeNext).kind();
-            if(k!=NativeStockBiomeSchedule.Kind.STARTS&&k!=NativeStockBiomeSchedule.Kind.FINISH)break;
-            // No structure work in this owner; actual FINISH is performed
+            if(k!=NativeStockBiomeSchedule.Kind.FINISH&&(k!=NativeStockBiomeSchedule.Kind.STARTS||liveNativeStarts))break;
+            // Only absent structure work is a marker; actual FINISH is performed
             // by the existing caller after take. Never time empty markers.
             nativeBiomeNext++;
         }
@@ -197,6 +219,11 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 ?null:nativeBiomeSchedule.get(nativeBiomeNext);
     }
     int nativeBiomeBlocks(){return nativeBiomeBlocks;}
+    int nativeStartBlocks(){return nativeStartBlocks;}
+    List<List<StructureStarts.Start>> scheduledStartRows(ChunkPos block){
+        if(!liveNativeStarts)throw new IllegalStateException("not structured scheduled owner");
+        return structureCheck.scheduledStartRows(block);
+    }
     int retainedNativeBiomeRows(){return nativeBiomeSchedule==null?0:quarts.size();}
 
     int stockBiomeBlockSteps(){return stockBiomeJobs==null?0:stockBiomeJobs.blocksDone();}
@@ -634,7 +661,15 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
             if(nativeBiomeSchedule!=null){
                 if(nativeJob==null)return false;
                 switch(nativeJob.kind()){
-                    case STARTS, FINISH -> { // empty starts / final readiness, never actual publication
+                    case STARTS -> {
+                        if(liveNativeStarts){
+                            structureCheck.advanceScheduledStarts(nativeJob.pos());
+                            nativeStartBlocks++;
+                            nativeBiomeStepDone();
+                        }else nativeBiomeNext++;
+                        return true;
+                    }
+                    case FINISH -> { // final readiness, never actual publication
                         nativeBiomeNext++;
                         return true;
                     }
@@ -675,7 +710,8 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                     if(sharedFresh&&sharedBasis.positiveStructures()){
                         var proven=structureCheck.provenTerrain(pos);base=proven.terrain();structureProof=proven.proof();
                         provedStructureBases++;if(structureProof.adapted())adaptedBases++;
-                    }else if(placesStructures()) base=structureCheck.filteredTerrain(pos,null);
+                    }else if(placesStructures()) base=nativeJob==null?structureCheck.filteredTerrain(pos,null)
+                            :structureCheck.decorationTerrain(pos,this::biome);
                     else if(nativeJob!=null)base=terrain.decorationChunk(pos.x(),pos.z(),level,null,this::biome);
                     else base=terrain.chunk(pos.x(),pos.z(),level);
                 } else {

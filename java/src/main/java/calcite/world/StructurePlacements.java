@@ -74,6 +74,39 @@ public final class StructurePlacements {
         return ringLocations.computeIfAbsent(entry.name,unused->rings(r));
     }
 
+    /** Native Scheduler.need delays a STARTS block if an unresolved
+     * ring origin can meet its rectangle or exclusion envelope. Admit
+     * the independent cold schedule only when the actual eligible ring
+     * distances prove separation for every origin, regardless of seed.
+     * The nearest radius is at least 2.75*distance. Dividing by 1.5
+     * rather than sqrt(2), then subtracting two for rounding, is a
+     * conservative lower bound on one origin coordinate's magnitude.
+     * Native expands each block by 2*RING_REACH + most_exclusion,
+     * including excluded sets in the verified definition table. */
+    boolean independentColdStartBlocks(List<ChunkPos> blocks){
+        int exclusion=0;
+        for(var entry:byName.values()){
+            var common=switch(entry.placement){
+                case RandomSpread r->r.rule;
+                case Concentric r->r.rule;
+                case Origin ignored->null;
+            };
+            if(common!=null)exclusion=Math.max(exclusion,common.exclusion);
+        }
+        long reach=16L+exclusion;
+        for(var entry:concentricSets()){
+            var ring=(Concentric)entry.placement;
+            if(ring.distance<=0)return false;
+            long inner=11L*ring.distance/6L-2;
+            for(var block:blocks){
+                long x=(long)block.x()*4,z=(long)block.z()*4;
+                long max=Math.max(Math.max(Math.abs(x),Math.abs(x+3)),Math.max(Math.abs(z),Math.abs(z+3)));
+                if(max+reach>=inner)return false;
+            }
+        }
+        return !blocks.isEmpty();
+    }
+
     /** Native prepare_block_spread for one stock 4x4 Starts job. This
      * is a positional candidate mask, never a generated start or an
      * authorization to skip the remaining frequency/exclusion checks. */

@@ -68,6 +68,16 @@ public final class FreshWorldTerrain {
         return freshStructureOwner&&starts!=null?starts.prepareStockRingStages():null;
     }
 
+    boolean independentColdStartBlocks(List<ChunkPos> blocks){
+        return freshStructureOwner&&starts!=null&&starts.independentColdStartBlocks(blocks);
+    }
+    void beginScheduledStarts(List<ChunkPos> blocks){
+        if(!independentColdStartBlocks(blocks))throw new IllegalStateException("requires independent fresh structure owner");
+        starts.beginScheduledBlocks(blocks);
+    }
+    void advanceScheduledStarts(ChunkPos block){starts.advanceScheduledBlock(block);}
+    List<List<StructureStarts.Start>> scheduledStartRows(ChunkPos block){return starts.scheduledBlockRows(block);}
+
     /** Generate starts and references before applying their density contribution to the surface and carvers. */
     public Column generate(ChunkPos position) {
         requireBounds(position);

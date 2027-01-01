@@ -1,0 +1,8 @@
+native structured 417 planned / 416 real jobs, 72 real STARTS / 1152 exact rows / 6 positives / 801 pieces, 25 biome blocks / 289 retained rows verified, 225 TERRAIN, 94 DECORATE, native semantic FULL 94442 and exact packet 57886, old raw exact, two cold physical rows; fixed/ring/replay refusal
+existing native FULL key-order differences only: [, /Heightmaps, /structures]; current Java raw 07f965a631a179be3af82df7010b6017a3fe11343cf2843a00101e8480016a09
+two actual overlapping structured ticketed workers: 1088 real generation stages (256 existing rings), two Finish; old raw FULL/packets/sidecars exact, native A semantic FULL+raw packet exact, two physical cold Anvil; only two existing source demands/tickets
+normal stock factory: 344 real stages, 25 immutable biome blocks, 175 pure halo rows released at last read, peak 289, 225 terminal terrain tables then zero, exact native FULL 47684 bytes; fixed and generic refusal
+order  [zPos, block_entities, yPos, LastUpdate, structures, InhabitedTime, xPos, Heightmaps, sections, isLightOn, block_ticks, PostProcessing, DataVersion, fluid_ticks, status] [zPos, block_entities, yPos, LastUpdate, structures, InhabitedTime, xPos, Heightmaps, sections, block_ticks, PostProcessing, DataVersion, fluid_ticks, status, isLightOn]
+order /structures [References, starts] [starts, References]
+order /Heightmaps [OCEAN_FLOOR, MOTION_BLOCKING_NO_LEAVES, MOTION_BLOCKING, WORLD_SURFACE] [WORLD_SURFACE, OCEAN_FLOOR, MOTION_BLOCKING, MOTION_BLOCKING_NO_LEAVES]
+semantic equal=true orders=3 values=0

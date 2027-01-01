@@ -3263,8 +3263,59 @@ public final class LiveItemEntities {
     public void projectileImpact(java.util.function.Predicate<ProjectileImpact> gate){
         check();ordinaryProjectileImpact=java.util.Objects.requireNonNull(gate);snowballs.impactGate(gate);
     }
+    // The existing published layout is also the only owner-directory
+    // input to the explicit foreign read cut. No ordinary tick captures it.
+    private RegionLayout.Snapshot residentReadLayout;
+    private int residentReadDimension;
+    private ResidentForeignSpatialCut residentForeignRead;
     void publishSpawnRegionCut(RegionLayout.Snapshot layout,int dimension){
-        check();if(spawning!=null)spawning.publishRegionCut(layout,dimension,java.util.concurrent.ForkJoinPool.commonPool());
+        check();residentReadLayout=layout;residentReadDimension=dimension;residentForeignRead=null;
+        if(spawning!=null)spawning.publishRegionCut(layout,dimension,java.util.concurrent.ForkJoinPool.commonPool());
+    }
+    /** Explicit, owner-local, read-only comparison cut. The existing
+     * resident sidecars must be physically complete for every current
+     * accessible column in the caller's bounded query envelope. This is
+     * never a request to admit a body, allocate a ticket, or run an actor. */
+    Optional<ResidentForeignSpatialCut> captureResidentForeignRead(Aabb area){
+        check();if(residentForeignRead!=null)throw new IllegalStateException("foreign resident cut already open");
+        var layout=residentReadLayout;int dim=residentReadDimension;
+        var scope=ResidentForeignSpatialCut.Columns.of(area);
+        if(scope==null||layout==null||layout.regionsIn(dim).size()<2||!world.headlessFrameAudienceFree()
+                ||layout.regions().stream().anyMatch(r->r.dim()==dim&&!r.players().isEmpty()))return Optional.empty();
+        record PhysicalRoot(String type,ChunkPos column){}
+        var visible=new HashSet<ChunkPos>();var physical=new HashMap<UUID,PhysicalRoot>();
+        for(int x=scope.x0();x<=scope.x1();x++)for(int z=scope.z0();z<=scope.z1();z++){
+            var at=new ChunkPos(x,z);
+            if(!world.residentSearchAccessible(at)){if(!world.residentSearchKnownClosed(at))return Optional.empty();continue;}
+            var col=columns.get(at);
+            if(col==null||!col.untouched.isEmpty()||dirty.contains(at)||!world.available(at))return Optional.empty();
+            for(var root:col.saved.entities()){
+                var fields=root.children();var uuid=uuid(fields.get("UUID"));
+                if(uuid==null||!(fields.get("id") instanceof StringTag kind)||physical.putIfAbsent(uuid,new PhysicalRoot(kind.value(),at))!=null)return Optional.empty();
+            }
+            visible.add(at);
+        }
+        var rows=new ArrayList<ResidentForeignSpatialCut.Value>();
+        var passive=mobs.foreignPassiveRows(visible);if(passive.isEmpty())return Optional.empty();
+        rows.addAll(passive.orElseThrow());
+        for(var i:items.values())if(visible.contains(i.column())){
+            if(i.data.removed()||!i.nativeLidCandidate||i.data.thrower()!=null||i.portalCooldown!=0||i.pendingLidMove)return Optional.empty();
+            rows.add(new ResidentForeignSpatialCut.Value(i.entity,i.uuid,"minecraft:item",ResidentForeignSpatialCut.ITEMS,i.position,box(i.position),i.pushAdmission));
+        }
+        // Require a complete physical root roster for this supported slice,
+        // not a guessed empty result for an opaque or unsaved resident.
+        if(physical.size()!=rows.size())return Optional.empty();
+        for(var row:rows)if(!new PhysicalRoot(row.type(),row.column()).equals(physical.remove(row.uuid())))return Optional.empty();
+        try{residentForeignRead=new ResidentForeignSpatialCut(layout,dim,scope,visible,rows);return Optional.of(residentForeignRead);}
+        catch(IllegalArgumentException outside){return Optional.empty();}
+    }
+    Optional<List<ResidentForeignSpatialCut.Row>> residentForeignIn(ResidentForeignSpatialCut cut,long reader,Aabb area,int except,int kinds){
+        check();if(cut==null||residentForeignRead!=cut)throw new IllegalStateException("stale or foreign resident read cut");
+        return cut.foreignIn(reader,area,except,kinds);
+    }
+    void closeResidentForeignRead(ResidentForeignSpatialCut cut){
+        check();if(cut==null||residentForeignRead!=cut)throw new IllegalStateException("stale or foreign resident read cut");
+        residentForeignRead=null;
     }
     public void spawnSettings(StockSpawnSettings settings){
         check();if(spawning!=null)throw new IllegalStateException("spawn settings already bound");

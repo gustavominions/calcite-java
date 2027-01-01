@@ -12,10 +12,12 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * The native single-worker, cold structure-free Generator.full order.
+ * The native single-worker cold Generator.full order without waiting ring searches.
  * PEEK readiness here is purely mathematical: the caller has admitted a
  * detached all-fresh cut. No storage, holder, demand or ticket is acquired.
- * STARTS are empty. BIOMES are complete aligned tables, including the pure
+ * STARTS are empty markers only for the structure-free owner; the
+ * independent structured owner executes each actual block. BIOMES are
+ * complete aligned tables, including the pure
  * halo beyond the existing TERRAIN set. No new terrain/decor jobs are admitted.
  */
 final class NativeStockBiomeSchedule {
@@ -166,6 +168,17 @@ final class NativeStockBiomeSchedule {
             if(x< -LIMIT||z< -LIMIT||x+3>=LIMIT||z+3>=LIMIT)return false;
         }
         return true;
+    }
+
+    static List<ChunkPos> startBlocks(List<Job> schedule){
+        return schedule.stream().filter(j->j.kind==Kind.STARTS).map(Job::pos).toList();
+    }
+    static boolean startBlockBounds(List<ChunkPos> blocks){
+        for(var p:blocks){
+            long x=(long)p.x()*4,z=(long)p.z()*4;
+            if(x< -LIMIT||z< -LIMIT||x+3>=LIMIT||z+3>=LIMIT)return false;
+        }
+        return !blocks.isEmpty();
     }
 
     /** Table owner lifetime of the pure halo only: Native terrain reads
