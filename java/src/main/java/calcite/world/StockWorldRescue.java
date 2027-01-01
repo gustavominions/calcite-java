@@ -23,7 +23,7 @@ final class StockWorldRescue implements AutoCloseable {
     private final Path journalDirectory;
     private final RescueJournalRotation rotation;
     private volatile long tick;
-    private long generation; // serial journal owner; advances only on an accepted large metadata base
+    private long generation; // serial journal owner; advances on an accepted large metadata/selected epoch base
 
     private StockWorldRescue(Path world, Path journalDirectory,String level, RescueJournalRotation rotation) {
         this.world = world;
@@ -324,8 +324,39 @@ final class StockWorldRescue implements AutoCloseable {
         }
         return records;
     }
+    enum MixedFamily { PLAYER, POI, TERRAIN, ENTITIES, LEVEL, ANCILLARY }
+    static final class MixedEpoch {
+        private final StockWorldRescue owner;
+        private final RescueJournalRotation.MetadataBase base;
+        private final java.util.EnumSet<MixedFamily> accepted=java.util.EnumSet.noneOf(MixedFamily.class);
+        private MixedEpoch(StockWorldRescue owner,RescueJournalRotation.MetadataBase base){this.owner=owner;this.base=base;}
+    }
+    private MixedEpoch activeMixedEpoch;
+    private void requireMixedEpoch(MixedEpoch epoch)throws IOException{
+        if(epoch==null||epoch.owner!=this||activeMixedEpoch!=epoch)throw new IOException("stale selected mixed epoch receipt");
+    }
+    synchronized void acceptMixedFamily(MixedEpoch epoch,MixedFamily family)throws IOException{
+        if(epoch==null)return;
+        requireMixedEpoch(epoch);
+        if(!epoch.accepted.add(family))throw new IOException("selected mixed family already accepted");
+    }
+    synchronized void finishMixedEpoch(MixedEpoch epoch)throws IOException{
+        if(epoch==null)return;
+        requireMixedEpoch(epoch);
+        if(epoch.accepted.size()!=MixedFamily.values().length)throw new IOException("selected mixed physical receipts are incomplete");
+        rotation.endMixedBase(epoch.base);activeMixedEpoch=null;
+    }
+    synchronized boolean verifyMixedClockRules(MixedEpoch epoch,Map<Path,byte[]> images)throws IOException{
+        requireMixedEpoch(epoch);
+        return rotation.verifyMixedFiles(epoch.base,pendingClockRuleRows(images));
+    }
+    synchronized RescueJournalRotation.OrdinaryDebt retainMixedDebt(MixedEpoch epoch,RescueJournalRotation.OrdinaryFile family,
+            RescueJournalRotation.OrdinaryDebt prior,byte[] intended)throws IOException{
+        requireMixedEpoch(epoch);
+        return rotation.retainMixedDebt(epoch.base,family,prior,intended);
+    }
     record OrdinaryMixedReceipts(List<OrdinarySpatialReceipt> pois,List<OrdinarySpatialReceipt> terrain,List<OrdinaryEntityReceipt> entities,
-            List<OrdinaryPlayerReceipt> players){}
+            List<OrdinaryPlayerReceipt> players,MixedEpoch epoch){}
     synchronized OrdinaryMixedReceipts ordinaryMixedImages(Map<Path,byte[]> metadata,
             List<WorldTimeFiles.OrdinaryReadySavedData> rows,List<WorldTimeFiles.PreparedFixedOrdinary<?>> fixed,
             List<StockJournaledPoiCut.Ready> pois,List<StockTerrainPeriodicCut.MixedReady> terrain,
@@ -352,19 +383,27 @@ final class StockWorldRescue implements AutoCloseable {
         if(records.isEmpty())return null;
         for(var row:records)if(!keys.add(row.key()))throw new IOException("duplicate mixed roster/world record");
         prefix.addAll(records);
-        if(!rotation.ordinaryMixedRoom(prefix))return null;
+        boolean epochOwner=!players.isEmpty();
+        if(epochOwner?(activeMixedEpoch!=null||generation==Long.MAX_VALUE||!rotation.ordinaryMixedEpochRoom(prefix)):
+                !rotation.ordinaryMixedRoom(prefix))return null;
         if(!beforeAppend.getAsBoolean())return null;
         for(var player:players)player.claim(this,world);
         for(var ready:pois)ready.source().issued=true;
         for(var ready:terrain)ready.source().issued=true;
         for(var intent:intents)intent.issued=true;
-        rotation.appendOrdinaryMixed(capturedTick,prefix.stream()
-                .map(r->new RescueJournalRotation.Entry(r,generation,true)).toList());
+        long frameGeneration=generation;
+        var entries=prefix.stream().map(r->new RescueJournalRotation.Entry(r,frameGeneration,true)).toList();
+        MixedEpoch epoch=null;
+        if(epochOwner){
+            var levelImage=metadata.get(world.resolve("level.dat"));
+            var base=rotation.appendOrdinaryMixedEpoch(capturedTick,entries,generation+1,SavedWorldWritePlan.digest(levelImage));
+            if(base!=null){generation++;epoch=new MixedEpoch(this,base);activeMixedEpoch=epoch;}
+        }else rotation.appendOrdinaryMixed(capturedTick,entries);
         var entityReceipts=new ArrayList<OrdinaryEntityReceipt>();
-        for(var intent:intents)entityReceipts.add(new OrdinaryEntityReceipt(intent,generation,capturedTick,intent.recordsAt(capturedTick)));
+        for(var intent:intents)entityReceipts.add(new OrdinaryEntityReceipt(intent,frameGeneration,capturedTick,intent.recordsAt(capturedTick)));
         return new OrdinaryMixedReceipts(pois.stream().map(ready->new OrdinarySpatialReceipt(ready,capturedTick,ready.source().rows)).toList(),
                 terrain.stream().map(ready->new OrdinarySpatialReceipt(ready,capturedTick,ready.source().rows)).toList(),List.copyOf(entityReceipts),
-                players.stream().map(player->new OrdinaryPlayerReceipt(player,generation)).toList());
+                players.stream().map(player->new OrdinaryPlayerReceipt(player,frameGeneration)).toList(),epoch);
     }
     synchronized RescueJournalRotation.OrdinaryDebt retainFixedDebt(RescueJournalRotation.OrdinaryFile family,
             RescueJournalRotation.OrdinaryDebt prior,byte[] exact)throws IOException{return rotation.retainFixedDebt(family,prior,exact);}

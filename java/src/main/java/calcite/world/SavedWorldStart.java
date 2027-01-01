@@ -6067,8 +6067,14 @@ requireKnownSave();
         }
         private void deferLevel(WorldTimeFiles.PendingLevel receipt,LevelSnapshot snapshot,long now,boolean attempted,
                 RescueJournalRotation.MetadataBase base)throws IOException{
-            if(rescue==null||pendingLevel!=null&&pendingLevelBase!=base)throw new IOException("pending level journal owner changed");
-            pendingLevelDebt=rescue.retainLevelDebt(pendingLevelDebt,base,receipt.intended());
+            deferLevel(receipt,snapshot,now,attempted,base,null);
+        }
+        private void deferLevel(WorldTimeFiles.PendingLevel receipt,LevelSnapshot snapshot,long now,boolean attempted,
+                RescueJournalRotation.MetadataBase base,StockWorldRescue.MixedEpoch epoch)throws IOException{
+            if(rescue==null||pendingLevel!=null&&pendingLevelBase!=base||epoch!=null&&base!=null)
+                throw new IOException("pending level journal owner changed");
+            pendingLevelDebt=epoch==null?rescue.retainLevelDebt(pendingLevelDebt,base,receipt.intended()):
+                    rescue.retainMixedDebt(epoch,RescueJournalRotation.OrdinaryFile.LEVEL,pendingLevelDebt,receipt.intended());
             if(attempted){
                 if(pendingLevel==null){
                     levelRetryDelay=0;
@@ -6306,6 +6312,7 @@ requireKnownSave();
             private final StockTerrainCheckpoint terrain;
             private final WorldTimeFiles.PendingLevel predecessor;
             private final boolean mayDeferLevel;
+            private StockWorldRescue.MixedEpoch mixedEpoch;
             private boolean retired;
             private Checkpoint(long capturedGameTime,WorldTimeFiles.StockPlan plan,WorldClockBanks clocks,SavedWorldWeather.Banks weather,
                     Map<String,PreparedWorldBorder.Settings> borders,StockGameRules.Snapshot rules,String difficulty,boolean journaled,
@@ -6345,8 +6352,9 @@ requireKnownSave();
                             if(predecessor!=null&&(pendingLevel!=predecessor||pendingLevelBase!=base||rescue==null||
                                     (plan.pendingClockRulesEligible()?base!=null:!rescue.verifyLevelDebt(pendingLevelDebt,base,plan.levelImage()))))
                                 throw new IOException("newest pending level journal/owner changed");
-                            if(plan.pendingClockRulesEligible()&&mayDeferLevel&&base==null&&(rescue==null||!rescue.verifyPendingClockRuleImages(plan.journalImages())))
-                                throw new IOException("named clock/rule metadata journal changed");
+                            if(plan.pendingClockRulesEligible()&&mayDeferLevel&&base==null&&(rescue==null||
+                                    !(mixedEpoch==null?rescue.verifyPendingClockRuleImages(plan.journalImages()):rescue.verifyMixedClockRules(mixedEpoch,plan.journalImages()))))
+                                throw new IOException("selected clock/rule metadata journal changed");
                             if(predecessor!=null&&now-levelRetryAt<0){
                                 deferred=predecessor.newer(plan.levelImage());
                                 if(plan.pendingClockRulesEligible())
@@ -6368,7 +6376,7 @@ requireKnownSave();
                         // A retained proof is visible only after both exact
                         // owned stage resources have definitively retired.
                         if(deferred!=null){
-                            deferLevel(deferred,snapshot,attempted?System.nanoTime():now,attempted,base);
+                            deferLevel(deferred,snapshot,attempted?System.nanoTime():now,attempted,base,mixedEpoch);
                             if(plan.pendingClockRulesEligible())acceptClockRuleSnapshot(snapshot);
                         }else{
                             if(pendingLevelDebt!=null)rescue.acceptOrdinaryDebt(RescueJournalRotation.OrdinaryFile.LEVEL,
@@ -7117,6 +7125,7 @@ requireKnownSave();
                 var snap=metadata.snapshot;
                 levelReceipt=clock.new Checkpoint(gameTime,plan,snap.clocks,snap.weather,snap.borders,snap.rules,snap.difficulty,
                         true,null,null,null,null,null,null,true);
+                levelReceipt.mixedEpoch=receipts.epoch();
                 clock.inFlight=levelReceipt;clock.captureOrdinal++;ancillary.consumed=true;return true;
             }
         }
@@ -7127,11 +7136,20 @@ requireKnownSave();
             roster.publish(receipts.players());
             synchronized(SavedWorldStart.this){
                 if(!roster.current(SavedWorldStart.this))throw new IOException("mixed player roster changed before spatial receipts");
+                var epoch=receipts.epoch();
+                rescue.acceptMixedFamily(epoch,StockWorldRescue.MixedFamily.PLAYER);
                 publication.part=SaveWriteUncertain.Part.POI;pois.publish(receipts.pois());
+                rescue.acceptMixedFamily(epoch,StockWorldRescue.MixedFamily.POI);
                 publication.part=SaveWriteUncertain.Part.TERRAIN;terrain.publish(receipts.terrain());
+                rescue.acceptMixedFamily(epoch,StockWorldRescue.MixedFamily.TERRAIN);
                 publication.part=SaveWriteUncertain.Part.ENTITIES;entities.publish(receipts.entities());
+                rescue.acceptMixedFamily(epoch,StockWorldRescue.MixedFamily.ENTITIES);
                 publication.part=SaveWriteUncertain.Part.WORLD_TIME;levelReceipt.publish();
-                ancillary.acceptRows(ready,publication,now);
+                rescue.acceptMixedFamily(epoch,StockWorldRescue.MixedFamily.LEVEL);
+                ancillary.acceptRows(ready,publication,now,epoch);
+                rescue.acceptMixedFamily(epoch,StockWorldRescue.MixedFamily.ANCILLARY);
+                publication.part=SaveWriteUncertain.Part.WORLD_TIME;
+                rescue.finishMixedEpoch(epoch);
             }
         }
         void refuse(Throwable failure){
@@ -7495,6 +7513,9 @@ requireKnownSave();
         }
 
         private void acceptRows(OrdinaryAncillaryReadyCut ready,SavePublication publication,long now)throws IOException{
+            acceptRows(ready,publication,now,null);
+        }
+        private void acceptRows(OrdinaryAncillaryReadyCut ready,SavePublication publication,long now,StockWorldRescue.MixedEpoch epoch)throws IOException{
                 for(int i=0;i<ready.rows.size();i++){
                     var row=ready.rows.get(i);var f=files.get(i);
                     if(f.candidate().kind()!=row.kind())throw new IOException("foreign ordinary ancillary prepared row");
@@ -7506,15 +7527,15 @@ requireKnownSave();
                     // newer unhanded live dirty state. Independent rows continue.
                     switch(row.kind()){
                         case SCHEDULE->{
-                            if(result.pending()!=null)schedule.retry.setPending(result.pending(),captured,now,f.dirtyEpoch());
+                            if(result.pending()!=null)schedule.retry.setPending(result.pending(),captured,now,f.dirtyEpoch(),epoch);
                             else{schedule.image=result.saved();if(f.dirtyEpoch()==dirtyEpoch(row.kind())&&captured.equals(schedule.events.packed()))schedule.events.checkpointed();}
                         }
                         case RANDOM_SEQUENCES->{
-                            if(result.pending()!=null)sequences.setPending(result.pending(),captured,now,f.dirtyEpoch());
+                            if(result.pending()!=null)sequences.setPending(result.pending(),captured,now,f.dirtyEpoch(),epoch);
                             else{sequences.image=result.saved();if(f.dirtyEpoch()==dirtyEpoch(row.kind())&&captured.equals(sequences.values.packed()))sequences.values.checkpointed();}
                         }
                         case STOPWATCHES->{
-                            if(result.pending()!=null)watches.retry.setPending(result.pending(),captured,now,f.dirtyEpoch());
+                            if(result.pending()!=null)watches.retry.setPending(result.pending(),captured,now,f.dirtyEpoch(),epoch);
                             else{watches.image=result.saved();if(f.dirtyEpoch()==dirtyEpoch(row.kind())&&captured.equals(watches.watches.packed()))watches.watches.checkpointed();}
                         }
                     }
@@ -7562,7 +7583,11 @@ requireKnownSave();
             return ()->{checkOwner();if(rescue!=journal)throw new IOException("ordinary saved-data rescue lease changed");};
         }
         private void setPending(WorldTimeFiles.PendingRandomSequence next,CompoundTag captured,long now,long epoch)throws IOException{
-            debt=rescue.retainSavedDebt(kind,debt,next.intended());
+            setPending(next,captured,now,epoch,null);
+        }
+        private void setPending(WorldTimeFiles.PendingRandomSequence next,CompoundTag captured,long now,long epoch,StockWorldRescue.MixedEpoch mixed)throws IOException{
+            debt=mixed==null?rescue.retainSavedDebt(kind,debt,next.intended()):
+                    rescue.retainMixedDebt(mixed,RescueJournalRotation.OrdinaryFile.ancillary(kind),debt,next.intended());
             if(pending==null){
                 delay=0;
                 System.getLogger(SavedWorldStart.class.getName()).log(System.Logger.Level.WARNING,"Could not write "+kind.key()+"; keeping exact durable save for retry: "+next.refusal());
@@ -7813,7 +7838,11 @@ requireKnownSave();
             return ()->{active();requireKnownSave();if(lock.isShared()||rescue!=journal)throw new IOException("random sequences rescue lease changed");};
         }
         private void setPending(WorldTimeFiles.PendingRandomSequence next,CompoundTag captured,long nowNanos,long epoch)throws IOException{
-            debt=rescue.retainSavedDebt(WorldTimeFiles.RetrySavedKind.RANDOM_SEQUENCES,debt,next.intended());
+            setPending(next,captured,nowNanos,epoch,null);
+        }
+        private void setPending(WorldTimeFiles.PendingRandomSequence next,CompoundTag captured,long nowNanos,long epoch,StockWorldRescue.MixedEpoch mixed)throws IOException{
+            debt=mixed==null?rescue.retainSavedDebt(WorldTimeFiles.RetrySavedKind.RANDOM_SEQUENCES,debt,next.intended()):
+                    rescue.retainMixedDebt(mixed,RescueJournalRotation.OrdinaryFile.RANDOM_SEQUENCES,debt,next.intended());
             if(pending==null){
                 retryDelay=0;
                 System.getLogger(SavedWorldStart.class.getName()).log(System.Logger.Level.WARNING,"Could not write ordinary random sequences; keeping exact durable save for retry: "+next.refusal());

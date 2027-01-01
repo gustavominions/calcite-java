@@ -46,17 +46,22 @@ final class RescueJournalRotation implements AutoCloseable {
     private final Map<String,Meta> afterBase=new LinkedHashMap<>();
 
     /** Exact closed extent of the earlier journal while a new unnamed
-     * generation is accepting records. Not a general full-save receipt. */
+     * generation is accepting records. Neither a metadata base nor a
+     * selected mixed epoch is a general full-world-save receipt. */
     private record Source(Path path,long size,Object key,byte[] header) {}
     static final class MetadataBase {
         private final Source prior;
         private final long generation;
         private final byte[] priorHash;
+        private final String previousLevelHash;
+        private final java.util.Set<String> mixedFiles;
         private String levelHash;
         private boolean pendingLevel;
-        private MetadataBase(Source prior,long generation,String levelHash,byte[] priorHash){
+        private MetadataBase(Source prior,long generation,String levelHash,byte[] priorHash,String previousLevelHash,java.util.Set<String> mixedFiles){
             this.prior=prior;this.generation=generation;this.levelHash=levelHash;this.priorHash=priorHash;
+            this.previousLevelHash=previousLevelHash;this.mixedFiles=java.util.Set.copyOf(mixedFiles);
         }
+        private boolean mixed(){return !mixedFiles.isEmpty();}
         boolean canKeepLevel(){return priorHash!=null;}
     }
     /** Actual deferred ordinary files only. Re-naming two retained extents
@@ -243,6 +248,10 @@ final class RescueJournalRotation implements AutoCloseable {
 
     synchronized MetadataBase appendMetadataBase(long tick,List<Entry> entries,long generation,String levelHash,
             boolean exactOrdinaryLevel)throws IOException{
+        return appendMetadataBase(tick,entries,generation,levelHash,exactOrdinaryLevel,false);
+    }
+    private MetadataBase appendMetadataBase(long tick,List<Entry> entries,long generation,String levelHash,
+            boolean exactOrdinaryLevel,boolean mixed)throws IOException{
         requireActive();
         if(writingBase!=null)throw new IOException("metadata journal base already held");
         if(generation<=0||levelHash==null||!levelHash.matches("[0-9a-f]{64}"))
@@ -271,11 +280,15 @@ final class RescueJournalRotation implements AutoCloseable {
             checkCheckpointFile();
             var expected=new LinkedHashMap<String,RescueJournalRetained.Expected>();
             metadata.forEach((key,meta)->expected.put(key,expectation(meta)));
-            // Only the existing exact level-only owner may keep this base
-            // through a target refusal. Capture the original committed chain
-            // before closing the old descriptor, never infer it from disk.
-            byte[] priorHash=exactOrdinaryLevel&&entries.size()==1&&activeFileKey!=null?
+            // The existing exact level-only and selected mixed owners
+            // require the original committed chain, never inferred from disk.
+            // Mixed target refusals are named with every record retained.
+            byte[] priorHash=(mixed||exactOrdinaryLevel&&entries.size()==1)&&activeFileKey!=null?
                     file.committedSourceHash(size,activeFileKey):null;
+            // The combined subset cannot lend an unproved whole chain.
+            // The common frame is already durable; complete its physical
+            // owners on this named writer with no retirement.
+            if(mixed&&priorHash==null)return null;
             // Before allowing the actual target writer to start, verify all
             // live source records and the exact prior chain when available.
             try(var checked=retain(activeSource(),expected,priorHash)){checked.verifySource();}
@@ -296,7 +309,10 @@ final class RescueJournalRotation implements AutoCloseable {
             if(!identity.isRegularFile()||identity.size()!=header.length)
                 throw new IOException("unnamed journal changed before publication");
             syncDirectory();
-            var base=new MetadataBase(activeSource(),generation,levelHash,identity.fileKey()==null?null:priorHash);
+            if(mixed&&identity.fileKey()==null)throw new IOException("mixed epoch successor lacks physical identity");
+            var mixedFiles=mixed?entries.stream().map(e->e.record.key()).filter(key->!spatial(key))
+                    .collect(java.util.stream.Collectors.toUnmodifiableSet()):java.util.Set.<String>of();
+            var base=new MetadataBase(activeSource(),generation,levelHash,identity.fileKey()==null?null:priorHash,named.levelHash(),mixedFiles);
             file.close();
             file=replacement;replacement=null;
             path=next;size=header.length;activeHeader=header;activeFileKey=identity.fileKey();
@@ -387,6 +403,18 @@ final class RescueJournalRotation implements AutoCloseable {
      * retain every latest record from both checked extents. This is not a
      * complete native full-save/prune: unrelated pre-base keys are retained. */
     synchronized void endMetadataBase(MetadataBase exact)throws IOException{
+        if(exact==null||exact.mixed())throw new IOException("mixed base requires all selected physical owners");
+        endBase(exact,exact.levelHash,java.util.Set.of());
+    }
+    /** Exact selected files, not the whole native saver. Spatial and
+     * unrelated file records retain the existing full-drain/prune owner. */
+    synchronized void endMixedBase(MetadataBase exact)throws IOException{
+        requireMixedBase(exact);
+        String physicalLevel=owed.containsKey(OrdinaryFile.LEVEL)?exact.previousLevelHash:exact.levelHash;
+        // Any known independent debt forbids forgetting *any* record.
+        endBase(exact,physicalLevel,owed.isEmpty()?exact.mixedFiles:java.util.Set.of());
+    }
+    private void endBase(MetadataBase exact,String expectedLevel,java.util.Set<String> forget)throws IOException{
         requireActive();
         if(exact==null||writingBase!=exact)throw new IOException("stale metadata journal base receipt");
         RescueJournalFile replacement=null;
@@ -394,14 +422,17 @@ final class RescueJournalRotation implements AutoCloseable {
             var prior=requireHeldSet(exact);
             byte[] activeHash=exact.priorHash==null?null:heldActiveHash(exact);
             var header=headers.current();
-            if(header.levelHash().isEmpty()||!header.levelHash().equals(exact.levelHash))
+            if(header.levelHash().isEmpty()||!header.levelHash().equals(expectedLevel))
                 throw new IOException("published level identity differs from held metadata base");
+            var kept=new LinkedHashMap<String,Meta>();
             var before=new LinkedHashMap<String,RescueJournalRetained.Expected>();
             var later=new LinkedHashMap<String,RescueJournalRetained.Expected>();
             var runs=new ArrayList<Run>();
             ArrayList<String> run=null;boolean fromLater=false;
             for(var entry:metadata.entrySet()){
                 boolean there=afterBase.containsKey(entry.getKey());
+                if(!there&&forget.contains(entry.getKey()))continue;
+                kept.put(entry.getKey(),entry.getValue());
                 (there?later:before).put(entry.getKey(),expectation(entry.getValue()));
                 if(run==null||there!=fromLater){
                     run=new ArrayList<>();fromLater=there;runs.add(new Run(there,run));
@@ -451,9 +482,10 @@ final class RescueJournalRotation implements AutoCloseable {
             file.close();
             file=replacement;replacement=null;
             path=next;size=nextSize;activeHeader=nextHeader;activeFileKey=identity.fileKey();
+            metadata=kept;oldest=null;for(var meta:kept.values())oldest=lower(oldest,meta.generation);
             compactAt=size>=maxBytes?saturatedAdd(size,maxBytes):maxBytes;
-            // Only the already fully synced exact union can replace these
-            // earlier journals. Oldest first, same refusal rule as rotate.
+            // Only the already fully synced exact retained union can replace
+            // these earlier journals. Oldest first, same refusal rule as rotate.
             try{for(var retired:prior)Files.deleteIfExists(retired.path);}
             catch(IOException failed){try{syncDirectory();}catch(IOException sync){failed.addSuppressed(sync);}throw failed;}
             syncDirectory();
@@ -484,6 +516,50 @@ final class RescueJournalRotation implements AutoCloseable {
         if(!ordinaryMixedRoom(rows.stream().map(Entry::record).toList())||
                 !append(tick,rows,false))
             throw new IOException("ordinary mixed named journal receipt missing");
+    }
+
+    /** CAL-3049 active ordinary selected family. No new epoch unless
+     * the existing named source and debt/compaction gates are healthy. */
+    synchronized boolean ordinaryMixedEpochRoom(List<RescueJournalFrames.Record> records)throws IOException{
+        if(!ordinaryReadySavedData()||hasOwedFiles()||compactionDeferred)return false;
+        long next=addSize(size,RescueJournalWriter.frameBytes(records));
+        return next<=compactAt&&(next<=MERGE_FROM||file.committedSourceHash(size,activeFileKey)!=null);
+    }
+    synchronized MetadataBase appendOrdinaryMixedEpoch(long tick,List<Entry> rows,long generation,String levelHash)throws IOException{
+        if(!ordinaryMixedEpochRoom(rows.stream().map(Entry::record).toList()))
+            throw new IOException("ordinary selected mixed epoch unavailable");
+        return appendMetadataBase(tick,rows,generation,levelHash,false,true);
+    }
+    private void requireMixedBase(MetadataBase exact)throws IOException{
+        requireActive();
+        if(exact==null||!exact.mixed()||writingBase!=exact||exact.priorHash==null||exact.pendingLevel)
+            throw new IOException("foreign or stale selected mixed epoch");
+    }
+    /** Qualified held source only: the old exact selected row still belongs
+     * to the first synced batch. Never borrow it for an unrelated pending
+     * owner, or replace the latest row of a younger generation. */
+    synchronized boolean verifyMixedFiles(MetadataBase exact,Map<String,byte[]> images)throws IOException{
+        requireMixedBase(exact);requireHeldSet(exact);
+        var expected=new LinkedHashMap<String,RescueJournalRetained.Expected>();
+        for(var image:images.entrySet()){
+            var key=image.getKey();var meta=metadata.get(key);
+            if(!exact.mixedFiles.contains(key)||afterBase.containsKey(key)||meta==null||
+                    Long.compareUnsigned(meta.generation,exact.generation)>=0)return false;
+            expected.put(key,expectation(meta));
+        }
+        var activeHash=heldActiveHash(exact);
+        try(var before=retain(exact.prior,expected,exact.priorHash);
+                var active=retain(activeSource(),Map.of(),activeHash)){
+            for(var image:images.entrySet())before.verifyExactPayload(image.getKey(),image.getValue());
+            before.verifySource();active.verifySource();
+        }
+        requireHeldSet(exact);return true;
+    }
+    synchronized OrdinaryDebt retainMixedDebt(MetadataBase exact,OrdinaryFile family,OrdinaryDebt prior,byte[] intended)throws IOException{
+        requireDebt(family,prior);
+        if(prior!=null||!verifyMixedFiles(exact,Map.of(family.key,intended)))
+            throw new IOException("mixed epoch ordinary debt has no exact selected source");
+        return adoptDebt(family,null,intended);
     }
 
     /** The one pending ordinary RNG file must still have its exact latest

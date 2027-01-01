@@ -24,7 +24,7 @@ record ResidentProtection(int general,int fire,int projectile,int fall) {
     }
 
     int points(LiveResidentMobs.HitKind kind) {
-        return general+(kind.fireball()||kind==LiveResidentMobs.HitKind.ON_FIRE?fire:0)
+        return general+(kind.fireball()||kind==LiveResidentMobs.HitKind.ON_FIRE||kind==LiveResidentMobs.HitKind.HOT_FLOOR?fire:0)
                 +(kind.thrown()?projectile:0)+(kind==LiveResidentMobs.HitKind.FALL?fall:0);
     }
 }

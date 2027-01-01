@@ -3228,6 +3228,28 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // witness are the same held column, before the later freeze damage.
         var plan=residentReadPlan();plan.load(readBlock(feet,0));return level.acceptResidentReads(plan);
     }
+    private static final int MAGMA_STEP=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:magma_block"));
+    /** NoAI still skips travel, but Living.step_on_block_fast runs on
+     * the actual retained ground. The complete local dry shell makes
+     * the cold support fallback at y-.2 and later inside walk exact. */
+    @Override public boolean nativeStillMagma(Aabb body,Vec3 feet,float width,float height,boolean admission){
+        if(!headlessFrameAudienceFree()||residentFluids==null||residentDamagePost==null||nativeRainActive.getAsBoolean()
+                ||feet.y()!=Math.floor(feet.y())||level.block(readBlock(feet,.2F)).orElse(-1)!=MAGMA_STEP)return false;
+        var cover=simpleDryCover(feet,width,height,SavedBodyMotion.REST);var column=ChunkPos.containing(feet.x(),feet.z());
+        if(cover==null||(cover.x0>>4)!=(cover.x1>>4)||(cover.z0>>4)!=(cover.z1>>4)
+                ||!level.fullResident(column)||!admission&&!level.blocksTicking(column))return false;
+        if(!noSlimeReceivers(feet)&&(slimeEventReceiver==null||!slimeEventReceiver.test(feet)))return false;
+        int floor=(int)feet.y()-1;
+        try(var reads=new HeldCollisionReads(level)){
+            for(int y=cover.y0;y<=cover.y1;y++)for(int z=cover.z0;z<=cover.z1;z++)for(int x=cover.x0;x<=cover.x1;x++){
+                int state=reads.state(new BlockPos(x,y,z)).orElse(-1);
+                if(y==floor){if(state!=MAGMA_STEP)return false;}
+                else if(!climbExitAir(state))return false;
+            }
+        }
+        return true;
+    }
+    @Override public boolean acceptStillMagmaLocal(Vec3 feet){return acceptStillDamageLocal(feet);}
     @Override public int nativeStillCactus(Aabb body,Vec3 feet,float width,float height,boolean admission){
         if(!headlessFrameAudienceFree()||residentFluids==null||residentDamagePost==null||nativeRainActive.getAsBoolean())return 0;
         boolean possible=false;
@@ -3255,7 +3277,8 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 ||!climbExitAir(level.block(readBlock(feet,.2F)).orElse(-1)))return 0;
         return ResidentFallContact.fullCellContacts(residentFluids,feet,width,height,still,still,registry.blockType(SOURCE_CACTUS)).size();
     }
-    @Override public boolean acceptStillCactusLocal(Vec3 feet){
+    @Override public boolean acceptStillCactusLocal(Vec3 feet){return acceptStillDamageLocal(feet);}
+    private boolean acceptStillDamageLocal(Vec3 feet){
         if(!headlessFrameAudienceFree()||!level.blocksTicking(ChunkPos.containing(feet.x(),feet.z())))return false;
         // Every qualified local base/eye/inside and final fall read has
         // this FULL key. Repeat it after the actual damage dispatcher,

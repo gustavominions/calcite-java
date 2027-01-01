@@ -280,6 +280,8 @@ public final class LiveItemEntities {
         default boolean acceptNativeLocalFreeze(Vec3 feet){return false;}
         default int nativeStillCactus(Aabb body,Vec3 feet,float width,float height,boolean admission){return 0;}
         default boolean acceptStillCactusLocal(Vec3 feet){return false;}
+        default boolean nativeStillMagma(Aabb body,Vec3 feet,float width,float height,boolean admission){return false;}
+        default boolean acceptStillMagmaLocal(Vec3 feet){return false;}
         default NativeItemFire nativeItemFire(Aabb body,Vec3 feet,Vec3 wanted,int fire,int health,boolean noGravity,boolean admission){return null;}
         default NativeItemCactus nativeItemCactus(Aabb body,Vec3 feet,Vec3 wanted,int health,boolean noGravity,boolean admission){return null;}
         default NativeItemHoney nativeItemHoney(Aabb body,Vec3 feet,Vec3 wanted,double prior,boolean noGravity,boolean admission){return null;}
@@ -3230,6 +3232,12 @@ public final class LiveItemEntities {
     }
     void mobFrozen(LiveResidentMobs.Target target)throws IOException{
         var effect=prepareStrike(mobs.planStrike(target,1,LiveResidentMobs.HitKind.FREEZE),target.position(),null,false,null);
+        if(effect!=null)effect.run();
+    }
+    boolean ordinaryHotFloorReady(){check();return damageListener==null;}
+    void mobHotFloor(LiveResidentMobs.Target target)throws IOException{
+        if(!ordinaryHotFloorReady())return;
+        var effect=prepareStrike(mobs.planStrike(target,1,LiveResidentMobs.HitKind.HOT_FLOOR),target.position(),null,false,null);
         if(effect!=null)effect.run();
     }
     void mobCactusHurt(LiveResidentMobs.Target target)throws IOException{
