@@ -493,8 +493,9 @@ final class LivePlayerEnvironment {
         }
         long priorFrostSpeed=frostSpeedRevision;
         boolean touchedInside;
-        // The exact local, clear air body has no callbacks, sounds, game
-        // events, items or actor effects between its movement and snap.
+        // The exact local dry player body emits only a witnessed ordinary
+        // stone STEP with the physical empty receiver/audience cut. Its
+        // owner has published it before moving on to these inside reads.
         // Its server leg is NOT acceptedMove: native owned=false never
         // increases the player's fall or client movement counters here.
         StockPlayerTravel.Turn carried=null;
@@ -507,6 +508,7 @@ final class LivePlayerEnvironment {
                 &&StockPlayerTravel.empty(inventory)){
             carried=travel.begin(entity,motion,level);
         }
+        if(travel!=null&&carried==null)travel.motion().retireDryServerEmission();
         try{
             if(carried!=null){
                 insideFrom=motion.position();motion=carried.snapshot();insideTo=motion.position();insideLevel=level;

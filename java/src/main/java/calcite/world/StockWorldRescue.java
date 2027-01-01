@@ -939,29 +939,39 @@ final class StockWorldRescue implements AutoCloseable {
         if(!rotation.append(tick,records))throw new IOException("ordinary workstation durable journal receipt missing");
     }
 
-    /** One typed ordinary zero-seed chest consumption: its complete
-     * inline terrain/queue row and the exact forced named RNG stage in
-     * the same recoverable frame. No general mixed or guest family. */
-    synchronized boolean ordinaryPendingChestSequence(String folder,ChunkPos pos,NbtCodec.CompoundTag root,
-            byte[] terrain,WorldTimeFiles.PendingChestSequenceStage rng,long savedTick,long acceptedGeneration,
+    /** One typed ordinary stock chest consumption. Its complete held
+     * same-MCA source/receiver terrain/queue rows, and where zero-seed
+     * the exact forced named RNG stage, form one recoverable frame. */
+    synchronized boolean ordinaryPendingChestColumns(String folder,List<TerrainImage> terrain,
+            WorldTimeFiles.PendingChestSequenceStage rng,long savedTick,long acceptedGeneration,
             Runnable beforeAppend)throws IOException{
         if(!java.util.Set.of("dimensions/minecraft/overworld","dimensions/minecraft/the_nether",
-                "dimensions/minecraft/the_end").contains(folder)||terrain.length==0||
-                (terrain.length+5L+AnvilRegionFile.SECTOR_BYTES-1)/AnvilRegionFile.SECTOR_BYTES>=256||
-                savedTick!=tick||acceptedGeneration!=generation)
-            throw new IOException("foreign stock pending chest sequence frame");
-        var intent=rng.intent();var key=WorldTimeFiles.RetrySavedKind.RANDOM_SEQUENCES.key();
-        if(!intent.target().equals(world.resolve(key))||intent.temporary().equals(intent.target())||
-                !intent.temporary().getParent().equals(intent.target().getParent()))
-            throw new IOException("stock pending chest sequence physical target differs");
-        rng.verify();byte[] raw;
-        try(var in=Files.newInputStream(intent.temporary(),NOFOLLOW_LINKS)){raw=AnvilCompression.readBounded(in,256*1024);}
-        if(!java.util.Arrays.equals(raw,rng.intended()))throw new IOException("stock pending chest staged sequence differs");
-        var spatial=spatial(folder+"/region",pos);var packed=compressed(terrain);
-        RescueJournalPlan.validateCheckpointRecord(1,spatial,packed);
-        RescueJournalPlan.validateCheckpointRecord(1,key,raw);
-        var rows=List.of(new RescueJournalFrames.Record(1,RescueJournalPlan.terrainTime(pos,root.children()),spatial,packed),
-                new RescueJournalFrames.Record(1,savedTick,key,raw));
+                "dimensions/minecraft/the_end").contains(folder)||terrain.isEmpty()||terrain.size()>3||
+                rng==null&&terrain.size()<2||savedTick!=tick||acceptedGeneration!=generation)
+            throw new IOException("foreign stock pending chest frame");
+        var rows=new ArrayList<RescueJournalFrames.Record>();
+        var first=terrain.getFirst().position();
+        var positions=new java.util.HashSet<ChunkPos>();
+        for(var row:terrain){
+            var at=row.position();var data=row.deflate();
+            if(!positions.add(at)||at.regionX()!=first.regionX()||at.regionZ()!=first.regionZ()||data.length==0||
+                    (data.length+5L+AnvilRegionFile.SECTOR_BYTES-1)/AnvilRegionFile.SECTOR_BYTES>=256)
+                throw new IOException("foreign chest receiver region");
+            var key=spatial(folder+"/region",at);var packed=compressed(data);
+            RescueJournalPlan.validateCheckpointRecord(1,key,packed);
+            rows.add(new RescueJournalFrames.Record(1,RescueJournalPlan.terrainTime(at,row.root().children()),key,packed));
+        }
+        if(rng!=null){
+            var intent=rng.intent();var key=WorldTimeFiles.RetrySavedKind.RANDOM_SEQUENCES.key();
+            if(!intent.target().equals(world.resolve(key))||intent.temporary().equals(intent.target())||
+                    !intent.temporary().getParent().equals(intent.target().getParent()))
+                throw new IOException("stock pending chest sequence physical target differs");
+            rng.verify();byte[] raw;
+            try(var in=Files.newInputStream(intent.temporary(),NOFOLLOW_LINKS)){raw=AnvilCompression.readBounded(in,256*1024);}
+            if(!java.util.Arrays.equals(raw,rng.intended()))throw new IOException("stock pending chest staged sequence differs");
+            RescueJournalPlan.validateCheckpointRecord(1,key,raw);
+            rows.add(new RescueJournalFrames.Record(1,savedTick,key,raw));
+        }
         if(!rotation.ordinaryMixedRoom(rows))return false;
         beforeAppend.run();
         rotation.appendOrdinaryMixed(savedTick,rows.stream().map(record->new RescueJournalRotation.Entry(record,generation,true)).toList());

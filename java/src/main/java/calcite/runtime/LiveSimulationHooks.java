@@ -50,6 +50,8 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     }
     private LivePrecipitation precipitation;
     private java.util.function.LongSupplier stockLevelSoundSeeds;
+    private java.util.function.Consumer<StockPlayerTravel.Step> stockPlayerStep;
+    java.util.function.Consumer<StockPlayerTravel.Step> stockPlayerStep(){return stockPlayerStep;}
     java.util.function.LongSupplier stockLevelSoundSeeds(){return stockLevelSoundSeeds;}
     private Consumer<calcite.game.Vec3> honeySound=at->{};
     void itemHoneySound(calcite.game.Vec3 at){honeySound.accept(at);}
@@ -109,6 +111,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         rocketHoneySound=at->out.rocketHoneySound(dimension,at,seeds.getAsLong());
         ordinaryArrowSound=(at,pitch)->out.ordinaryArrowSound(dimension,at,pitch,seeds.getAsLong());
         residentIdleAmbient=sound->out.residentIdleAmbient(dimension,sound,seeds.getAsLong());
+        stockPlayerStep=step->out.stockPlayerStoneStep(dimension,step.at(),step.entity(),seeds.getAsLong());
         fixedFrameLoadSound=sound->out.fixedFrameLoadSound(dimension,sound.at(),sound.glow(),seeds.getAsLong());
     }
     private LiveSavedJukeboxes jukeboxes;

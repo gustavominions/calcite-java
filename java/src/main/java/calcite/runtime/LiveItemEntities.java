@@ -4878,6 +4878,9 @@ public final class LiveItemEntities {
                 &&mobs.fireballViews().isEmpty()&&orbs.views().isEmpty()&&fireworks.views().isEmpty()
                 &&snowballs.views().isEmpty()&&arrows.count()==0;
     }
+    /** Player STEP's full radius has no resident or block listener. Do
+     * not synthesize a successful response from an unknown saved receiver. */
+    boolean stockPlayerStepEmpty(Vec3 at){check();return noSlimeReceivers(at)&&world.noSlimeReceivers(at);}
     /** An existing admitted body at its held-center edge. Missing neighbors
      * have no active resident body; a stale or opaque parked column is not
      * evidence of an empty one. Actual read/movement authorization is separate. */

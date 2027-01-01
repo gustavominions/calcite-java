@@ -297,7 +297,9 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         /** Exact typed zero-seed pending chest + its owned sequence bank.
          * Other storage owners do not acquire this cross-file authority. */
         default boolean stockPendingChestSequenceReady()throws IOException{return false;}
+        default boolean stockPendingChestColumnsReady(boolean sequence)throws IOException{return false;}
         default boolean saveStockPendingChestSequence(SaveRequest request,StockPendingChestSequenceCut cut)throws IOException{return false;}
+        default boolean saveStockPendingChestColumns(List<SaveRequest> requests,StockPendingChestSequenceCut cut)throws IOException{return false;}
         /** Compare and persist an edited document under the same storage lease. */
         default void save(ChunkPos position,ChunkNbtDocument expected,ChunkNbtDocument updated,
                           AtomicBoolean permitted)throws IOException {
@@ -2581,6 +2583,30 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         var ready=prepareOwned(position,updated,time);
         if(!cut.matches(ready.request())||!storage.saveStockPendingChestSequence(ready.request(),cut))return false;
         acceptOwned(ready);return true;
+    }
+
+    boolean stockPendingChestColumnsReady(boolean sequence)throws IOException{check();return storage.stockPendingChestColumnsReady(sequence);}
+    boolean saveStockPendingChestColumns(Map<ChunkPos,FreshStockLighting.Full> updated,long time,StockPendingChestSequenceCut cut)throws IOException{
+        check();if(updated.size()<2||updated.size()>3)return false;
+        drainPeriodicTerrain();finishInhabited();
+        var captures=new java.util.ArrayList<OwnedSave>();
+        var first=updated.keySet().iterator().next();
+        for(var entry:updated.entrySet()){
+            var position=entry.getKey();var current=work.get(position);
+            if(position.regionX()!=first.regionX()||position.regionZ()!=first.regionZ()||
+                    current==null||!current.pinned||current.readyOrder==0||current.retainedSectionBefore!=null||
+                    current.editable==null||current.blending!=null||!current.passiveTimers.isEmpty())return false;
+            captures.add(prepareOwned(position,entry.getValue(),time));
+        }
+        var requests=captures.stream().map(OwnedSave::request).toList();
+        if(!cut.matches(requests))return false;
+        for(var capture:captures)requireOwned(capture,false);
+        if(!storage.saveStockPendingChestColumns(requests,cut))return false;
+        // No holder is acknowledged until every member's one physical
+        // region/optional RNG receipt is definitive.
+        for(var capture:captures)requireOwned(capture,false);
+        for(var capture:captures)acceptOwned(capture);
+        return true;
     }
 
     private static long inhabited(ChunkNbtDocument doc){return doc.inhabitedTime();}

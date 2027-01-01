@@ -276,6 +276,15 @@ public final class LiveBlockPublications {
         try{effects.add(new Packet(dimension,ChunkPos.containing(at.x(),at.z()),false,packet.encode(),at,radius,request.except()));}
         catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
+    /** Player.playStepSound for the witnessed neutral stone floor.
+     * Native play_sound_except consumes a level seed even with no audience. */
+    void stockPlayerStoneStep(String dimension,Vec3 at,int entity,long seed){
+        checkOwner();int id=ScalarItemStacks.builtin().stockSoundId("minecraft:block.stone.step");
+        var sound=new PlaySoundPackets.At(new PlaySoundPackets.Registered(id),PlaySoundPackets.Source.PLAYERS,
+                PlaySoundPackets.Position.fromBlocks(at.x(),at.y(),at.z()),.15F,1F,seed);
+        try{effects.add(new Packet(dimension,ChunkPos.containing(at.x(),at.z()),false,sound.encode(),at,16,entity));}
+        catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
     /** Native held BucketItem's playSound(except, ...): pickup at the player,
      * ordinary empty/hiss at the selected block center. */
     void stockBucketSound(String dimension,Vec3 at,String key,PlaySoundPackets.Source source,float volume,float pitch,int except){

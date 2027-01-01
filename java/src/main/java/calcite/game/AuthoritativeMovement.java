@@ -165,64 +165,104 @@ public final class AuthoritativeMovement {
         lastGood = physics.position();
     }
 
+    // Native Living.move_dist/fly_dist/next_step for the continuous known
+    // stock server body. An unowned client or earlier unknown turn cannot
+    // supply these transient counters from a save or packet position.
+    private float dryMoveDistance,dryFlyDistance,dryNextStep=1F;
+    private boolean dryEmissionKnown=true;
+    public void retireDryServerEmission(){dryEmissionKnown=false;}
+
     /** Native player body_of/travel/body_back, narrowly for an owner-verified
-     * clear held vertical air path. Not packet input, a teleport, or a new
-     * client movement authority. The caller proves the exact live terrain,
-     * ordinary attributes, absence of contacts/receivers and the owner cut. */
+     * held clear air or ordinary stone-floor path. Not packet input, a
+     * teleport, or authority to move arbitrarily. */
     public final class DryServerTravel implements AutoCloseable {
         private final Thread owner=Thread.currentThread();
         private final Physics source,travelled;
         private final Profile entryProfile;
+        private final float distance,fly,nextStep;
+        private final boolean known,step;
         private boolean published,closed;
-        private DryServerTravel(Physics source,Physics travelled){
+        private DryServerTravel(Physics source,Physics travelled,float distance,float fly,float nextStep,boolean step){
             this.source=source;this.travelled=travelled;entryProfile=profile;
+            this.distance=distance;this.fly=fly;this.nextStep=nextStep;known=dryEmissionKnown;this.step=step;
         }
+        public boolean stepped(){return step;}
+        public Vec3 end(){return travelled.position();}
         public void bodyBack(){
-            if(Thread.currentThread()!=owner||published||closed||physics!=source||profile!=entryProfile)
+            if(Thread.currentThread()!=owner||published||closed||physics!=source||profile!=entryProfile||known!=dryEmissionKnown)
                 throw new IllegalStateException("stale player body loan");
             physics=travelled;published=true;
+            if(known){dryMoveDistance=distance;dryFlyDistance=fly;dryNextStep=nextStep;}
         }
         @Override public void close(){
             if(Thread.currentThread()!=owner||closed)throw new IllegalStateException("stale player travel return");
             closed=true;
             if(published){
                 if(physics!=travelled||profile!=entryProfile)throw new IllegalStateException("player body changed during dry travel");
-                // Native do_tick restores first-good feet, not the retained
-                // vertical motion or collision flags from body_back.
+                // Native do_tick restores first-good feet, not retained
+                // motion, ground/support, or movement-emission counters.
                 physics=new Physics(source.position(),travelled.velocity(),travelled.onGround(),
                         travelled.horizontalCollision(),travelled.verticalCollision(),travelled.verticalBelow(),
                         travelled.supportingBlock(),travelled.blockless());
             }
         }
     }
-    /** Owner only. The real collision owner must not hold an unconsumed
-     * sticky multiplier. Nothing is published by preparing this receipt. */
-    public DryServerTravel prepareHeldDryServerTravel(){
+    /** aiStep's player-specific tiny across snap (coupled), vertical snap
+     * and zero-input move_relative. No packet or owner mutation. */
+    public Vec3 heldDryServerVector(){
         var s=snapshot();var b=profile.body();var v=physics.velocity();
         if(disconnected!=null||!s.loaded()||s.awaitingTeleport()||
                 (profile.mode()!=Mode.SURVIVAL&&profile.mode()!=Mode.ADVENTURE)||
                 !profile.abilities().equals(Abilities.SURVIVAL)||!profile.posture().equals(Posture.ON_FOOT)||
-                !b.equals(Body.PLAYER)||physics.onGround()||physics.supportingBlock()!=null||physics.blockless()||
+                !b.equals(Body.PLAYER)||physics.blockless()||
                 !(world instanceof MovementCollisionWorld collision)||collision.nativeStuckPending()||
-                v.x()!=0||v.z()!=0||!Double.isFinite(v.y())||Math.abs(v.y())>=1)return null;
-        // aiStep snaps small motion; zero-input move_relative adds positive zero.
-        double vy=(Math.abs(v.y())<.003?0:v.y())+0.0;
-        var wanted=new Vec3(0,vy,0);var p=physics.position();
-        var snapped=new Physics(p,wanted,false,physics.horizontalCollision(),physics.verticalCollision(),
-                physics.verticalBelow(),null,false);
+                !Double.isFinite(v.x())||!Double.isFinite(v.y())||!Double.isFinite(v.z())||
+                Math.abs(v.x())>=1||Math.abs(v.y())>=1||Math.abs(v.z())>=1)return null;
+        boolean tiny=v.x()*v.x()+v.z()*v.z()<9.0e-6;
+        var wanted=new Vec3((tiny?0:v.x())+0.0,(Math.abs(v.y())<.003?0:v.y())+0.0,(tiny?0:v.z())+0.0);
+        // Don't read a whole candidate shell after its required emission
+        // source has already been retired.
+        return !dryEmissionKnown&&(physics.onGround()||wanted.x()!=0||wanted.z()!=0)?null:wanted;
+    }
+    /** Actual held collider; ground friction is admitted only for a
+     * physically verified ordinary neutral stone floor. The old vertical
+     * air owner remains valid when the step clock has retired. */
+    public DryServerTravel prepareHeldDryServerTravel(boolean stoneFloor){
+        var wanted=heldDryServerVector();if(wanted==null)return null;
+        var s=snapshot();var b=profile.body();var p=physics.position();var prior=physics;
+        if(stoneFloor!=prior.onGround()||!stoneFloor&&prior.supportingBlock()!=null||
+                (!dryEmissionKnown&&(stoneFloor||wanted.x()!=0||wanted.z()!=0)))return null;
+        var snapped=new Physics(p,wanted,prior.onGround(),prior.horizontalCollision(),prior.verticalCollision(),
+                prior.verticalBelow(),prior.supportingBlock(),false);
         var input=new Snapshot(snapped,s.facing(),s.profile(),s.firstGood(),s.lastGood(),s.knownMovement(),
                 s.tick(),s.movePackets(),s.knownPackets(),s.floating(),s.floatingTicks(),s.loaded(),s.awaitingTeleport());
-        // Actual existing collider, with no jump/crouch or retained stuck.
-        var moved=collision.simulate(input,wanted,false);
-        if(!moved.position().equals(new Vec3(p.x(),p.y()+vy,p.z()))||moved.onGround()||
-                moved.horizontalCollision()||vy!=0&&moved.verticalCollision()||
-                !moved.velocity().equals(wanted))return null;
-        // Body.collide_move retains vertical flags when a client-owned
-        // body does not move vertically. The ordinary air drag is f32.
-        float drag=1F-(1F-.98F)*1F;
-        var carried=new Physics(moved.position(),new Vec3(0,(vy-b.gravity())*(double)drag,0),
-                false,false,vy==0&&physics.verticalCollision(),vy==0&&physics.verticalBelow(),null,false);
-        return new DryServerTravel(physics,carried);
+        var move=((MovementCollisionWorld)world).heldDryPlayerMove(input,wanted);
+        if(move==null||move.hitX()||move.hitZ())return null;
+        var d=move.displacement();
+        // Exact neutral ground restitution: only the requested negative Y
+        // clips into the verified stone. No unsupported lateral collisions,
+        // climbs, fluid or nonordinary speed-factor response.
+        if(d.x()!=wanted.x()||d.z()!=wanted.z()||d.y()!=(stoneFloor&&wanted.y()<0?0:wanted.y())||
+                move.onGround()!=(stoneFloor&&wanted.y()<=0)||
+                wanted.y()!=0&&move.verticalCollision()!=(stoneFloor&&wanted.y()<0)||
+                move.onGround()&&wanted.y()<0&&move.support()==null)return null;
+        // A positive rise from stone would retain a ground-to-air transition
+        // and nonstone standing read outside this initial ordinary witness.
+        if(stoneFloor&&wanted.y()>0)return null;
+        var at=move.updatePosition()?AuthoritativeMovement.add(p,d):p;
+        double restitution=stoneFloor&&wanted.y()<0?(-wanted.y())*0.0:wanted.y();
+        float base=stoneFloor?1F-(1F-.6F)*1F:1F;
+        float across=base*(1F-(1F-.91F)*1F),drag=1F-(1F-.98F)*1F;
+        var velocity=new Vec3(wanted.x()*(double)across,(restitution-b.gravity())*(double)drag,wanted.z()*(double)across);
+        var carried=new Physics(at,velocity,move.onGround(),false,move.verticalCollision(),move.verticalBelow(),
+                move.support(),false);
+        // Living.emit increments its distances using the raw resolved
+        // native displacement, not position differences after rounding.
+        float distance=dryMoveDistance+(float)(Math.sqrt(d.x()*d.x()+d.z()*d.z())*(double).6F);
+        float fly=dryFlyDistance+(float)(Math.sqrt(d.x()*d.x()+d.y()*d.y()+d.z()*d.z())*(double).6F);
+        boolean step=stoneFloor&&distance>dryNextStep;
+        float next=step?(float)((int)distance+1L):dryNextStep;
+        return new DryServerTravel(prior,carried,distance,fly,next,step);
     }
 
     /** Apply the look carried by a use-item packet without changing position or velocity. */
@@ -377,6 +417,7 @@ public final class AuthoritativeMovement {
         var kept = new Vec3(has(relatives, DELTA_X) ? remembered.x() + 0 : 0,
                 has(relatives, DELTA_Y) ? remembered.y() + 0 : 0,
                 has(relatives, DELTA_Z) ? remembered.z() + 0 : 0);
+        if(teleportId!=0)retireDryServerEmission();
         awaitingTime = tick;
         teleportId = nextTeleportId();
         physics = new Physics(new Vec3(ox + to.x(), oy + to.y(), oz + to.z()), kept, physics.onGround(),
@@ -443,6 +484,10 @@ public final class AuthoritativeMovement {
                 && !containing(start).equals(containing(target));
         boolean changes = packet && (world.listensForMove() || moveGate != null && moveGate.listensForMove())
                 && (!same(start, target) || !same(facing, normalized));
+        // The old client path owns acceptance but not the native step
+        // clock. Never guess that a simulated packet drew no emission,
+        // even if its later placement is rejected.
+        if(wanted.x()!=0||wanted.y()!=0||wanted.z()!=0||dryMoveDistance>dryNextStep)retireDryServerEmission();
         physics = Objects.requireNonNull(world.simulate(before, wanted, ground));
         Snapshot simulated = snapshot();
         double wx = target.x() - physics.position().x(), wz = target.z() - physics.position().z();

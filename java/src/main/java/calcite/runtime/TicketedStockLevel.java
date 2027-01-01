@@ -635,6 +635,12 @@ public final class TicketedStockLevel implements AutoCloseable {
         check();try{return chunks.saveStockPendingChestSequence(at,updated,time,cut);}
         finally{locateEpoch++;locatedStarts.remove(at);}
     }
+    boolean stockPendingChestColumnsReady(boolean sequence)throws IOException{check();return chunks.stockPendingChestColumnsReady(sequence);}
+    boolean saveStockPendingChestColumns(Map<ChunkPos,FreshStockLighting.Full> updated,long time,
+            StockPendingChestSequenceCut cut)throws IOException{
+        check();try{return chunks.saveStockPendingChestColumns(updated,time,cut);}
+        finally{locateEpoch++;for(var at:updated.keySet())locatedStarts.remove(at);}
+    }
     public OptionalInt block(BlockPos at){
         check();Objects.requireNonNull(at);
         var pos=new ChunkPos(at.x()>>4,at.z()>>4);

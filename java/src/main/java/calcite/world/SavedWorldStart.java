@@ -5487,9 +5487,9 @@ requireKnownSave();
             }
 
             /** Only the existing authenticated ordinary stock opener's
-             * typed held chest/sequence cut. The generic scalar and
+             * typed held chest/receiver cut. The generic scalar and
              * periodic-region admission gates are not broadened. */
-            private boolean readyStockPendingChestSequenceScope()throws IOException{
+            private boolean readyStockPendingChestColumnsScope(boolean sequence)throws IOException{
                 check();
                 return unkeyed&&(Files.notExists(protectedData,NOFOLLOW_LINKS)||
                         Files.isDirectory(protectedData,NOFOLLOW_LINKS)&&Files.notExists(protectedData.resolve("worldgen_secret.dat"),NOFOLLOW_LINKS))
@@ -5499,80 +5499,111 @@ requireKnownSave();
                         managedRuntime==null&&managedPlayerSource==null&&managedProviderQueue==null&&
                         !declaredRegistryPresent&&declaredBlockStorage==null&&voidFrontier==null&&
                         dataPacks.enabled().equals(List.of("vanilla"))&&!dataPacks.hasWorldChanges()&&
-                        ordinaryRandomSequenceOwner!=null&&ordinaryRandomSequenceOwner.pending==null&&
                         ordinarySavedDataPending()==null&&stockSavedDataCheckpoint==null&&stockTerrainCheckpoint==null&&
                         stockMixedTerrain==null&&stockEntityCheckpoint==null&&stockPoiCheckpoint==null&&
                         (stockClockSave==null||stockClockSave.inFlight==null)&&
                         stagedStockRegions.isEmpty()&&awaitingStockRegionResults.isEmpty()&&stockRegionInbox.diagnostic().total()==0&&
                         rescue.ordinaryOwedFamilies().isEmpty()&&rescue.ordinaryReadySavedData()&&
-                        (ordinaryRandomSequenceOwner.image.bytes()!=null||
-                                ordinaryRandomSequenceOwner.fresh!=null&&ordinaryRandomSequenceOwner.fresh.ready(ordinaryRandomSequenceOwner.image));
+                        (!sequence||ordinaryRandomSequenceOwner!=null&&ordinaryRandomSequenceOwner.pending==null&&
+                                (ordinaryRandomSequenceOwner.image.bytes()!=null||
+                                ordinaryRandomSequenceOwner.fresh!=null&&ordinaryRandomSequenceOwner.fresh.ready(ordinaryRandomSequenceOwner.image)));
             }
             @Override public boolean stockPendingChestSequenceReady()throws IOException{
-                synchronized(SavedWorldStart.this){return readyStockPendingChestSequenceScope();}
+                synchronized(SavedWorldStart.this){return readyStockPendingChestColumnsScope(true);}
+            }
+            @Override public boolean stockPendingChestColumnsReady(boolean sequence)throws IOException{
+                synchronized(SavedWorldStart.this){return readyStockPendingChestColumnsScope(sequence);}
             }
             @Override public boolean saveStockPendingChestSequence(TicketedStockChunks.Storage.SaveRequest request,
                     calcite.runtime.StockPendingChestSequenceCut cut)throws IOException{
-                var at=request.position();awaitPoiRegion(dimension,at);
+                if(cut.sequence()==null)return false;
+                return saveStockPendingChestColumns(List.of(request),cut);
+            }
+            private record ChestColumnImage(TicketedStockChunks.Storage.SaveRequest request,byte[] before,byte[] updated,byte[] packed){}
+            @Override public boolean saveStockPendingChestColumns(List<TicketedStockChunks.Storage.SaveRequest> requests,
+                    calcite.runtime.StockPendingChestSequenceCut cut)throws IOException{
+                var preview=cut.sequence();boolean sequence=preview!=null;
+                if(requests.isEmpty()||requests.size()>3||!sequence&&requests.size()<2)return false;
+                var first=requests.getFirst().position();
+                for(var request:requests){
+                    var at=request.position();if(at.regionX()!=first.regionX()||at.regionZ()!=first.regionZ())return false;
+                    awaitPoiRegion(dimension,at);
+                }
                 synchronized(SavedWorldStart.this){
-                    if(!readyStockPendingChestSequenceScope()||!cut.matches(request))return false;
-                    var owner=ordinaryRandomSequenceOwner;var preview=cut.sequence();
-                    if(!preview.belongsTo(owner.values)||!owner.accessed||!preview.current())return false;
-                    var expected=request.expected();var updated=request.updated();
-                    if(sourceForPromotion.containsKey(expected)||normalizedForPoi.containsKey(expected)||
-                            pendingEntities.containsKey(expected)||pendingPois.containsKey(at)||
-                            !expected.status().orElse("").equals("minecraft:full")||
-                            integer(expected.tag().children().get("DataVersion"),-1)!=MinecraftProtocol.DATA_VERSION||
-                            integer(updated.tag().children().get("DataVersion"),-1)!=MinecraftProtocol.DATA_VERSION)return false;
+                    if(!readyStockPendingChestColumnsScope(sequence)||!cut.matches(requests))return false;
+                    var owner=ordinaryRandomSequenceOwner;
+                    if(sequence&&(!preview.belongsTo(owner.values)||!owner.accessed||!preview.current()))return false;
                     var journal=rescue;long savedTick=capturedRescueTick(),generation=journal.captureTerrainGeneration();
-                    byte[] before=expected.bytes(),bytes=updated.bytes();
-                    var verified=ChunkNbtDocument.read(bytes);feed.fromDocument(verified);ticks.read(at,verified.tag());
-                    byte[] compressed=AnvilCompression.DEFLATE.compress(bytes);
-                    if(compressed.length==0||(compressed.length+5L+AnvilRegionFile.SECTOR_BYTES-1)/AnvilRegionFile.SECTOR_BYTES>=256)return false;
-                    awaitTerrainRegion(dimension,at);
+                    var images=new ArrayList<ChestColumnImage>();long total=0;
+                    for(var request:requests){
+                        var at=request.position();var expected=request.expected();var updated=request.updated();
+                        if(sourceForPromotion.containsKey(expected)||normalizedForPoi.containsKey(expected)||
+                                pendingEntities.containsKey(expected)||pendingPois.containsKey(at)||
+                                !expected.status().orElse("").equals("minecraft:full")||
+                                integer(expected.tag().children().get("DataVersion"),-1)!=MinecraftProtocol.DATA_VERSION||
+                                integer(updated.tag().children().get("DataVersion"),-1)!=MinecraftProtocol.DATA_VERSION)return false;
+                        byte[] before=expected.bytes(),bytes=updated.bytes();
+                        var verified=ChunkNbtDocument.read(bytes);feed.fromDocument(verified);ticks.read(at,verified.tag());
+                        byte[] compressed=AnvilCompression.DEFLATE.compress(bytes);
+                        if(compressed.length==0||(compressed.length+5L+AnvilRegionFile.SECTOR_BYTES-1)/AnvilRegionFile.SECTOR_BYTES>=256||
+                                (total+=before.length+(long)bytes.length+compressed.length)>(16L<<20))return false;
+                        images.add(new ChestColumnImage(request,before,bytes,compressed));
+                    }
+                    awaitTerrainRegion(dimension,first);
                     final List<StockPoiPeriodicCut.Identity> parents;final StockPoiPeriodicCut.Identity identity;
                     try{
                         parents=StockPoiPeriodicCut.parents(root,region);
-                        identity=StockPoiPeriodicCut.Identity.capture(region.resolve(at.regionFilename()),false);
+                        identity=StockPoiPeriodicCut.Identity.capture(region.resolve(first.regionFilename()),false);
                     }catch(IOException unavailable){return false;}
                     if(parents==null||identity==null)return false;
                     long timestamp=Clock.systemUTC().instant().getEpochSecond();
-                    if(timestamp<0||timestamp>0xffff_ffffL)throw new IOException("invalid stock chest sequence timestamp");
+                    if(timestamp<0||timestamp>0xffff_ffffL)throw new IOException("invalid stock chest timestamp");
                     var publication=new SavePublication();
-                    try(var terrain=AnvilRegionFile.openExistingInlineDeferred(region,at.regionX(),at.regionZ());
-                        var rng=WorldTimeFiles.preparePendingChestSequence(root,owner.image,preview.expectedAfter(),owner.fresh,
-                                owner.retryLease(journal),owner.reissueWitness)){
-                        if(rng==null||!terrain.diagnostics().isEmpty()||terrain.isExternal(at)||
-                                !Files.notExists(region.resolve(at.externalFilename()),NOFOLLOW_LINKS)||
-                                !Arrays.equals(before,terrain.read(at).orElse(null)))return false;
+                    try(var terrain=AnvilRegionFile.openExistingInlineDeferred(region,first.regionX(),first.regionZ());
+                        var rng=sequence?WorldTimeFiles.preparePendingChestSequence(root,owner.image,preview.expectedAfter(),owner.fresh,
+                                owner.retryLease(journal),owner.reissueWitness):null){
+                        if(sequence&&rng==null||!terrain.diagnostics().isEmpty())return false;
                         for(var parent:parents)parent.verify();identity.verify();
-                        terrain.checkReplacePreflight(at);terrain.checkEncodedReplacePreflight(at,compressed.length,AnvilCompression.DEFLATE);
-                        rng.verify();
-                        if(!cut.matches(request)||rescue!=journal||owner.image!=rng.source()||
-                                !readyStockPendingChestSequenceScope())return false;
-                        if(!journal.ordinaryPendingChestSequence(folder,at,updated.tag(),compressed,rng,savedTick,generation,
+                        for(var row:images){
+                            var at=row.request().position();
+                            if(terrain.isExternal(at)||!Files.notExists(region.resolve(at.externalFilename()),NOFOLLOW_LINKS)||
+                                    !Arrays.equals(row.before(),terrain.read(at).orElse(null)))return false;
+                            terrain.checkReplacePreflight(at);terrain.checkEncodedReplacePreflight(at,row.packed().length,AnvilCompression.DEFLATE);
+                        }
+                        if(rng!=null)rng.verify();
+                        if(!cut.matches(requests)||rescue!=journal||sequence&&owner.image!=rng.source()||
+                                !readyStockPendingChestColumnsScope(sequence))return false;
+                        var terrainRows=images.stream().map(row->new StockWorldRescue.TerrainImage(
+                                row.request().position(),row.request().updated().tag(),row.packed())).toList();
+                        if(!journal.ordinaryPendingChestColumns(folder,terrainRows,rng,savedTick,generation,
                                 ()->publication.part=SaveWriteUncertain.Part.TERRAIN))return false;
-                        // A durable two-record frame now owns recovery. Never
-                        // fall back to separate writes or acknowledge the in-memory
-                        // sequence/menu on any uncertain physical receipt.
-                        for(var parent:parents)parent.verify();identity.verify();rng.verify();
-                        if(!cut.matches(request)||!Arrays.equals(before,terrain.read(at).orElse(null)))
-                            throw new IOException("stock chest sequence source changed after append");
+                        // One durable exact frame now owns recovery of the
+                        // complete same-MCA group. Never a split fallback.
+                        for(var parent:parents)parent.verify();identity.verify();if(rng!=null)rng.verify();
+                        if(!cut.matches(requests))throw new IOException("stock chest source changed after append");
+                        for(var row:images)if(!Arrays.equals(row.before(),terrain.read(row.request().position()).orElse(null)))
+                            throw new IOException("stock chest receiver source changed after append");
                         witnessOrdinaryRegionFence(OrdinaryRegionFencePhase.JOURNALED,terrain);
-                        terrain.writePreflightCompressed(at,compressed,AnvilCompression.DEFLATE,(int)timestamp);
+                        if(images.size()==1)terrain.writePreflightCompressed(first,images.getFirst().packed(),AnvilCompression.DEFLATE,(int)timestamp);
+                        else terrain.writePreflightBatch(images.stream().map(row->new AnvilRegionFile.EncodedChunk(
+                                row.request().position(),row.packed())).toList(),AnvilCompression.DEFLATE,(int)timestamp);
                         witnessOrdinaryRegionFence(OrdinaryRegionFencePhase.WRITTEN,terrain);
                         terrain.force();for(var parent:parents)parent.verify();identity.verify();
                         witnessOrdinaryRegionFence(OrdinaryRegionFencePhase.SYNCED,terrain);
-                        publication.part=SaveWriteUncertain.Part.WORLD_TIME;
-                        var saved=rng.publish();
+                        WorldTimeFiles.Image saved=null;
+                        if(rng!=null){publication.part=SaveWriteUncertain.Part.WORLD_TIME;saved=rng.publish();}
                         for(var parent:parents)parent.verify();identity.verify();
                         if(saved!=null)saved.verify();
-                        if(saved==null||!preview.current()||!request.permit().get()||
-                                !Arrays.equals(saved.bytes(),rng.intended())||
-                                !Arrays.equals(bytes,terrain.read(at).orElse(null)))
+                        if(sequence&&(saved==null||!preview.current()||!Arrays.equals(saved.bytes(),rng.intended())))
                             throw new IOException("stock chest sequence physical receipt changed");
-                        preview.acceptPhysical();owner.image=saved;owner.fresh=null;
-                        var listed=readForPoi.remove(expected);if(listed!=null)readForPoi.put(updated,listed);
+                        for(var row:images)if(!row.request().permit().get()||
+                                !Arrays.equals(row.updated(),terrain.read(row.request().position()).orElse(null)))
+                            throw new IOException("stock chest receiver physical receipt changed");
+                        if(sequence){preview.acceptPhysical();owner.image=saved;owner.fresh=null;}
+                        for(var row:images){
+                            var listed=readForPoi.remove(row.request().expected());
+                            if(listed!=null)readForPoi.put(row.request().updated(),listed);
+                        }
                         regionWriteEpoch++;return true;
                     }catch(IOException|RuntimeException failure){
                         if(publication.part==null)throw failure;

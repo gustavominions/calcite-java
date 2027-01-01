@@ -1565,14 +1565,15 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 StockPlayerTravel.Source travel=null;
                 var dimension=currentDimension(entry.join().dimension());
                 try{if(play.preparedEntityInLevel()&&!play.residentShift()&&ticketShapes.pinnedStock()
-                        &&!entry.motion().snapshot().physics().onGround()
                         &&world.dataPacks().enabled().equals(List.of("vanilla"))
                         &&ticketWorld.liveHooks(dimension).map(h->h.world().stablePassiveSupport()).orElse(false)
                         &&(cohortMovement==null||!cohortMovement.listensForMove()&&!cohortMovement.listensForMoveBlock())){
                     var items=ticketWorld.liveItems(dimension).orElse(null);
                     if(items!=null)travel=new StockPlayerTravel.Source(entry.motion(),ticketLevel,items,
-                            world.liveBorder(dimension).bounds(),p->{publishOrbBody(items,p);followResidents(items,p);});
+                            world.liveBorder(dimension).bounds(),p->{publishOrbBody(items,p);followResidents(items,p);},
+                            ticketWorld.liveHooks(dimension).map(LiveSimulationHooks::stockPlayerStep).orElse(null));
                 }}catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+                if(travel==null&&entry.motion().snapshot().loaded())entry.motion().retireDryServerEmission();
                 var packets=vitals.environmentTick(entry.join().entityId(),entry.motion().snapshot(),ticketLevel,stockInventory,
                         this::publishTracked,travel);
                 if(!packets.isEmpty())play.emitPreparedPeer(packets);

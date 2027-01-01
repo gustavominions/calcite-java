@@ -345,15 +345,19 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     }
     private record ChestComparator(BlockPos receiver,int state,Direction facing,int output,int priority){}
     record ChestLootTick(int kind,BlockPos receiver,int priority){}
+    record ChestLootNotices(java.util.List<ChestLootTick> attempts,java.util.List<BlockPos.ChunkPos> receivers){
+        ChestLootNotices{attempts=java.util.List.copyOf(attempts);receivers=java.util.List.copyOf(receivers);}
+    }
     /** Native unpack_loot commits its markers, then sets each placed slot
      * and runs output-signal notifications in N/E/S/W order. The admitted
      * held comparator branch only schedules work, without changing blocks.
      * Prepare those exact attempts on every intermediate private source row
      * before saving the final chest; do not mutate its queue before receipt.
-     * Source and receiver remain in one held FULL column and ordinary stock
-     * comparator support/read boundaries must be explicit. */
-    java.util.List<ChestLootTick> stockChestLootNotices(BlockPos pos,StockPendingChestPreparation.Result prepared,LiveItemEntities items)throws IOException{
+     * All source/receiver columns remain in the same existing MCA and
+     * ordinary stock comparator support/read boundaries must be explicit. */
+    ChestLootNotices stockChestLootNotices(BlockPos pos,StockPendingChestPreparation.Result prepared,LiveItemEntities items)throws IOException{
         var receivers=new java.util.ArrayList<ChestComparator>();
+        var columns=new java.util.LinkedHashSet<BlockPos.ChunkPos>();
         for(var d:HORIZONTAL){
             var beside=d.move(pos);var next=state(beside);if(next.isEmpty())return null;
             BlockPos receiver;int s;
@@ -373,7 +377,9 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 }
                 if(signals.signal(beside,d.opposite(),true)!=0)return null;
             }else continue;
-            if(!ordinaryNotices||!receiver.chunk().equals(pos.chunk())||facing(s)!=d.opposite())return null;
+            // Distinct current FULL columns can share the one exact inline
+            // region receipt. Distinct MCA files cannot.
+            if(!ordinaryNotices||(receiver.x()>>9)!=(pos.x()>>9)||(receiver.z()>>9)!=(pos.z()>>9)||facing(s)!=d.opposite())return null;
             var support=Direction.DOWN.move(receiver);
             if(fluids.rigidSupport(support,state(support).orElse(-1))!=1)return null;
             // Only existing known stock side signals and front diode priority;
@@ -395,10 +401,11 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                     fields.containsKey("components")&&(!(fields.get("components") instanceof CompoundTag components)||!components.children().isEmpty()))return null;
             if(!world.stockChestComparatorQueueReady(receiver))return null;
             if(comparators.input(receiver,f)!=0)return null; // pending single chest, no other input
+            columns.add(receiver.chunk());
             if(!world.willBlockTickThisTick(blockKind(s),receiver))
                 receivers.add(new ChestComparator(receiver,s,f,output.value(),diodePrioritized(receiver,f)?-1:0));
         }
-        if(receivers.isEmpty())return java.util.List.of();
+        if(receivers.isEmpty())return new ChestLootNotices(java.util.List.of(),java.util.List.copyOf(columns));
         var slots=new java.util.TreeMap<Integer,calcite.wire.NbtCodec.Tag>();
         var attempts=new java.util.ArrayList<ChestLootTick>();
         // Native fill.placed() is insertion order, NOT final sorted Items.
@@ -413,7 +420,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                     attempts.add(new ChestLootTick(blockKind(receiver.state()),receiver.receiver(),receiver.priority()));
             }
         }
-        return java.util.List.copyOf(attempts);
+        return new ChestLootNotices(attempts,java.util.List.copyOf(columns));
     }
     private static final Direction[] SHAPE_ORDER={Direction.WEST,Direction.EAST,Direction.NORTH,Direction.SOUTH,Direction.DOWN,Direction.UP};
     void lidChanged(BlockPos pos,int state){

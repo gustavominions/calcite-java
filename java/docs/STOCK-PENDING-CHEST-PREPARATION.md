@@ -58,8 +58,8 @@ physical single-owner pending row and the appropriate verified seeded
 or named zero-seed owner below, with no lock, items, packed/foreign fields
 or alternate source. The existing normal opening
 roof must be present and clear. All relevant stock terrain is known. The original quiet route requires
-no observable comparator; the narrow same-column comparator route below
-retains each native intermediate notification. An ordinary held physical entity
+no observable comparator; the comparator routes below
+retain each native intermediate notification. An ordinary held physical entity
 source proves no opaque cat, unknown or nested root affecting the
 possible chest obstruction. No entity or chunk is loaded just to
 acquire this proof. Spectator, command/direct menu, unsupported contexts,
@@ -99,7 +99,7 @@ ordinary double-chest/player delta path. No new full server parity claim.
 
 ## Ordinary held comparator notifications
 
-The existing stock first-open gate can also admit a canonical comparator
+The existing stock first-open gate initially admitted a canonical comparator
 facing the chest directly or through one ordinary stone conductor, in
 the same already held FULL column. The existing rigid support, receiver
 BE identity and adopted ordinary queue must be proven. The stock
@@ -164,7 +164,7 @@ canonical `random_sequence`. Absent or explicit zero LootTableSeed
 uses the native RandomSequences loan (not a guessed derived legacy
 seed or global level random). Detached reference and nonzero live seed
 routes are unchanged. The live scope still requires the exact current
-authenticated stock opening gates, unique canonical chest, same-column
+authenticated stock opening gates, unique canonical chest, the verified
 comparator proof, unmodified verified stock data, and rejects overflow,
 luck-dependent, plugin/mod/guest, unknown or other input owners.
 
@@ -226,8 +226,8 @@ paired complete chest, queue and bank through the current saved-world
 recovery owner. The fixed-seed ship, detached 1,536+384 native roll,
 same-column comparator and ordinary storage regressions remain intact.
 Other stock loot tables, unverified or keyed world sequences, global
-level RNG, cross-column notifications, arbitrary mixed saves, and
-whole CAL-295 lifecycle parity remain out of scope.
+level RNG, arbitrary mixed saves, and whole CAL-295 lifecycle parity
+remain out of scope. The separate same-MCA cross-column path follows.
 
 ## First physical bank of a pristine new world
 
@@ -288,3 +288,64 @@ bank or missing name. The existing twelve named fills and both
 existing-file process-cut tests remain green. The previously generated
 pinned native RandomSequences/loot witness is reused; no new native
 rebuild or expanded loot/context claim.
+
+## Same MCA, separate held receiver columns
+
+The ordinary source checks above now also admit distinct already held
+FULL receiver columns in the chest's **one existing inline MCA file**.
+All comparator/read/support/frame checks remain. The observed physical
+receivers are retained in the original scan order even if an attempt is
+already due, deduplicated or unnecessary. The actual held queue owner
+packs each selected column's exact old work and accepted new work at the
+same game-time/sub-order cut, in source-first scan order. The typed owner
+retains the exact holder roots, optional current named bank preview and
+source identity. No receiver-only root may change any non-queue,
+non-clock field. A one-block direct or one-stone conducted neighbor can
+select at most two other columns. No cross-MCA source, additional region
+lease or generic grouped save authority is implied.
+
+Unlike the quiet scalar fixed-seed route, a cross-column source requires
+an existing named ordinary journal with its held-region late-force
+policy. All selected inline physical before-images, parent/file
+identities, replacement capacities, verified stock loaders and current
+holders must agree before one native-format journal frame contains
+all selected terrain/queue rows. A zero-seed source also contains its
+exact canonical saved bank stage as the last row, be it the already
+admitted existing or initial physical name. The single open MCA gets
+one encoded batch and one force. The optional bank is then physically
+published, and all exact receipt bytes verified; only then do the
+captured holders/bank acknowledge and the live simulation replay every
+schedule attempt before menu exposure. Any uncertainty after the frame
+fences the existing recovery owner, never a partial or scalar fallback.
+The earlier single-column paths retain their behavior.
+
+The new `stock_cross_pending_chest.calx` witness runs actual pinned
+native Level `unpack_loot` and comparator refresh at the shared chunk
+corner, for one seeded and one zero-seed named stock stronghold corridor
+chest. Direct east and one-stone conducted south use distinct columns;
+north/west stay with the source. It records nine placements, twenty
+per-slot attempts, six accepted two-tick rows, eight final BE signals,
+two exact advanced sequence words and both native cold LevelTicks drain
+orders. The two-row TSV SHA-256 is
+`ccbbd7846ea216ca493d94734d3eddab435eb5420c58b832fd86d20980a63d24`.
+The fixed source's warm accepted E/S/N/W orders are 0/1/4/7, but the
+actual cold native queue visits N/W/E/S; the named two-row cold queue
+visits S/E. Do not substitute a guessed global warm order after reopen.
+
+`StockCrossPendingChestOwnerTest` follows the real ordinary use packet
+and held queue owner for these two menus. It verifies nine physical/private
+item placements against the existing exact native-proven roll algorithms,
+all native accepted rows and attempts, both final signal sets, exact
+named words and per-column saved queue order. Each fill produces one
+frame whose three complete terrain images (plus RNG for the named case)
+match physical bytes. Two normal cold opens drain all six ticks in the
+native cold orders. Two additional actual JVM halts at the durable
+fixed-seed frame and after the named three-column MCA force (before the
+bank move) cold recover the complete source, queue and optional RNG
+state. Cross-MCA boundaries, wrong-facing comparator, absence of the
+recoverable owner, and a changed physical receiver before-image refuse
+with no partial chest, queue or bank publication/advance. Repeated opens
+leave physical bytes and sub-ticks unchanged. The existing fixed ship,
+same-column comparator, named stream and pristine first-bank physical
+regressions remain green. This is not broader cross-region native save,
+other stock context, plugin callback or whole CAL-295 parity.

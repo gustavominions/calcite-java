@@ -120,6 +120,19 @@ public class MovementCollisionWorld implements AuthoritativeMovement.World {
                 motion.verticalBelow(), motion.support(), body.noPhysics() ? prior.blockless() : motion.onGround() && motion.support() == null);
     }
 
+    /** The native player's own server travel is client-owned. Never jump,
+     * back off or consume a stuck multiplier on this already verified
+     * neutral dry path; preserve old support on an exactly zero-Y move. */
+    final BodyKinematics.Move heldDryPlayerMove(Snapshot state,Vec3 wanted){
+        if(nextStuck!=null||!level.factsReady(state))return null;
+        var b=state.box();var p=state.physics();
+        var area=b.sweep(wanted.x(),wanted.y(),wanted.z()).inflate(1,1,1);
+        var others=level.entities(state,area);
+        if(!others.isEmpty())return null;
+        return BodyKinematics.resolve(contacts(state),others,b,state.position(),wanted,state.profile().body().stepHeight(),
+                p.onGround(),false,false,p.blockless(),p.verticalCollision(),p.verticalBelow(),p.supportingBlock());
+    }
+
     @Override
     public boolean boxFree(Snapshot simulated, Aabb oldBox) {
         var border = level.border(simulated);

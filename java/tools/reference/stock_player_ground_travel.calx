@@ -1,0 +1,98 @@
+// Pin 0a957126 ff3db0fa. Continuous real player-body dry travel;
+// native stone STEP from Living.emit with surrounding empty FULL holders.
+module test.stock_player_ground_travel
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates}
+import world.chunk_reads.{ChunkReads,READ_FULL}
+import world.collision.{CollisionBlocks}
+import world.body.{BodyFacts,EntitySound}
+import world.living.{Living,LivingFacts,Stepped}
+import world.attributes.{Attributes}
+import world.entity_data.{player_data}
+import worldgen.facts.{Facts}
+import world.movement.{MovementStates}
+import world.inside.{Rain,inside_told}
+import world.pos.{ChunkPos}
+import random.xoroshiro.{mix_stafford13}
+fn registry(i:usize,name:str)->Registry{
+    var r=Registry.new(Identifier{namespace:"minecraft",path:String(name)},false)
+    for e in builtin_entries(i){r.add(Identifier{namespace:"minecraft",path:e.copy()},none)}
+    return r
+}
+struct Terrain{cache:ChunkReads,stone:u32}
+impl CollisionBlocks for Terrain{
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        _=self.cache.get(ChunkPos{x:x>>4,z:z>>4}.pack(),READ_FULL,true,true)
+        return some(if y<=63{self.stone}else{0u32})
+    }
+    fn loaded_at(self,x:i32,y:i32,z:i32)->bool{_=(self.stone,x,y,z);return true}
+    fn now_at(self,x:i32,y:i32,z:i32)->bool{
+        _=y;_=self.cache.get(ChunkPos{x:x>>4,z:z>>4}.pack(),READ_FULL,true,false);return true
+    }
+}
+impl Rain for Terrain{
+    fn rains_at_all(self)->bool{return false}
+    fn rains_on(self,x:i32,y:i32,z:i32)->bool{_=(self.stone,x,y,z);panic("unexpected rain")}
+    fn precipitates_on(self,x:i32,y:i32,z:i32)->bool{_=(self.stone,x,y,z);panic("unexpected precipitation")}
+}
+pub fn main(){
+    let f=Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1))!
+    let m=MovementStates.new(f);let t=BodyFacts.new(f);let lf=LivingFacts.new(f)
+    let kind=u32.wrap(registry(7,"entity_type").id_named(String("player"))!)
+    let stone=f.default_state(f.block_named(String("minecraft:stone"))!)
+    let initial=[(0.9,-0.125,0.8),(-0.85,0.0,-0.8),(0.5,-0.35,0.0),(0.002,-0.003,0.002),
+        (0.9,-0.125,0.8),(-0.85,0.0,-0.8),(0.5,0.125,0.0),(0.002,0.002,0.002)]
+    for (scene,(vx,vy,vz)) in initial.enumerate(){
+        let ground=scene<4
+        for col in 0..2{
+            var b=Living.player_body(kind,1,player_data())
+            b.attributes=Attributes.of_type(kind);b.refresh_body(lf)
+            b.body.x=if col==0{8.5}else{-7.5};b.body.y=if ground{64.0}else{75.25+f64(col)*0.5};b.body.z=8.5
+            b.body.vx=vx;b.body.vy=vy;b.body.vz=vz;b.body.fall=3.25;b.body.on_ground=ground
+            b.body.fire=-5
+            var sound_seeds=0i64
+            for turn in 1..=7{
+                let w=Terrain{cache:ChunkReads.new(),stone:stone}
+                let(x,y,z)=(b.body.x,b.body.y,b.body.z)
+                b.body.xo=x;b.body.yo=y;b.body.zo=z
+                let seed=b.body.random.raw_seed()
+                if b.body.fire_tick(false){panic("unexpected fire")}
+                if b.body.vx*b.body.vx+b.body.vz*b.body.vz<9.0e-6{b.body.vx=0.0;b.body.vz=0.0}
+                if b.body.vy.abs()<0.003{b.body.vy=0.0}
+                var sounds=List<EntitySound>()
+                b.travel(lf,f,m,t,w,false,mut sounds)
+                let posted=b.take_game_events()
+                let(mx,my,mz)=(b.body.x,b.body.y,b.body.z)
+                let step=b.step_on_block_fast(lf,f,t,w)
+                match step { Stepped.Nothing => {}, _ => panic("not neutral stone") }
+                let moves=b.final_moves()
+                let(inside,_)=inside_told(f,w,moves,b.body.width,b.body.height,b.body.fall,false)
+                if not inside.is_empty() or b.body.fall_reset!=none{panic("not dry ordinary body")}
+                b.body.fire=-20
+                b.check_fall_along(lf,f,m,t,w,moves,mut sounds)
+                if b.body.random.raw_seed()!=seed or b.body.fall!=3.25{panic("body-owned fall or unexpected random")}
+                if sounds.len()!=posted.len() or sounds.len()>1{panic("unexpected step/event pair")}
+                b.body.x=x;b.body.y=y;b.body.z=z
+                print("{scene}\t{col}\t{turn}\t{mx.to_bits()}\t{my.to_bits()}\t{mz.to_bits()}\t{b.body.vx.to_bits()}\t{b.body.vy.to_bits()}\t{b.body.vz.to_bits()}\t{b.body.fall.to_bits()}\t{b.body.on_ground}\t{b.body.horizontal_collision}\t{b.body.vertical_collision}\t{b.body.vertical_below}\t")
+                if let (sx,sy,sz)=b.body.support{print("{sx},{sy},{sz}")}else{print("-")}
+                print("\t")
+                if sounds.len()==1{
+                    let s=sounds[0].copy()
+                    let (ev,_,_,_,asked)=posted[0].copy()
+                    if ev!="minecraft:step" or not asked or s.for_all{panic("not original player step")}
+                    sound_seeds+=-7046029254386353131i64
+                    let draw=mix_stafford13(sound_seeds)
+                    print("{s.sound},{s.source},{s.volume.to_bits()},{s.pitch.to_bits()},{i32.saturate(s.x*8.0)},{i32.saturate(s.y*8.0)},{i32.saturate(s.z*8.0)},{draw}")
+                }else{print("-")}
+                print("\t")
+                for j in 0usize..4{if let(k,s)=w.cache.slot(j){if j>0{print(",")};print("{k}:{s}")}}
+                print("\t")
+                for j in 0usize..w.cache.pending(){let(k,lv)=w.cache.pending_at(j);if j>0{print(",")};print("{k}@{lv}")}
+                println("")
+            }
+        }
+    }
+}

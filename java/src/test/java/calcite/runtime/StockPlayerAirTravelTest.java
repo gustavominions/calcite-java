@@ -55,6 +55,10 @@ public final class StockPlayerAirTravelTest {
             level.enter(ENTITY,motion.snapshot());level.settleBetweenTicks();
             if(guard==6){level.enter(2,motion.snapshot());level.settleBetweenTicks();}
             if(guard==7)level.bindStockPlayerRain(()->true,(pos,plan)->false);
+            // Across movement is now owned when its continuous native
+            // meter is known. Preserve the previous refusal for the
+            // unrepresented client/source history, not the new exact path.
+            if(guard==2)motion.retireDryServerEmission();
             var before=motion.snapshot();
             var source=new StockPlayerTravel.Source(motion,level,items,BlockRaycast.Border.widest(),v->{throw new AssertionError("refused view");});
             vitals.environmentTick(ENTITY,before,level,inventory,packet->{},source);

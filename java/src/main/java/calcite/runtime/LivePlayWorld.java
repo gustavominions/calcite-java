@@ -346,9 +346,34 @@ public final class LivePlayWorld {
         if(updated==null||prior==null||prior.data()!=null||!prior.equals(FreshStockLighting.project(at,updated).orElse(null))||
                 full.packet().blockEntities().stream().filter(e->e.x()==(pos.x()&15)&&e.y()==pos.y()&&e.z()==(pos.z()&15)).count()!=1||
                 !full.packet().blockEntities().contains(prior))return false;
-        var notices=blocks.stockChestLootNotices(pos,prepared,items);
-        if(notices==null||level.full(at).orElse(null)!=full||!stablePassiveSupport())return false;
-        if(prepared.sequence()!=null){
+        var plan=blocks.stockChestLootNotices(pos,prepared,items);
+        if(plan==null||level.full(at).orElse(null)!=full||!stablePassiveSupport())return false;
+        var notices=plan.attempts();
+        if(plan.receivers().stream().anyMatch(q->!q.equals(pos.chunk()))){
+            if(simulation==null&&simulationSource==null||!level.stockPendingChestColumnsReady(prepared.sequence()!=null))return false;
+            long now=simulation().gameTime();
+            var selected=new java.util.LinkedHashSet<BlockPos.ChunkPos>();selected.add(pos.chunk());selected.addAll(plan.receivers());
+            var updatedColumns=new LinkedHashMap<ChunkPos,FreshStockLighting.Full>();
+            var rows=new java.util.ArrayList<StockPendingChestSequenceCut.Column>();
+            for(var q:selected){
+                var column=new ChunkPos(q.x(),q.z());
+                var original=column.equals(at)?full:level.full(column).orElse(null);
+                if(original==null||original.document()==null||level.editable(column).isEmpty())return false;
+                var queues=simulation().stockChestLootQueueAfter(q,now,order,
+                        notices.stream().filter(t->t.receiver().chunk().equals(q)).toList());
+                if(queues==null)return false;
+                var document=column.equals(at)?prepared.after():original.document();
+                var fields=new LinkedHashMap<>(document.tag().children());
+                fields.putAll(SavedChunkTicks.stockOwner().pack(now,queues).children());
+                var next=document.withTag(new CompoundTag(fields));
+                rows.add(new StockPendingChestSequenceCut.Column(original.document(),next));
+                updatedColumns.put(column,new FreshStockLighting.Full(original.packet(),queues,next));
+            }
+            if(!stablePassiveSupport())return false;
+            var cut=new StockPendingChestSequenceCut(pos,prepared,rows);
+            if(!level.saveStockPendingChestColumns(updatedColumns,now,cut))return false;
+            for(var tick:notices)scheduleBlock(tick.kind(),tick.receiver(),2,tick.priority());
+        }else if(prepared.sequence()!=null){
             if(simulation==null&&simulationSource==null||!prepared.sequence().current())return false;
             long now=simulation().gameTime();
             var queues=simulation().stockChestLootQueueAfter(pos.chunk(),now,order,notices);
