@@ -96,7 +96,8 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private Map<Integer,List<ChunkPos>> nativeBiomeRelease=Map.of();
     private int nativeBiomeNext,nativeBiomeBlocks,nativeStartBlocks;
 
-    private StructurePlacements.RingStages roomRings;
+    private StructurePlacements.RingStages roomRings,scheduledRings;
+    private boolean scheduledRingRoomStaged;
     private final Map<ChunkPos,ChunkNbtDocument> saved;
     private final boolean savedTerrain, savedRetroDecorated;
     private final java.util.Set<ChunkPos> lateInputs, retainedDecoratedInputs, ordinaryFullInputs;
@@ -169,9 +170,9 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     }
 
     /** The ordinary canonical all-fresh structured cohort already
-     * owns its geometry and mutable dependency cut. Schedule only
-     * mathematically independent STARTS blocks; unresolved overlapping
-     * native ring waits or edges preserve the original owner. */
+     * owns its geometry and mutable dependency cut. Schedule the existing
+     * independent STARTS or actual overlapping ring waits; edge/unsupported
+     * cuts preserve the original owner. */
     static FreshStockDecoration scheduledWithStructures(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
             ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,Path facts,
             StructureAssets assets,JigsawPools pools,StockStructureTemplates templates)throws IOException{
@@ -180,9 +181,21 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
             return cohort;
         var plan=NativeStockBiomeSchedule.plan(center,cohort.terrainPlan,cohort.decorationPlan);
         var starts=NativeStockBiomeSchedule.startBlocks(plan);
-        if(!NativeStockBiomeSchedule.startBlockBounds(starts)||!cohort.structureCheck.independentColdStartBlocks(starts))
-            return cohort;
-        cohort.structureCheck.beginScheduledStarts(starts);
+        if(!NativeStockBiomeSchedule.startBlockBounds(starts))return cohort;
+        if(cohort.structureCheck.independentColdStartBlocks(starts))cohort.structureCheck.beginScheduledStarts(starts);
+        else{
+            var rings=cohort.structureCheck.prepareStockRingStages();
+            if(rings==null)return cohort;
+            var ordered=NativeStockBiomeSchedule.plan(center,cohort.terrainPlan,cohort.decorationPlan,rings);
+            // Only the actual overlapping cut extends the proven owner;
+            // previously declined non-overlap/edge cuts keep generic behavior.
+            long count=ordered.stream().filter(j->j.kind()==NativeStockBiomeSchedule.Kind.RING).count();
+            if(count==0||count>=rings.count())return cohort;
+            if(!Set.copyOf(starts).equals(Set.copyOf(NativeStockBiomeSchedule.startBlocks(ordered))))
+                throw new IllegalStateException("ring waits changed admitted STARTS closure");
+            cohort.structureCheck.beginScheduledStarts(NativeStockBiomeSchedule.startBlocks(ordered),rings);
+            cohort.scheduledRings=rings;plan=ordered;
+        }
         cohort.nativeBiomeSchedule=plan;
         cohort.nativeBiomeRelease=NativeStockBiomeSchedule.pureHaloRelease(plan,cohort.terrainPlan);
         cohort.liveNativeBiomeSchedule=true;cohort.liveNativeStarts=true;
@@ -220,6 +233,10 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     }
     int nativeBiomeBlocks(){return nativeBiomeBlocks;}
     int nativeStartBlocks(){return nativeStartBlocks;}
+    ChunkPos scheduledRingResult(int index){
+        if(scheduledRings==null)throw new IllegalStateException("no scheduled ring owner");
+        return scheduledRings.resolved(index);
+    }
     List<List<StructureStarts.Start>> scheduledStartRows(ChunkPos block){
         if(!liveNativeStarts)throw new IllegalStateException("not structured scheduled owner");
         return structureCheck.scheduledStartRows(block);
@@ -641,6 +658,14 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
      * No other generator, legacy completion or comparison lane is changed. */
     public void stageCpuRings(){
         if(!narrowFreshBodies||!placesStructures())return;
+        // Ring overlap already has the exact existing partial search jobs in
+        // its native order. Never eagerly drain the unrelated full list.
+        if(scheduledRings!=null){
+            if(failed||taken||nativeBiomeNext!=0||scheduledRingRoomStaged)
+                throw new IllegalStateException("ring stages require an untouched cohort");
+            scheduledRingRoomStaged=true;
+            return;
+        }
         if(failed||taken||terrainNext!=0||decorationNext!=0||roomRings!=null)
             throw new IllegalStateException("ring stages require an untouched cohort");
         roomRings=structureCheck.prepareStockRingStages();
@@ -661,6 +686,12 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
             if(nativeBiomeSchedule!=null){
                 if(nativeJob==null)return false;
                 switch(nativeJob.kind()){
+                    case RING -> {
+                        if(scheduledRings==null)throw new IllegalStateException("ring escaped its owner");
+                        scheduledRings.advance(nativeJob.ringIndex());
+                        nativeBiomeStepDone();
+                        return true;
+                    }
                     case STARTS -> {
                         if(liveNativeStarts){
                             structureCheck.advanceScheduledStarts(nativeJob.pos());

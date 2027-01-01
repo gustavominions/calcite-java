@@ -74,6 +74,7 @@ final class StructureStarts {
     private Set<ChunkPos> scheduledBlocks;
     private Set<ChunkPos> madeBlocks;
     private ChunkPos buildingBlock;
+    private StructurePlacements.RingStages scheduledRings;
 
     StructurePlacements.RingStages prepareStockRingStages(){return placement.prepareStockRingStages();}
 
@@ -266,10 +267,14 @@ final class StructureStarts {
     boolean independentColdStartBlocks(List<ChunkPos> blocks){
         return pristine==null&&placement.independentColdStartBlocks(blocks);
     }
-    void beginScheduledBlocks(List<ChunkPos> blocks){
+    void beginScheduledBlocks(List<ChunkPos> blocks){beginScheduledBlocks(blocks,null);}
+    void beginScheduledBlocks(List<ChunkPos> blocks,StructurePlacements.RingStages rings){
         if(pristine!=null||nativeBlockSpreads||scheduledBlocks!=null||!starts.isEmpty()
-                ||emptyStarts.regionCount()!=0||index!=null||!independentColdStartBlocks(blocks))
-            throw new IllegalStateException("fresh independent stock starts required");
+                ||emptyStarts.regionCount()!=0||index!=null
+                ||(rings==null?!independentColdStartBlocks(blocks):!rings.belongsTo(placement)))
+            throw new IllegalStateException("fresh admitted stock starts required");
+        if(rings!=null)rings.claimScheduled();
+        scheduledRings=rings;
         scheduledBlocks=Set.copyOf(blocks);
         if(scheduledBlocks.size()!=blocks.size())throw new IllegalStateException("duplicate start block");
         madeBlocks=new HashSet<>();
@@ -284,11 +289,15 @@ final class StructureStarts {
         int limit=30_000_000>>4;
         if(x0<-limit||z0<-limit||x0>limit-4||z0>limit-4)
             throw new IllegalStateException("scheduled starts outside world");
+        if(scheduledRings!=null)scheduledRings.enterBlock(block);
         buildingBlock=block;
         try{
             for(int z=z0;z<z0+4;z++)for(int x=x0;x<x0+4;x++)startsAt(x,z);
             madeBlocks.add(block);
-        }finally{buildingBlock=null;}
+        }finally{
+            buildingBlock=null;
+            if(scheduledRings!=null)scheduledRings.leaveBlock();
+        }
     }
     /** Immutable existing receipt; does not trigger another factory or
      * grant a terrain body. Read only after the whole block succeeds. */

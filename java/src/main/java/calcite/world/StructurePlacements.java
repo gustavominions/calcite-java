@@ -27,6 +27,7 @@ public final class StructurePlacements {
     private final List<Entry> eligible;
     private final Map<String,Entry> byName=new HashMap<>();
     private final Map<String,List<ChunkPos>> ringLocations=new HashMap<>();
+    private RingStages scopedRingBlock,scheduledRings;
 
     public StructurePlacements(StructureAssets assets,String setting,long seed,ClimateBiomeSource source) {
         this(assets,setting,seed,source,new ChunkPos(0,0));
@@ -62,7 +63,7 @@ public final class StructurePlacements {
     /** Explicit native source comparison lane; the default scalar owner
      * remains selected until a reproducible measured gain is established. */
     StructurePlacements withNativeHorizontalPlane(){
-        if(!ringLocations.isEmpty())throw new IllegalStateException("stronghold rings already computed");
+        if(!ringLocations.isEmpty()||scheduledRings!=null)throw new IllegalStateException("stronghold rings already owned");
         horizontal=new StockHorizontalBiome(climate);return this;
     }
 
@@ -71,6 +72,7 @@ public final class StructurePlacements {
 
     List<ChunkPos> ringPositions(Entry entry) {
         if(!(entry.placement instanceof Concentric r)||!eligible.contains(entry)) return List.of();
+        if(scheduledRings!=null)throw new IllegalStateException("partial ring owner has no complete lookup");
         return ringLocations.computeIfAbsent(entry.name,unused->rings(r));
     }
 
@@ -84,16 +86,7 @@ public final class StructurePlacements {
      * Native expands each block by 2*RING_REACH + most_exclusion,
      * including excluded sets in the verified definition table. */
     boolean independentColdStartBlocks(List<ChunkPos> blocks){
-        int exclusion=0;
-        for(var entry:byName.values()){
-            var common=switch(entry.placement){
-                case RandomSpread r->r.rule;
-                case Concentric r->r.rule;
-                case Origin ignored->null;
-            };
-            if(common!=null)exclusion=Math.max(exclusion,common.exclusion);
-        }
-        long reach=16L+exclusion;
+        long reach=16L+mostExclusion();
         for(var entry:concentricSets()){
             var ring=(Concentric)entry.placement;
             if(ring.distance<=0)return false;
@@ -105,6 +98,19 @@ public final class StructurePlacements {
             }
         }
         return !blocks.isEmpty();
+    }
+
+    private int mostExclusion(){
+        int exclusion=0;
+        for(var entry:byName.values()){
+            var common=switch(entry.placement){
+                case RandomSpread r->r.rule;
+                case Concentric r->r.rule;
+                case Origin ignored->null;
+            };
+            if(common!=null)exclusion=Math.max(exclusion,common.exclusion);
+        }
+        return exclusion;
     }
 
     /** Native prepare_block_spread for one stock 4x4 Starts job. This
@@ -166,8 +172,13 @@ public final class StructurePlacements {
                 var potential=potential(seed,s,x,z);
                 yield potential.x()==x&&potential.z()==z&&allows(s.rule,x,z,depth);
             }
-            case Concentric r -> ringPositions(entry).contains(new ChunkPos(x,z))&&allows(r.rule,x,z,depth);
+            case Concentric r -> ringContains(entry,x,z)&&allows(r.rule,x,z,depth);
         };
+    }
+
+    private boolean ringContains(Entry entry,int x,int z){
+        if(scopedRingBlock!=null)return scopedRingBlock.contains(entry,x,z);
+        return ringPositions(entry).contains(new ChunkPos(x,z));
     }
 
     static ChunkPos potential(long seed,RandomSpread place,int x,int z) {
@@ -231,17 +242,16 @@ public final class StructurePlacements {
         private final ArrayList<ChunkPos> result=new ArrayList<>();
         private final WorldgenRandom.Legacy rng=new WorldgenRandom.Legacy(ringSeed);
         private double angle=rng.nextDouble()*Math.PI*2.0;
-        private int circle,slot,spread;
+        private int circle,slot,spread,drawn;
         private RingCursor(Concentric placement){this.placement=placement;spread=placement.spread;}
-        boolean pending(){return result.size()<placement.count;}
-        void search(){
-            int i=result.size();
+        boolean pending(){return drawn<placement.count;}
+        private RingRequest draw(){
             if(!pending())throw new IllegalStateException("ring search exhausted");
+            int i=drawn++;
             int distance=placement.distance;
             double radius=(4*distance+distance*circle*6)+(rng.nextDouble()-.5)*(distance*2.5);
             int x=(int)Math.round(Math.cos(angle)*radius),z=(int)Math.round(Math.sin(angle)*radius);
             var search=rng.fork();
-            result.add(preferred(x,z,placement.preferred,search));
             angle+=Math.PI*2.0/spread;
             if(++slot==spread){
                 circle++;slot=0;
@@ -249,11 +259,21 @@ public final class StructurePlacements {
                 spread=Math.min(spread,placement.count-i);
                 angle+=rng.nextDouble()*Math.PI*2.0;
             }
+            return new RingRequest(new ChunkPos(x,z),search);
+        }
+        void search(){
+            var request=draw();
+            result.add(resolve(placement,request));
         }
         List<ChunkPos> complete(){
-            if(pending())throw new IllegalStateException("unfinished ring search list");
+            if(pending()||result.size()!=placement.count)throw new IllegalStateException("unfinished ring search list");
             return List.copyOf(result);
         }
+    }
+
+    private record RingRequest(ChunkPos origin,WorldgenRandom.Legacy rng){}
+    private ChunkPos resolve(Concentric placement,RingRequest request){
+        return preferred(request.origin.x(),request.origin.z(),placement.preferred,request.rng);
     }
 
     private List<ChunkPos> rings(Concentric placement){
@@ -262,23 +282,90 @@ public final class StructurePlacements {
         return cursor.complete();
     }
 
-    /** A single existing fresh stock cohort owns these searches. No starts
-     * or partial ring list is installed; all consumers see the completed cache. */
+    /** The same local pure native searches, all drawn in original RNG order.
+     * The generic stage advances the complete list; only a scheduled STARTS
+     * block may consume a strictly bounded subset via its exclusion envelope.
+     * Neither route exposes an incomplete list as a complete lookup. */
     final class RingStages {
         private final Entry entry;
-        private final RingCursor cursor;
-        private RingStages(Entry entry,Concentric placement){this.entry=entry;cursor=new RingCursor(placement);}
-        boolean pending(){return cursor.pending();}
+        private final Concentric placement;
+        private final List<RingRequest> requests;
+        private final ChunkPos[] results;
+        private final long reach=16L+mostExclusion();
+        private int remaining,next;
+        private ChunkPos block;
+        private RingStages(Entry entry,Concentric placement){
+            this.entry=entry;this.placement=placement;
+            var cursor=new RingCursor(placement);
+            var drawn=new ArrayList<RingRequest>();
+            while(cursor.pending())drawn.add(cursor.draw());
+            requests=List.copyOf(drawn);
+            results=new ChunkPos[requests.size()];remaining=results.length;
+        }
+        boolean pending(){return remaining!=0;}
+        int count(){return results.length;}
+        ChunkPos origin(int index){return requests.get(index).origin;}
+        ChunkPos resolved(int index){
+            var found=results[index];
+            if(found==null)throw new IllegalStateException("ring search incomplete");
+            return found;
+        }
+        boolean overlaps(ChunkPos at,int index){
+            var p=origin(index);long x=(long)at.x()*4,z=(long)at.z()*4;
+            return p.x()>=x-reach&&p.x()<=x+3+reach&&p.z()>=z-reach&&p.z()<=z+3+reach;
+        }
         void advance(){
-            cursor.search();
-            if(!cursor.pending()&&ringLocations.putIfAbsent(entry.name,cursor.complete())!=null)
+            while(next<results.length&&results[next]!=null)next++;
+            advance(next);
+        }
+        void advance(int index){
+            if(index<0||index>=results.length||results[index]!=null||block!=null)
+                throw new IllegalStateException("outside pending ring search");
+            var p=resolve(placement,requests.get(index));
+            var o=origin(index);
+            if(Math.abs((long)p.x()-o.x())>8||Math.abs((long)p.z()-o.z())>8)
+                throw new IllegalStateException("native ring search outside its source reach");
+            results[index]=p;
+            if(--remaining==0&&ringLocations.putIfAbsent(entry.name,List.of(results))!=null)
                 throw new IllegalStateException("staged ring list already owned");
         }
+        void claimScheduled(){
+            if(scheduledRings!=null||scopedRingBlock!=null||remaining!=results.length||ringLocations.containsKey(entry.name))
+                throw new IllegalStateException("ring schedule requires untouched existing owner");
+            scheduledRings=this;
+        }
+        void enterBlock(ChunkPos at){
+            if(scheduledRings!=this||block!=null||scopedRingBlock!=null||ringLocations.containsKey(entry.name))
+                throw new IllegalStateException("ring block already owned");
+            for(int i=0;i<results.length;i++)if(overlaps(at,i)&&results[i]==null)
+                throw new IllegalStateException("STARTS precedes its overlapping ring search");
+            block=at;scopedRingBlock=this;
+        }
+        void leaveBlock(){
+            if(scopedRingBlock!=this||block==null)throw new IllegalStateException("foreign ring block");
+            scopedRingBlock=null;block=null;
+        }
+        private boolean contains(Entry e,int x,int z){
+            if(e!=entry||block==null)throw new IllegalStateException("unowned partial ring lookup");
+            long bx=(long)block.x()*4,bz=(long)block.z()*4,exclusion=reach-16;
+            if(x<bx-exclusion||x>bx+3+exclusion||z<bz-exclusion||z>bz+3+exclusion)
+                throw new IllegalStateException("ring lookup outside scheduled STARTS exclusion");
+            for(int i=0;i<results.length;i++){
+                var p=results[i];
+                if(p==null){
+                    var o=origin(i);
+                    if(Math.abs((long)x-o.x())<=8&&Math.abs((long)z-o.z())<=8)
+                        throw new IllegalStateException("unresolved matching ring candidate");
+                }else if(p.x()==x&&p.z()==z)return true;
+            }
+            return false;
+        }
+        boolean belongsTo(StructurePlacements owner){return owner==StructurePlacements.this;}
     }
 
     RingStages prepareStockRingStages(){
         var sets=concentricSets();
-        if(sets.size()!=1)return null;
+        if(sets.size()!=1||scheduledRings!=null)return null;
         var entry=sets.getFirst();
         if(!entry.name.equals("minecraft:strongholds")||!(entry.placement instanceof Concentric ring)
                 ||ring.count!=128||ringLocations.containsKey(entry.name))return null;

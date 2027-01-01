@@ -75,6 +75,10 @@ public final class FreshWorldTerrain {
         if(!independentColdStartBlocks(blocks))throw new IllegalStateException("requires independent fresh structure owner");
         starts.beginScheduledBlocks(blocks);
     }
+    void beginScheduledStarts(List<ChunkPos> blocks,StructurePlacements.RingStages rings){
+        if(!freshStructureOwner||starts==null)throw new IllegalStateException("requires fresh structured owner");
+        starts.beginScheduledBlocks(blocks,rings);
+    }
     void advanceScheduledStarts(ChunkPos block){starts.advanceScheduledBlock(block);}
     List<List<StructureStarts.Start>> scheduledStartRows(ChunkPos block){return starts.scheduledBlockRows(block);}
 

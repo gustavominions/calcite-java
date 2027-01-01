@@ -25,11 +25,14 @@ public final class StockItemMergeOrderOwnerTest {
         {new Vec3(.3,64.1,4),new Vec3(.4,64.1,4),new Vec3(-.44999999999999996,64.1,4)},
         {new Vec3(4,.1,4),new Vec3(4,.35,4),new Vec3(4,.2,4)},
         {new Vec3(4,-.3,4),new Vec3(4,-.049999999999999996,4),new Vec3(4,-.2,4)},
-        {new Vec3(15.5,64.1,4),new Vec3(16.01,64.1,4),new Vec3(15.6,64.1,4)}
+        {new Vec3(15.5,64.1,4),new Vec3(16.01,64.1,4),new Vec3(15.6,64.1,4)},
+        {new Vec3(4,16.5,4),new Vec3(4,15.99,4),new Vec3(4,16.6,4)},
+        {new Vec3(4,-.5,4),new Vec3(4,.01,4),new Vec3(4,-.6,4)}
     };
-    static CompoundTag row(int id,Vec3 at,boolean moving){
+    static CompoundTag row(int id,Vec3 at,boolean moving){return row(id,at,new Vec3(moving?-.02:0,0,0));}
+    static CompoundTag row(int id,Vec3 at,Vec3 motion){
         var f=new LinkedHashMap<String,Tag>();f.put("id",new StringTag("minecraft:item"));f.put("UUID",LiveItemEntities.uuidTag(new UUID(3053,id)));
-        f.put("Pos",vec(at));f.put("Motion",vec(new Vec3(moving?-.02:0,0,0)));f.put("Rotation",new ListTag(5,List.of(new FloatTag(0),new FloatTag(0))));
+        f.put("Pos",vec(at));f.put("Motion",vec(motion));f.put("Rotation",new ListTag(5,List.of(new FloatTag(0),new FloatTag(0))));
         f.put("Health",new ShortTag((short)5));f.put("Age",new ShortTag((short)((id-1)*100)));f.put("PickupDelay",new ShortTag((short)(id==1?100:20)));
         f.put("Item",new CompoundTag(Map.of("id",new StringTag("minecraft:dirt"),"count",new IntTag(32))));
         f.put("fall_distance",new DoubleTag(0));f.put("Fire",new ShortTag((short)0));f.put("Air",new ShortTag((short)300));
@@ -62,7 +65,8 @@ public final class StockItemMergeOrderOwnerTest {
             var groups=new LinkedHashMap<ChunkPos,List<CompoundTag>>();
             for(int i:scenario==8?new int[]{1,0,2}:new int[]{0,1,2}){
                 var at=POINTS[scenario][i];var col=ChunkPos.containing(at.x(),at.z());
-                groups.computeIfAbsent(col,k->new ArrayList<>()).add(row(i+1,at,scenario==8&&i==1));
+                var movement=i!=1?new Vec3(0,0,0):switch(scenario){case 8->new Vec3(-.02,0,0);case 9->new Vec3(0,.02,0);case 10->new Vec3(0,-.02,0);default->new Vec3(0,0,0);};
+                groups.computeIfAbsent(col,k->new ArrayList<>()).add(row(i+1,at,movement));
             }
             var disk=new ItemEntityAnvil(dir.resolve("entity"));
             for(var group:groups.entrySet()){
@@ -103,6 +107,9 @@ public final class StockItemMergeOrderOwnerTest {
                     items.flush(40,()->{});eq(items.pendingTransfers(),false);eq(sounds,List.of());
                     checkNative(records(disk,groups.keySet()),expected);
                     // New reader and existing actual held physics; no old in-memory entity index.
+                    // Retire the actual old column owner and all section entries
+                    // before admitting the physically saved survivors.
+                    for(var p:groups.keySet())items.unload(p);eq(items.views().size(),0);
                     var coldDisk=new ItemEntityAnvil(dir.resolve("entity"));
                     var reopened=new LiveItemEntities(physics,coldDisk,new StockEntityIds(),UUID::randomUUID);
                     for(var p:groups.keySet())reopened.activate(p);
@@ -121,8 +128,8 @@ public final class StockItemMergeOrderOwnerTest {
     }
     public static void main(String[] args)throws Exception{
         List<String[]> rows;try(var in=Objects.requireNonNull(StockItemMergeOrderOwnerTest.class.getResourceAsStream("stock-item-merge-order-source.tsv"))){rows=new String(in.readAllBytes(),java.nio.charset.StandardCharsets.US_ASCII).lines().map(s->s.split(" ")).toList();}
-        eq(rows.size(),18);
+        eq(rows.size(),22);
         for(int scenario=0;scenario<POINTS.length;scenario++){final int k=scenario;var own=rows.stream().filter(r->Integer.parseInt(r[0])==k).toList();eq(own.size(),2);run(k,own);}
-        System.out.println("9 actual three-item MCA merge routes, 18 native order/count/age/pickup/pose survivors, signed X and packed unsigned Z/Y, exact AABB arithmetic and moving section reentry, nine cold reopens and unchanged total96");
+        System.out.println("11 actual three-item MCA merge routes, 22 native order/count/age/pickup/pose survivors, signed X and packed unsigned Z/Y, exact AABB arithmetic and X/+Y/-Y section reentry, eleven physical owner withdrawals and cold reopens, unchanged total96");
     }
 }

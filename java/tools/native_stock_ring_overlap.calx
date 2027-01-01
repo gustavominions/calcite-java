@@ -1,0 +1,133 @@
+/// Exact single-worker cold structured stock Scheduler job order, actual
+/// native start rows, canonical FULL and light/wire from its retained halo.
+module native_stock_ring_overlap
+import json.tree.{parse}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.chunk.{BlockStates,Chunk}
+import world.pos.{ChunkPos}
+import worldgen.generator.{GenSetup,Worker,Job,Made,decorated_chunk}
+import worldgen.scheduler.{Scheduler,Saved}
+import storage.chunk.{ChunkFormat,ChunkData}
+import storage.region.{Compression}
+import server.chunk_jobs.{ChunkContext,saved_bytes}
+import server.light_service.{LightAsk,LightBody,LightService}
+import server.sending.{encode_chunk_packet}
+import world.light.{LightStates,SkySources}
+import world.flat.{FlatChunk}
+import world.block_entity_updates.{ordered_block_entity_map,block_entity_ids,block_entity_infos}
+import std.env.{args}
+import std.fs.{write}
+import std.hash.{sha256}
+
+fn hex(b:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var s=String();for v in b{s.push(digits[usize(v/16)]);s.push(digits[usize(v%16)])};return s
+}
+fn word(out:mut List<u8>,v:u32){for i in 0..4u32{out.push(u8.wrap(v>>(8*i)))}}
+
+pub fn main(){
+    let arg=args()
+    assert(arg.len()==4,"pinned jar, start rows, lit FULL and packet")
+    var logs=List<Entry>()
+    let jar=vanilla_jar(arg[0].copy())!
+    let regs=load_registries(vanilla_only(jar.copy()),none,mut logs)!
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let fluids=regs.builtin[regs.find_builtin(String("fluid"))!].copy()
+    let biomes=regs.synced[regs.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let format=ChunkFormat.new(regs)!
+    let setup=GenSetup{settings:"minecraft:overworld",blocks:blocks.copy(),fluids:fluids.copy(),biomes:biomes.copy(),table:table.copy(),uncarvable:blocks.tag_values(String("uncarvable")),seed:42i64,source:parse(String(#"{"type":"minecraft:multi_noise","preset":"minecraft:overworld"}"#)),min_y:-64,height:384,sky_light:true,structures:true}
+    var worker=Worker.new(Data.of_zip(jar.copy()),setup)!
+    var s=Scheduler.new(worker.structures(),worker.ring_searches())
+    s.set_level(worker.level());s.set_blend_tables(worker.blend_tables());s.set_retained(worker.retained_biomes())
+    let at=ChunkPos{x:-25,z:-141}
+    s.want(at.x,at.z)
+    var starts_raw=List<u8>()
+    var positive=0usize
+    while not s.is_finished(at.x,at.z){
+        if let (x,z)=s.next_peek(){s.peeked(x,z,Saved.Nothing);continue}
+        assert(s.next_read()==none,"no saved whole")
+        let job=s.next() ?? panic("native cold scheduler stuck")
+        match job{
+            Job.Starts(x,z,_,_,_)=>println("S|{x}|{z}"),
+            Job.Terrain(t)=>println("T|{t.x}|{t.z}"),
+            Job.Decorate(d)=>println("D|{d.x}|{d.z}"),
+            Job.Finish(f)=>println("F|{f.x}|{f.z}"),
+            Job.Biomes(_,_,_)=>{},
+            Job.Ring(r)=>{let (x,z)=r.origin();println("R|{r.index}|{x}|{z}")},
+        }
+        let made=worker.run(job)
+        if let Made.Ring(_,index,x,z,problems)=made{assert(problems.is_empty(),"actual native ring result");println("RING|{index}|{x}|{z}")}
+        if let Made.Biomes(bx,bz,lists,problems)=made{
+            assert(lists.len()==16 and problems.is_empty(),"exact ordinary block")
+            var raw=List<u8>()
+            for row in lists{
+                assert(row.len()==1536,"complete quart row")
+                for id in row{word(mut raw,u32.wrap(id))}
+            }
+            println("B|{bx}|{bz}|{hex(sha256(raw))}")
+        }
+        if let Made.Starts(bx,bz,rows,problems,rebuilt)=made{
+            assert(rows.len()==16 and problems.is_empty() and rebuilt.is_empty(),"actual fresh structure block")
+            word(mut starts_raw,u32.wrap(bx));word(mut starts_raw,u32.wrap(bz))
+            for row in rows{
+                word(mut starts_raw,u32.wrap(row.len()))
+                for start in row{
+                    positive+=1usize
+                    var raw=List<u8>();start.tag().write_unnamed(mut raw)
+                    word(mut starts_raw,u32.wrap(raw.len()));starts_raw.extend(raw)
+                }
+            }
+        }
+        s.take(made)
+    }
+    assert(positive>0,"actual positive starts required")
+    println("STARTS|{positive}|{starts_raw.len()}|{hex(sha256(starts_raw.copy()))}")
+    write(arg[1].copy(),starts_raw)!
+    let (x,z,chunk,rest)=s.take_finished() ?? panic("missing FULL")
+    assert(x==at.x and z==at.z,"requested center")
+    var raw=List<u8>();ChunkData.generated_for_save(format,at,chunk,rest.copy()).write_bytes(format,mut raw)!
+    println("UNLIT|{raw.len()}|{hex(sha256(raw.copy()))}")
+    println("CENTER|{rest.block_entities.len()}|{rest.entities.len()}|{rest.structures.to_snbt()}")
+    // Actual retained decorated 3x3, no new terrain requested.
+    let states=LightStates.with_table(some(table.copy()))
+    var service=LightService.new(-4,24,true,FlatChunk.of(Chunk.new(table.copy(),-64,24,format.plains)))
+    service.set_table(table.copy())
+    var asks=Deque<LightAsk>()
+    for cx in x-1..x+2{
+        for cz in z-1..z+2{
+            let p=ChunkPos{x:cx,z:cz}
+            let body=if cx==x and cz==z{chunk.copy()}else{
+                let parked=s.snapshot_of(cx,cz) ?? panic("missing retained decorated halo")
+                decorated_chunk(table,parked).0
+            }
+            var sources=SkySources.new(-64)
+            sources.fill_from(body,states)
+            asks.push_last(LightAsk.Came{k:p.pack(),body:LightBody.Saved(Shared(body),sources),sky:[],block:[],lighted:false})
+        }
+    }
+    asks.push_last(LightAsk.Full{k:at.pack(),full:true})
+    let n=asks.len()
+    let done=service.step(mut asks,n)!
+    assert(done.initialized.len()==9 and done.lit==[at.pack()],"actual native light owner")
+    asks.push_last(LightAsk.Save(at.pack()))
+    let saves=service.step(mut asks,1)!.saves
+    let saved=saves[0].copy()
+    assert(saved.on and saved.light!=none,"native lit FULL")
+    let entities=block_entity_infos(ordered_block_entity_map(rest.block_entities.copy(),rest.map_order.copy()),
+        Set<i64>(),Map<i64,i32>(),block_entity_ids(),none,none)
+    let packet=encode_chunk_packet(at,chunk,saved.light.copy()!,entities,none)
+    let ctx=ChunkContext{format:format.copy(),table:table.copy(),min_section:-4,sections:24,sky_light:true,compression:Compression.Stored}
+    let encoded=saved_bytes(ctx,at,chunk,rest,saved.light,saved.on,0,0,false,none)!
+    let full=encoded[5..encoded.len()].copy()
+    println("FULL|{full.len()}|{hex(sha256(full.copy()))}")
+    println("PACKET|{packet.len()}|{hex(sha256(packet.copy()))}")
+    write(arg[2].copy(),full)!
+    write(arg[3].copy(),packet)!
+}

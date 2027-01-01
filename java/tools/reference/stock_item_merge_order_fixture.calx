@@ -101,12 +101,15 @@ fn positions(case:i32)->List<(f64,f64,f64)> {
         6=>[(4.0,0.1,4.0),(4.0,0.35,4.0),(4.0,0.2,4.0)],
         7=>[(4.0,-0.3,4.0),(4.0,-0.049999999999999996,4.0),(4.0,-0.2,4.0)],
         8=>[(15.5,64.1,4.0),(16.01,64.1,4.0),(15.6,64.1,4.0)],
+        // Same held column, B leaves a Y section and enters after C.
+        9=>[(4.0,16.5,4.0),(4.0,15.99,4.0),(4.0,16.6,4.0)],
+        10=>[(4.0,-0.5,4.0),(4.0,0.01,4.0),(4.0,-0.6,4.0)],
         _=>panic("case")
     }
 }
 pub fn main(){
     let f=facts();let m=MovementStates.new(f);let t=BodyFacts.new(f);let types=DamageTypes.vanilla();let shaft=Shaft{}
-    for case in 0..9 {
+    for case in 0..11 {
         let pts=positions(case)
         var es=Entities.new()
         let admission=if case==8 {[2,1,3]}else{[1,2,3]}
@@ -118,14 +121,14 @@ pub fn main(){
             e.body.no_gravity=true; e.body.tick_count=39
             e.age=if id==1 {39}else{(id-1)*100+39}
             e.pickup_delay=if id==1 {60}else{0}
-            if case==8 and id==2 {
-                e.body.tick_count=0;e.body.vx=-0.02;e.age=100;e.pickup_delay=20
+            if case>=8 and id==2 {
+                e.body.tick_count=0;e.body.vx=if case==8 {-0.02}else{0.0};e.body.vy=if case==9 {0.02}else if case==10 {-0.02}else{0.0};e.age=100;e.pickup_delay=20
             }
             es.add(e)
         }
-        if case==8 {
-            // B arrives first in +X, but then actually enters A/C's
-            // section later. Its 39th move is before A's 40th merge.
+        if case>=8 {
+            // B was admitted before C but enters A/C's section later.
+            // Its 39th move is before A's 40th merge.
             for _tick in 1..=39 {
                 var e=es.lend(2)!
                 var sounds=List<EntitySound>()

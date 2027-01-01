@@ -1,0 +1,22 @@
+Native binary sha256 b708ae1d3e73a877e60ce829cff4c8c6f63ce9a5ae4b27d8296b938609c6a7ea
+Native actual receipts:
+R|0|-20|-141
+RING|0|-25|-141
+STARTS|12|217952|4a6c35f7bd0d6b66505ecc1ebf6edef29ffca9bea4e94ef28f919d81445ce699
+FULL|59197|fe827eafd93ab1f8278f8f9272eca4edf6b51f5e42d8c3b9ef01b04f51bea22f
+PACKET|46438|9ef4bc5a4abc39d7553762693911038e8f4a8b15f139593029fb7d86652709c2
+
+proof-final.log
+native ring overlap 410 planned / 409 real jobs, one actual RING, 64 real STARTS / 1024 exact rows / 12 positives / 777 pieces, 25 biome blocks / 289 retained rows verified, 225 TERRAIN, 94 DECORATE, native semantic FULL 59197 and exact packet 46438, old raw exact, two cold physical rows; fixed/far/replay fallback and 127 unrelated rings unresolved
+existing native FULL key-order differences only: [, /Heightmaps, /structures]; current Java raw 1ab147f29925af263d0388a8ac9167a470a7a68151456dc759eccb0d8cd2ad0b
+
+parallel-proof.log
+two actual overlapping structured ticketed workers: 818 real generation stages (2 existing ring stages), two Finish; old raw FULL/packets/sidecars exact, native A semantic FULL+raw packet exact, two physical cold Anvil; only two existing source demands/tickets
+
+independent-regression.log
+native structured 417 planned / 416 real jobs, 72 real STARTS / 1152 exact rows / 6 positives / 801 pieces, 25 biome blocks / 289 retained rows verified, 225 TERRAIN, 94 DECORATE, native semantic FULL 94442 and exact packet 57886, old raw exact, two cold physical rows; fixed/ring/replay refusal
+existing native FULL key-order differences only: [, /Heightmaps, /structures]; current Java raw 07f965a631a179be3af82df7010b6017a3fe11343cf2843a00101e8480016a09
+
+complete-staged-regression.log
+native horizontal reservoir: 36 exact stock planes, 12 native-handled scalar fallbacks, 16 native declines, 64 next-RNG/last/follow receipts plus unchanged stock refusals
+native complete stronghold rings: 256 ordered positions, 252 native pieces, two actual cold physical STRUCTURE_STARTS documents

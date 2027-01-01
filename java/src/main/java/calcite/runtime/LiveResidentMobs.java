@@ -5683,7 +5683,9 @@ final class LiveResidentMobs {
      * returns a mutable body or lets a foreign actor observe a local object. */
     Optional<List<ResidentForeignSpatialCut.Value>> foreignPassiveRows(Set<ChunkPos> visible){
         var rows=new ArrayList<ResidentForeignSpatialCut.Value>();
-        for(var m:mobs.values())if(visible.contains(m.column())){
+        // Read the existing live native section rows (kin/carry owner),
+        // not a second resident directory or a global admission census.
+        for(var section:carrySections.rows)if(section!=null&&visible.contains(section.getFirst().column()))for(var m:section){
             if(!switch(m.name){case "minecraft:cow","minecraft:mooshroom","minecraft:pig","minecraft:sheep","minecraft:chicken"->true;default->false;}
                     ||m.health<=0||m.death!=0||!knownCarryPeer(m)||m.pendingLidMove||m.stuck!=LiveItemEntities.ResidentStuck.NONE)return Optional.empty();
             rows.add(new ResidentForeignSpatialCut.Value(m.id,m.uuid,m.name,ResidentForeignSpatialCut.MOBS,m.pos,m.box(),m.pushAdmission));

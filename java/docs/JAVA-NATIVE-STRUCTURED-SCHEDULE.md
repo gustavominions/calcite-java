@@ -1,5 +1,11 @@
 # Ordinary fresh structured stock scheduler
 
+This records the original independent cut. The subsequent
+[bounded actual overlapping ring owner](JAVA-NATIVE-STOCK-RING-OVERLAP.md)
+adds the native STARTS wait only when the same existing stock
+ring requests have genuine overlap; the independent evidence
+and its original behavior remain unchanged.
+
 The current canonical Overworld structured worker already owns
 its detached mutable terrain/decoration dependency cut and
 verified stock structure factories. Native

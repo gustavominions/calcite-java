@@ -16,8 +16,9 @@ import java.util.zip.GZIPInputStream;
 /** Two overlapping structured fresh ticketed workers, real staged
  * ring and STARTS owners, no new ticket or storage demand. */
 public final class StockStructuredScheduleWorkersTest {
-    private static final ChunkPos A=new ChunkPos(4,0),B=new ChunkPos(5,0);
-    private static final Set<ChunkPos> ADMITTED=Set.of(A,B);
+    private static ChunkPos A=new ChunkPos(4,0),B=new ChunkPos(5,0);
+    private static Set<ChunkPos> ADMITTED=Set.of(A,B);
+    private static boolean overlappingRing;
     private static final SavedChunkFeed.Dimension BOUNDS=new SavedChunkFeed.Dimension(-64,24,true);
     private static final SavedChunkTicks TICKS=SavedChunkTicks.stockOwner();
     private static void check(boolean ok,String why){if(!ok)throw new AssertionError(why);}
@@ -45,7 +46,7 @@ public final class StockStructuredScheduleWorkersTest {
         }
         // Existing stock staged stronghold ring searches remain separate,
         // before the admitted native non-ring schedule.
-        return 128+passes.size()+terrain.size()+biomes.size()+starts.size();
+        return (overlappingRing?1:128)+passes.size()+terrain.size()+biomes.size()+starts.size();
     }
     private static FreshStockLighting.Generated baseline(StockWorldGeneration src,ChunkPos at)throws Exception{
         var c=src.begin(at);while(c.advance()){}
@@ -53,9 +54,12 @@ public final class StockStructuredScheduleWorkersTest {
     }
     private static byte[] receipt(String name)throws Exception{
         try(var in=new GZIPInputStream(Objects.requireNonNull(StockStructuredScheduleWorkersTest.class.getResourceAsStream(
-                "/calcite/world/native-structured-"+name+".gz")))){return in.readAllBytes();}
+                "/calcite/world/"+(overlappingRing?"native-ring-overlap-":"native-structured-")+name+".gz")))){return in.readAllBytes();}
     }
     public static void main(String[] args)throws Exception{
+        if(args.length==1&&args[0].equals("ring")){
+            overlappingRing=true;A=new ChunkPos(-25,-141);B=new ChunkPos(-24,-141);ADMITTED=Set.of(A,B);
+        }else if(args.length!=0)throw new IllegalArgumentException("expected no arguments or ring");
         String path=System.getenv("CALCITE_TEST_PLAY_ASSETS");
         if(path==null){StandaloneSkip.missing("CALCITE_TEST_PLAY_ASSETS");return;}
         var src=generator(Path.of(path));
@@ -99,16 +103,16 @@ public final class StockStructuredScheduleWorkersTest {
                     live.advance(at,false);
                 }
                 check(ChunkNbtDocument.read(nativeFull).tag().equals(results.get(A).document().tag())
-                        &&Arrays.equals(nativePacket,results.get(A).full().packet().encode()),"actual native mineshaft FULL/packet");
+                        &&Arrays.equals(nativePacket,results.get(A).full().packet().encode()),"actual native structured FULL/packet");
                 check(cuts.equals(ADMITTED)&&results.keySet().equals(ADMITTED),"outside admitted centers");
                 check(probe.starts.get()==stages(A)+stages(B)&&probe.ends.get()==probe.starts.get(),"missing real staged ring/starts/terrain/decor turns "+probe.starts);
                 check(probe.finishes.get()==2&&probe.finished.get()==2,"extra or missing Finish");
-                for(int z=-32;z<=32;z++)for(int x=-32;x<=32;x++){
+                for(int z=A.z()-32;z<=A.z()+32;z++)for(int x=A.x()-32;x<=A.x()+32;x++){
                     var p=new ChunkPos(x,z);
                     check(graph.ticketsAt(p.pack()).isEmpty()||ADMITTED.contains(p),"new mutable ticket "+p);
                 }
-                System.out.printf("two actual overlapping structured ticketed workers: %d real generation stages (256 existing rings), two Finish; old raw FULL/packets/sidecars exact, native A semantic FULL+raw packet exact, two physical cold Anvil; only two existing source demands/tickets%n",
-                        probe.starts.get());
+                System.out.printf("two actual overlapping structured ticketed workers: %d real generation stages (%d existing ring stages), two Finish; old raw FULL/packets/sidecars exact, native A semantic FULL+raw packet exact, two physical cold Anvil; only two existing source demands/tickets%n",
+                        probe.starts.get(),overlappingRing?2:256);
             }
         }finally{try(var files=Files.walk(physical)){for(var f:files.sorted(Comparator.reverseOrder()).toList())Files.delete(f);}}
     }

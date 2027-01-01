@@ -73,7 +73,7 @@ public final class NativeStockStructuredCohortTest {
         var root=Path.of(path);var src=source(root,false);
         check(((FreshStockDecoration)src.begin(AT)).nativeBiomeOrder().isEmpty(),"generic/replay owner changed");
         check(((FreshStockDecoration)source(root,true).beginOrdinaryFresh(AT)).nativeBiomeOrder().isEmpty(),"fixed source scheduled");
-        check(((FreshStockDecoration)src.beginOrdinaryFresh(new ChunkPos(-25,-141))).nativeBiomeOrder().isEmpty(),"overlapping ring admitted");
+        check(((FreshStockDecoration)src.beginOrdinaryFresh(new ChunkPos(10_000,10_000))).nativeBiomeOrder().isEmpty(),"far non-overlap fallback changed");
         var live=(FreshStockDecoration)src.beginOrdinaryFresh(AT);
         var fullPlan=live.nativeBiomeOrder();
         var real=fullPlan.stream().filter(j->j.kind()!=NativeStockBiomeSchedule.Kind.FINISH).toList();
@@ -154,7 +154,7 @@ public final class NativeStockStructuredCohortTest {
             cold(AT,actual.document().bytes(),Files.createDirectory(disk.resolve("actual")));
             cold(AT,nativeFull,Files.createDirectory(disk.resolve("native")));
         }finally{try(var walk=Files.walk(disk)){for(var f:walk.sorted(Comparator.reverseOrder()).toList())Files.delete(f);}}
-        System.out.printf("native structured 417 planned / %d real jobs, 72 real STARTS / %d exact rows / %d positives / %d pieces, %d biome blocks / %d retained rows verified, 225 TERRAIN, 94 DECORATE, native semantic FULL %d and exact packet %d, old raw exact, two cold physical rows; fixed/ring/replay refusal%n",
+        System.out.printf("native structured 417 planned / %d real jobs, 72 real STARTS / %d exact rows / %d positives / %d pieces, %d biome blocks / %d retained rows verified, 225 TERRAIN, 94 DECORATE, native semantic FULL %d and exact packet %d, old raw exact, two cold physical rows; fixed/far/replay fallback%n",
                 steps,startRows,positive,pieces,biomeBlocks,retainedRows,nativeFull.length,nativePacket.length);
         System.out.println("existing native FULL key-order differences only: "+order+"; current Java raw "+hash(actual.document().bytes()));
     }

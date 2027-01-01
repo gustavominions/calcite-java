@@ -1089,7 +1089,43 @@ public final class LiveItemEntities {
         }
     }
     private final Map<UUID,Item> items = new LinkedHashMap<>();
-    private final Map<ChunkPos,java.util.TreeMap<Long,Item>> itemColumns=new HashMap<>();
+    /** The existing column owner keeps its arrival view for save/tick
+     * consumers and the native packed-Y section entries for spatial reads.
+     * Both views own the same actual Item objects and retire together. */
+    private static final class ItemColumn {
+        private final java.util.TreeMap<Long,Item> arrival=new java.util.TreeMap<>();
+        private final java.util.TreeMap<Integer,ArrayList<Item>> sections=new java.util.TreeMap<>();
+        Collection<Item> values(){return arrival.values();}
+        int size(){return arrival.size();}
+        boolean isEmpty(){return arrival.isEmpty();}
+        void enterSection(Item item){
+            int key=ResidentTurns.section(item.position.y());
+            var row=sections.computeIfAbsent(key,k->new ArrayList<>(2));
+            // Native into_section appends new entries. A same-section
+            // object replacement preserves its original slot and stamp.
+            int i=row.size();
+            if(i!=0&&row.getLast().pushAdmission>=item.pushAdmission){
+                i=java.util.Collections.binarySearch(row,item,java.util.Comparator.comparingLong(v->v.pushAdmission));
+                if(i>=0)throw new IllegalStateException("duplicate item section entry");
+                i=-i-1;
+            }
+            row.add(i,item);
+        }
+        void leaveSection(Item item){
+            int key=ResidentTurns.section(item.position.y());var row=sections.get(key);
+            if(row==null||!row.remove(item))throw new IllegalStateException("item missing from native section");
+            if(row.isEmpty())sections.remove(key);
+        }
+        void enter(Item item){
+            if(arrival.putIfAbsent(item.admission,item)!=null)throw new IllegalStateException("duplicate item admission");
+            enterSection(item);
+        }
+        void leave(Item item){
+            if(!arrival.remove(item.admission,item))throw new IllegalStateException("item missing from column");
+            leaveSection(item);
+        }
+    }
+    private final Map<ChunkPos,ItemColumn> itemColumns=new HashMap<>();
     record ResponsibleItemSource(int entity,UUID uuid,UUID thrower,UUID responsible){}
     private record GoneItemSource(ResponsibleItemSource source,long time){}
     private final Set<UUID> thrownItemIds=new LinkedHashSet<>();
@@ -1124,8 +1160,14 @@ public final class LiveItemEntities {
     }
     private void relocatePushItem(Item item,Vec3 to){
         if(!item.position.equals(to))item.lastDryFall=null;
-        if(!sameNativeSection(item.position,to))item.pushAdmission=nextPushAdmission();
-        item.position=to;
+        if(sameNativeSection(item.position,to)){item.position=to;return;}
+        var from=item.column();var destination=columnOf(to);var column=itemColumns.get(from);
+        if(column==null)throw new IllegalStateException("missing resident source column");
+        if(from.equals(destination)){
+            column.leaveSection(item);item.pushAdmission=nextPushAdmission();item.position=to;column.enterSection(item);
+        }else{
+            leave(item,from);item.pushAdmission=nextPushAdmission();item.position=to;enter(item,destination);
+        }
     }
 
     private void admit(Item item){
@@ -1136,11 +1178,12 @@ public final class LiveItemEntities {
         enter(item,item.column());
     }
     private void enter(Item item,ChunkPos at){
-        itemColumns.computeIfAbsent(at,k->new java.util.TreeMap<>()).put(item.admission,item);
+        itemColumns.computeIfAbsent(at,k->new ItemColumn()).enter(item);
     }
     private void leave(Item item,ChunkPos at){
         var group=itemColumns.get(at);
-        group.remove(item.admission);
+        if(group==null)throw new IllegalStateException("missing resident column");
+        group.leave(item);
         if(group.isEmpty())itemColumns.remove(at);
     }
     private void remove(Item item){remove(item,item.data.thrower()==null?Long.MIN_VALUE:world.itemSourceGameTime());}
@@ -3298,9 +3341,12 @@ public final class LiveItemEntities {
         var rows=new ArrayList<ResidentForeignSpatialCut.Value>();
         var passive=mobs.foreignPassiveRows(visible);if(passive.isEmpty())return Optional.empty();
         rows.addAll(passive.orElseThrow());
-        for(var i:items.values())if(visible.contains(i.column())){
-            if(i.data.removed()||!i.nativeLidCandidate||i.data.thrower()!=null||i.portalCooldown!=0||i.pendingLidMove)return Optional.empty();
-            rows.add(new ResidentForeignSpatialCut.Value(i.entity,i.uuid,"minecraft:item",ResidentForeignSpatialCut.ITEMS,i.position,box(i.position),i.pushAdmission));
+        for(var at:visible){
+            var group=itemColumns.get(at);if(group==null)continue;
+            for(var section:group.sections.values())for(var i:section){
+                if(i.data.removed()||!i.nativeLidCandidate||i.data.thrower()!=null||i.portalCooldown!=0||i.pendingLidMove)return Optional.empty();
+                rows.add(new ResidentForeignSpatialCut.Value(i.entity,i.uuid,"minecraft:item",ResidentForeignSpatialCut.ITEMS,i.position,box(i.position),i.pushAdmission));
+            }
         }
         // Require a complete physical root roster for this supported slice,
         // not a guessed empty result for an opaque or unsaved resident.
@@ -4529,7 +4575,6 @@ public final class LiveItemEntities {
                 if (!destination.equals(from)) activate(destination);
                 nativeMove=moved;
                 relocatePushItem(i,moved.position()); i.ground=moved.onGround();
-                if(!from.equals(destination)){leave(i,from);enter(i,destination);}
                 // Entity.move's speed factor acts on motion before ItemEntity's air/ground drag.
                 var surface=escape==null?world.itemSurface(old,moved):new ItemSurface(1F,i.ground?(float)world.groundFriction(i.position):.6F);
                 float friction=i.ground?0.98F*surface.friction():0.98F;
@@ -4830,33 +4875,26 @@ public final class LiveItemEntities {
             if(other!=item&&!other.data.removed()&&near(pos,other.position,2,2))return false;
         return true;
     }
-    // Entities.found_items_for_merge: signed section X, packed unsigned
-    // Z/Y, then the order of entry into that section (not initial UUID,
-    // global admission, or tick-list order). The existing body relocation
-    // stamp is exactly the section-entry ordering required here.
-    private static final java.util.Comparator<Item> MERGE_ORDER=java.util.Comparator
-            .comparingInt((Item i)->i.column().x())
-            .thenComparingInt(i->i.column().z()&0x3fffff)
-            .thenComparingInt(i->ResidentTurns.section(i.position.y())&0xfffff)
-            .thenComparingLong(i->i.pushAdmission);
+    // Native Entities.found_items_for_merge walks occupied sections in
+    // signed X, packed unsigned Z/Y and section-entry order. The live
+    // section owner now provides this order without sorting candidates.
     private List<Item> nativeMergeCandidates(Item item){
         var query=box(item.position).inflate(.5,0,.5);
-        // The only live body here is the ordinary .25-wide item; we can
-        // narrow native's wider section search to centers whose exact
-        // physical AABB could intersect. Round the search outward, then
-        // retain native's strict face-intersection test, NOT center deltas.
-        var low=ChunkPos.containing(Math.nextDown(query.minX()-.125),Math.nextDown(query.minZ()-.125));
-        var high=ChunkPos.containing(Math.nextUp(query.maxX()+.125),Math.nextUp(query.maxZ()+.125));
+        var low=ChunkPos.containing(query.minX()-2,query.minZ()-2);
+        var high=ChunkPos.containing(query.maxX()+2,query.maxZ()+2);
+        int y0=((int)Math.floor(query.minY()-4))>>4,y1=((int)Math.floor(query.maxY()))>>4;
         var found=new ArrayList<Item>();
-        for(int x=low.x();x<=high.x();x++)for(int z=low.z();z<=high.z();z++){
-            var column=new ChunkPos(x,z);var bucket=itemColumns.get(column);
-            if(bucket==null||!world.residentSearchAccessible(column))continue;
-            for(var other:bucket.values())if(other!=item&&!other.data.removed()&&box(other.position).intersects(query))
-                found.add(other);
+        for(int x=low.x();x<=high.x();x++)for(int pass=0;pass<2;pass++){
+            int za=pass==0?Math.max(0,low.z()):low.z(),zb=pass==0?high.z():Math.min(-1,high.z());
+            for(int z=za;z<=zb;z++){
+                var at=new ChunkPos(x,z);var column=itemColumns.get(at);
+                if(column==null||!world.residentSearchAccessible(at))continue;
+                for(var section:column.sections.entrySet()){
+                    int y=section.getKey()<<12>>12;if(y<y0||y>y1)continue;
+                    for(var other:section.getValue())if(other!=item&&!other.data.removed()&&box(other.position).intersects(query))found.add(other);
+                }
+            }
         }
-        // Only actual intersections need sorting; no whole-owner snapshot
-        // or sorting of distant stacks, even in a crowded section.
-        if(found.size()>1)found.sort(MERGE_ORDER);
         return found;
     }
     private void merge(Item item,long gameTime) {
