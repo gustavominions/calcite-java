@@ -56,13 +56,11 @@ final class RegionalSpawnProposals {
         for(var receipt:receipts)if(receipt==null)throw new IllegalStateException("missing regional spawn proposal");
         return new RegionalSpawnProposals(layout,dim,roster,receipts);
     }
-    /** A stale cut never admits a candidate using the old roster. The owner may
-     * compute its ordinary exact membership instead; local caps are always live. */
-    boolean allowed(RegionLayout.Snapshot current,int dim,SpawnPlayerIndex players,int ordinal,
-            ChunkPos column,int[] caps,int cap){
+    /** Read-only membership; stale or foreign proposals fall back to
+     * ordinary geometry. No cap array or mask is lent to the worker. */
+    int[] matching(RegionLayout.Snapshot current,int dim,SpawnPlayerIndex players,int ordinal,ChunkPos column){
         if(current!=layout||dim!=dimension||players!=roster||ordinal<0||ordinal>=receipts.length||
-                !receipts[ordinal].candidate.column.equals(column))return players.allowed(column,caps,cap);
-        for(int player:receipts[ordinal].players)if(caps[player]<cap)return true;
-        return false;
+                !receipts[ordinal].candidate.column.equals(column))return null;
+        return receipts[ordinal].players;
     }
 }

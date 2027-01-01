@@ -83,6 +83,34 @@ final class SpawnPlayerIndex {
         return Arrays.copyOf(matching,n);
     }
 
+    /** Native compute_chunk_local_mask: combine only under-cap bits of
+     * players strictly within the chunk-center horizontal sphere.
+     * The ordinary uncached path does not allocate a membership array. */
+    int localEligibleMask(ChunkPos pos,int[] playerMasks,int target){
+        if(target==0)return 0;
+        double x=pos.x()*16+8,z=pos.z()*16+8;
+        int mask=0;
+        if(!usable(x,z)){
+            for(int i=0;i<players.size();i++){
+                int bits=playerMasks[i];
+                if((bits&~mask)!=0&&horizontal(players.get(i),x,z)<FAR_SQ){
+                    mask|=bits;if(mask==target)return mask;
+                }
+            }
+        }else{
+            for(int cx=low(x);cx<=high(x);cx++)for(int cz=low(z);cz<=high(z);cz++){
+                var group=grid.get(cx,cz);if(group==null)continue;
+                for(int n=0;n<group.size;n++){
+                    int i=group.ids[n],bits=playerMasks[i];
+                    if((bits&~mask)!=0&&horizontal(players.get(i),x,z)<FAR_SQ){
+                        mask|=bits;if(mask==target)return mask;
+                    }
+                }
+            }
+        }
+        return mask;
+    }
+
     boolean allowed(ChunkPos pos,int[] counts,int cap){
         double x=pos.x()*16+8,z=pos.z()*16+8;
         if(!usable(x,z)){

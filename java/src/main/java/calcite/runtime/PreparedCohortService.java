@@ -617,6 +617,8 @@ public final class PreparedCohortService {
         default List<calcite.plugin.PluginEvent> drainStockStateNotices(){return List.of();}
         default List<StockGameRuleCommands.ClientChange> drainClientRuleUpdates(){return List.of();}
         TicketedStockLevel level();
+        /** Bound ordinary stock holder owners for the trusted local session lifecycle only. */
+        default java.util.Map<String,TicketedStockLevel> trustedChunkSessionLevels(){return java.util.Map.of();}
         /** Ticket-owner placement captured after the server's player turns. */
         default RegionScheduler.Placement regionPlacement(){return RegionScheduler.Placement.empty();}
         /** Fresh topology after a completed placement cut, for detached reads only. */

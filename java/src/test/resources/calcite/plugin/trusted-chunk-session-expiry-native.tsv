@@ -1,0 +1,12 @@
+initial alpha 11/51 12/52 13/53
+initial beta 21/61 22/62 23/63
+reentry alpha 11/51 12/52 13/53
+reentry beta 21/61 22/62 23/63
+departed alpha 0/51 12/52 13/53
+departed beta 0/61 22/62 23/63
+repeat alpha 0/51 12/52 13/53
+repeat beta 0/61 22/62 23/63
+returned alpha 31/51 12/52 13/53
+returned beta 41/61 22/62 23/63
+cold alpha 0/51 0/52 0/53
+cold beta 0/61 0/62 0/63

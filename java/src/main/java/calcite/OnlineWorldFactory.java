@@ -609,6 +609,16 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 return world.drainClientRuleUpdates();
             }
             public TicketedStockLevel level(String dimension) { return world.level(dimension); }
+            @Override public Map<String,TicketedStockLevel> trustedChunkSessionLevels(){
+                if(!stockSelectorOwner)return Map.of();
+                var bound=new java.util.LinkedHashMap<String,TicketedStockLevel>();
+                for(var realm:save.realms()){
+                    String name=realm.name();
+                    if(name.equals("minecraft:overworld")||name.equals("minecraft:the_nether")
+                            ||name.equals("minecraft:the_end"))bound.put(name,world.level(name));
+                }
+                return Map.copyOf(bound);
+            }
             @Override public Optional<TicketedStockLevel> locateLevel(String dimension){
                 return dimension.equals("minecraft:the_nether")&&levelRandoms.containsKey(dimension)
                         ?Optional.of(world.level(dimension)):Optional.empty();

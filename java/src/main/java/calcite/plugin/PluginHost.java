@@ -573,6 +573,15 @@ public final class PluginHost implements AutoCloseable {
         for (Loaded p : plugins.values()) p.data.forgetSession(PluginDataKey.Owner.CHUNK, id);
     }
 
+    /** Internal settled stock holder cut, not a plugin callback or new chunk lookup. */
+    synchronized void forgetChunkSessions(Map<String,Set<calcite.world.ChunkPos>> gone){
+        requireOpen();
+        var ids=new java.util.HashSet<String>();
+        for(var world:gone.entrySet())for(var at:world.getValue())
+            ids.add(PluginDataKey.chunkId(world.getKey(),at.x(),at.z()));
+        if(!ids.isEmpty())for(Loaded p:plugins.values())p.data.forgetChunkSessions(ids);
+    }
+
     public synchronized void forgetWorldSession(String world) {
         requireOpen();
         Objects.requireNonNull(world);

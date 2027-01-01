@@ -1,0 +1,95 @@
+module trusted_chunk_session_expiry_fixture
+import plugin.service_host.{ServiceHost,Snapshot,Departures}
+import plugin.services.{Finder,Target,Place}
+import plugin.storage.{Store,DiskFiles,Owner,Pending}
+import plugin.abi_v1.{CAP_PERSISTENCE,LIFETIME_SAVED,LIFETIME_SESSION,STATUS_OK}
+import server.saving.{Saving}
+import storage.players.{PlayerFiles}
+import std.fs.{make_dir_all}
+import std.net.{Net}
+import std.env.{args}
+
+const OVER: str="minecraft:overworld"
+const NETHER: str="minecraft:the_nether"
+struct Here { a: bool }
+impl Finder for Here {
+    fn place_of(self,target:Target)->Place{
+        if let Target.Chunk(w,x,z)=target {
+            if (w==OVER and x==-33 and z==64 and self.a) or (w==OVER and x==40 and z==-32) or (w==NETHER and x==-33 and z==64) {return Place.Region(0)}
+            return Place.Unloaded
+        }
+        return Place.Gone
+    }
+}
+fn owner_a()->Owner{return Owner.Chunk(String(OVER),-33,64)}
+fn owner_b()->Owner{return Owner.Chunk(String(OVER),40,-32)}
+fn owner_c()->Owner{return Owner.Chunk(String(NETHER),-33,64)}
+fn bytes(n:u8)->List<u8>{return [10u8,3,0,1,110,0,0,0,n,0]}
+fn val(b:List<u8>)->u8{
+    if b.is_empty(){return 0}
+    assert(b.len()==10 and b[0]==10)
+    return b[8]
+}
+fn one(store:Store,files:DiskFiles,plugin:String,owner:Owner)->String{
+    let s=val(store.read(files,plugin.copy(),owner.copy(),LIFETIME_SESSION,"n"))
+    let d=val(store.read(files,plugin,owner,LIFETIME_SAVED,"n"))
+    return "{s}/{d}"
+}
+fn show(store:Store,files:DiskFiles,stage:str){
+    for id in ["alpha","beta"]{
+        let a=one(store,files,String(id),owner_a())
+        let b=one(store,files,String(id),owner_b())
+        let c=one(store,files,String(id),owner_c())
+        println("{stage} {id} {a} {b} {c}")
+    }
+}
+fn seed(host:mut ServiceHost,files:DiskFiles){
+    var pending: Pending?=none
+    for (id,base) in [("alpha",10u8),("beta",20u8)]{
+        var step=1u8
+        for owner in [owner_a(),owner_b(),owner_c()]{
+            assert(host.store.write(files,mut pending,String(id),owner.copy(),LIFETIME_SESSION,"n",bytes(base+step))==STATUS_OK)
+            assert(host.store.write(files,mut pending,String(id),owner.copy(),LIFETIME_SAVED,"n",bytes(base+step+40))==STATUS_OK)
+            host.attach(owner)
+            step+=1
+        }
+    }
+}
+fn cut(host:mut ServiceHost, tick:i64, here:bool, gone:List<(String,i32,i32)>){
+    host.start_tick(tick,tick,0)
+    _=host.barrier_after(Here{a:here},Departures{chunks:gone.copy()})
+}
+pub fn main(){
+    let root=args()[0].copy()
+    make_dir_all("{root}/world/players/data")!
+    make_dir_all("{root}/plugins/alpha")!
+    make_dir_all("{root}/plugins/beta")!
+    let files=DiskFiles{root:root.copy()}
+    var host=ServiceHost.new(root.copy(),"{root}/plugins",0,false,Snapshot{})
+    for id in ["alpha","beta"]{
+        assert(host.add_plugin(String(id),"{root}/plugins/{id}",1u64<<CAP_PERSISTENCE)==none)
+    }
+    seed(mut host,files)
+    cut(mut host,1,true,[])
+    show(host.store,files,"initial")
+    cut(mut host,2,true,[(String(OVER),-33,64)])
+    show(host.store,files,"reentry")
+    cut(mut host,3,false,[(String(OVER),-33,64),(String(OVER),40,-32),(String(OVER),-33,64)])
+    show(host.store,files,"departed")
+    cut(mut host,4,false,[(String(OVER),-33,64)])
+    show(host.store,files,"repeat")
+    var pending: Pending?=none
+    for (id,base) in [("alpha",31u8),("beta",41u8)]{
+        assert(host.store.write(files,mut pending,String(id),owner_a(),LIFETIME_SESSION,"n",bytes(base))==STATUS_OK)
+        host.attach(owner_a())
+    }
+    cut(mut host,5,true,[])
+    show(host.store,files,"returned")
+    let net=Net.new()!
+    var saving=Saving.start(PlayerFiles{folder:"{root}/world/players/data"},"{root}/world",net.waker()!,false)
+    host.flush(mut saving)
+    saving.wait()
+    host.stop()
+    let cold=Store.new()
+    show(cold,files,"cold")
+}

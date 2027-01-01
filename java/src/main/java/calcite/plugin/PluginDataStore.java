@@ -179,6 +179,18 @@ final class PluginDataStore {
         }
     }
 
+    /** Exact departed chunk owner IDs in one pass; saved records are not touched. */
+    void forgetChunkSessions(java.util.Set<String> ids){
+        if(ids.isEmpty())return;
+        var it=sessions.entrySet().iterator();
+        while(it.hasNext()){
+            var entry=it.next();var key=entry.getKey();
+            if(key.owner()==PluginDataKey.Owner.CHUNK&&ids.contains(key.ownerId())){
+                sessionCost-=cost(key,entry.getValue());it.remove();
+            }
+        }
+    }
+
     void forgetSessions(){
         sessions.clear();sessionCost=0;
     }

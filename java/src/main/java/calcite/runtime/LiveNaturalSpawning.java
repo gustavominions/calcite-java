@@ -74,7 +74,9 @@ final class LiveNaturalSpawning {
         tick(ticking,time,difficulty,activate,untouched,ThreadLocalRandom.current());
     }
 
-    private record Eligible(String category,int cap,int[] local) {}
+    private record Eligible(String category,int cap,int[] local) {
+        int id(){return category.equals("monster")?SpawnLocalCaps.MONSTER:SpawnLocalCaps.CREATURE;}
+    }
 
     /** Legacy caller while the exact candidate owner and earlier level phase are separate. */
     void tick(Set<ChunkPos> ticking,long time,int difficulty,LiveExperienceOrbs.Activate activate,
@@ -212,21 +214,30 @@ final class LiveNaturalSpawning {
         // No category, gamerule, border or entity-ticking check may remove an
         // authoritative ordered candidate before that draw.
         shuffle(chunks,random);
-        if(eligible.isEmpty()&&inhabit==null)return;
+        if(eligible.isEmpty()){
+            if(inhabit!=null)for(var chunk:chunks)inhabit.tick(chunk);
+            return;
+        }
+        int[][] localCounts=new int[2][];int[] limits=new int[2];
+        for(var category:eligible){localCounts[category.id()]=category.local();limits[category.id()]=category.cap();}
+        var localCaps=new SpawnLocalCaps(playerIndex,localCounts,limits);
         // The native shuffled order, mutation, RNG and global caps remain on this thread.
         // Regions propose only immutable spatial membership before any chunk callbacks run.
-        var proposals=eligible.isEmpty()||!ownerOrdered||regionCut==null?null:
+        var proposals=!ownerOrdered||regionCut==null?null:
                 RegionalSpawnProposals.capture(regionCut,regionDimension,chunks,playerIndex,regionWorkers);
         for(int index=0;index<chunks.size();index++){
             var chunk=chunks.get(index);
             if(inhabit!=null)inhabit.tick(chunk);
-            if(eligible.isEmpty())continue;
             if(ownerOrdered&&(!ticking.contains(chunk)||!world.available(chunk)||!wholeChunkInsideBorder(chunk)))continue;
+            var span=proposals==null?null:proposals.matching(regionCut,regionDimension,playerIndex,index,chunk);
+            int gen=-1,mask=0;
             for(var category:eligible){
-                boolean allowed=proposals==null?playerIndex.allowed(chunk,category.local(),category.cap()):
-                        proposals.allowed(regionCut,regionDimension,playerIndex,index,chunk,category.local(),category.cap());
-                if(allowed)
-                    attempt(chunk,category.category(),playerIndex,ticking,darkening,difficulty,random,activate,category.local());
+                if(gen!=localCaps.generation()){
+                    gen=localCaps.generation();mask=localCaps.mask(chunk,span);
+                    if(mask==0)break;
+                }
+                if((mask&(1<<category.id()))!=0)
+                    attempt(chunk,category.category(),playerIndex,ticking,darkening,difficulty,random,activate,category.local(),null,localCaps);
             }
         }
     }
@@ -249,6 +260,12 @@ final class LiveNaturalSpawning {
 
     private int attempt(ChunkPos chunk,String category,SpawnPlayerIndex players,Set<ChunkPos> ticking,int darkening,int difficulty,
                         RandomGenerator random,LiveExperienceOrbs.Activate activate,int[] local,RegionalSpawnDraws.Slot draws)throws IOException{
+        return attempt(chunk,category,players,ticking,darkening,difficulty,random,activate,local,draws,null);
+    }
+
+    private int attempt(ChunkPos chunk,String category,SpawnPlayerIndex players,Set<ChunkPos> ticking,int darkening,int difficulty,
+                        RandomGenerator random,LiveExperienceOrbs.Activate activate,int[] local,RegionalSpawnDraws.Slot draws,
+                        SpawnLocalCaps localCaps)throws IOException{
         int x=chunk.x()*16+random.nextInt(16),z=chunk.z()*16+random.nextInt(16);
         var surface=world.surface(x,z);
         int min=world.minY();
@@ -256,7 +273,7 @@ final class LiveNaturalSpawning {
         // getRandomPosWithin samples from the dimension floor through the surface.
         int y=min+random.nextInt(surface.getAsInt()-min+1);
         if(y<=min||!world.spawnOriginOpen(new BlockPos(x,y,z)))return 0;
-        return attemptFrom(x,y,z,category,players,ticking,darkening,difficulty,random,activate,local,draws);
+        return attemptFrom(x,y,z,category,players,ticking,darkening,difficulty,random,activate,local,draws,localCaps);
     }
 
     /** Consume a worker origin only after the owning level revalidates its read loan and random stream.
@@ -279,11 +296,12 @@ final class LiveNaturalSpawning {
         var p=origin.get();
         // The ordinary mutable world check is retained, including dynamic block entity/lid facts.
         if(p.y()<=plan.minY()||!world.spawnOriginOpen(p))return OptionalInt.of(0);
-        return OptionalInt.of(attemptFrom(p.x(),p.y(),p.z(),category,new SpawnPlayerIndex(players),ticking,darkening,difficulty,random,activate,local,draws));
+        return OptionalInt.of(attemptFrom(p.x(),p.y(),p.z(),category,new SpawnPlayerIndex(players),ticking,darkening,difficulty,random,activate,local,draws,null));
     }
 
     private int attemptFrom(int x,int y,int z,String category,SpawnPlayerIndex players,Set<ChunkPos> ticking,
-                        int darkening,int difficulty,RandomGenerator random,LiveExperienceOrbs.Activate activate,int[] local,RegionalSpawnDraws.Slot draws)throws IOException{
+                        int darkening,int difficulty,RandomGenerator random,LiveExperienceOrbs.Activate activate,int[] local,RegionalSpawnDraws.Slot draws,
+                        SpawnLocalCaps localCaps)throws IOException{
         int made=0;
         var origin=new ChunkPos(x>>4,z>>4);
         for(int pack=0;pack<3;pack++){
@@ -365,7 +383,8 @@ final class LiveNaturalSpawning {
                 activate.at(column);
                 if(mobs.spawn(reserved)){
                     if(cost!=null&&cost.charge()!=0)charges.add(new Charge(pos,cost.charge()));
-                    players.charge(local,column);
+                    if(localCaps==null)players.charge(local,column);
+                    else localCaps.charge(category.equals("monster")?SpawnLocalCaps.MONSTER:SpawnLocalCaps.CREATURE,column);
                     made++;if(made>=4)return made;
                 }
             }

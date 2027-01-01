@@ -1,0 +1,116 @@
+/// Actual native SpawnState local-span/cap-generation owner (ordinary categories).
+import nbt.tag.{Tag}
+import world.natural.{MobSettings,Mobs,SpawnLevel,SpawnState,StartAt}
+import world.spawners.{SpawnerPlayer}
+import world.entity_facts.{MONSTER,CREATURE}
+struct Near {
+    far: i32
+    reads: i32 = 0
+}
+
+impl SpawnLevel for Near {
+    fn spawn_owner(self, x: i32, z: i32) -> u32 {
+        _ = z
+        return if x < self.far { 1 } else { 2 }
+    }
+
+    fn spawn_state(self, x: i32, y: i32, z: i32) -> u32 {
+        _ = x + y + z
+        return 0
+    }
+
+    fn chunk_state(self, x: i32, y: i32, z: i32) -> u32 {
+        _ = x + y + z
+        return 0
+    }
+
+    fn surface(self, kind: i32, x: i32, z: i32) -> i32 {
+        _ = kind + x + z
+        return 0
+    }
+
+    fn biome(mut self, x: i32, y: i32, z: i32) -> i32 {
+        _ = x + y + z
+        self.reads += 1
+        return 0
+    }
+
+    fn noise_biome(self, qx: i32, qy: i32, qz: i32) -> i32 {
+        _ = qx + qy + qz
+        return 0
+    }
+
+    fn light(self, sky: bool, x: i32, y: i32, z: i32) -> i32 {
+        _ = sky
+        _ = x + y + z
+        return 15
+    }
+
+    fn entities_tick(self, chunk_x: i32, chunk_z: i32) -> bool {
+        _ = chunk_x + chunk_z
+        return true
+    }
+
+    fn inhabited_at(self, chunk_x: i32, chunk_z: i32) -> i64? {
+        _ = chunk_x + chunk_z
+        return some(0)
+    }
+
+    fn players_near(mut self, chunk_x: i32, chunk_z: i32) -> bool {
+        _ = chunk_z
+        return chunk_x < self.far
+    }
+
+    fn starts_at(mut self, x: i32, y: i32, z: i32) -> List<StartAt> {
+        _ = (x, y, z)
+        return List<StartAt>()
+    }
+}
+
+fn player(x: f64, z: f64, spectator: bool) -> SpawnerPlayer {
+    return SpawnerPlayer { spectator: spectator, x: x, z: z }
+}
+
+
+fn no_mobs() -> Mobs {
+    return Mobs { by_biome: List<MobSettings>(), attributes: Shared(List<Tag>()), reduced_water: List<bool>(), surface_slimes: List<bool>() }
+}
+fn emit(state: SpawnState,spans: List<(usize,usize)>,name:String) {
+    var row="{name}|{state.local_cap_gen()}|{state.local_eligible_mask()&3u32}"
+    for (start,end) in spans { row.push_str("|{state.local_eligible_mask_for_span(start,end)&3u32}") }
+    let counts=state.local_counts_for_test()
+    for p in 0usize..12 {
+        row.push_str("|{counts[p*8]}:{counts[p*8+1]}")
+    }
+    println(row)
+}
+fn main() {
+    let players: List<SpawnerPlayer> = [
+        player(-320.0,8.0,false), player(-192.0,8.0,false),
+        player(-64.0,8.0,false), player(8.0,8.0,false),
+        player(136.0,8.0,false), player(135.75,8.0,false),
+        player(328.0,8.0,false), player(512.0,8.0,false),
+        player(520.0,8.0,false), player(700.0,8.0,false),
+        player(-1024.0,8.0,false), player(1024.0,8.0,false),
+        player(8.0,8.0,true),
+    ]
+    let columns: List<(i32,i32)> = [(-64,0),(-20,0),(-12,0),(-4,0),(0,0),(8,0),(20,0),(32,0),(43,0),(64,0),(0,8),(100,100)]
+    var state=SpawnState.new(3000,players)
+    var level=Near { far: 200 }
+    var spans=List<(usize,usize)>()
+    for (x,z) in columns { spans.push(state.local_span_for_chunk(mut level,x,z)) }
+    emit(state,spans,"initial")
+    let phases: List<(i32,i32,i32,i32)> = [
+        (CREATURE,0,0,9),(CREATURE,0,0,1),(CREATURE,0,0,5),
+        (MONSTER,8,0,69),(MONSTER,8,0,1),
+        (CREATURE,20,0,10),(CREATURE,32,0,10),
+        (MONSTER,-64,0,70),(MONSTER,-20,0,70),(MONSTER,-4,0,70),
+        (MONSTER,20,0,70),(MONSTER,32,0,70),(MONSTER,43,0,70),(MONSTER,64,0,70),
+        (CREATURE,-64,0,10),(CREATURE,-20,0,10),(CREATURE,-4,0,10),
+        (CREATURE,43,0,10),(CREATURE,64,0,10),(CREATURE,8,0,10),
+    ]
+    for (i,(category,x,z,n)) in phases.enumerate(){
+        for _ in 0..n { state.after_spawn(mut level,no_mobs(),category,1,f64(x*16+8),64.0,f64(z*16+8)) }
+        emit(state,spans,"{i}")
+    }
+}

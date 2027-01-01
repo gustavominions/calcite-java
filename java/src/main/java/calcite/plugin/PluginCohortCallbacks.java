@@ -25,6 +25,7 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
     private final PreparedCohortService.AfterTick next;
     private final PluginPlayerPresence presence;
     private PreparedCohortService.TicketedWorld noticeWorld;
+    private TrustedChunkSessionExpiry chunkSessions;
     private boolean levelsHeard;
     private record LevelSession(UUID player,int entity,long connection){}
     private Map<LevelSession,Integer> toldLevels=Map.of();
@@ -42,6 +43,11 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
     @Override public void bindPluginPayloads(CalciteV1ConnectionPosts.Sink sink){next.bindPluginPayloads(sink);}
     @Override public void worldOpened(PreparedCohortService.TicketedWorld world) throws IOException {
         noticeWorld=world;
+        if(chunkSessions!=null)throw new IllegalStateException("trusted chunk session owner already bound");
+        if(plugins.plugins().stream().anyMatch(p->p.capabilities().contains("persistence"))){
+            var levels=world.trustedChunkSessionLevels();
+            if(!levels.isEmpty())chunkSessions=new TrustedChunkSessionExpiry(levels);
+        }
         plugins.bindStockWorldState(world);
         world.stockStateNotices(plugins.listens("world_state_change")||plugins.listens("game_rule_change"));
         next.worldOpened(world);
@@ -53,6 +59,7 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
     }
 
     @Override public void beforeTick(long tick) throws IOException {
+        if(chunkSessions!=null)chunkSessions.settle(plugins);
         plugins.startTick(tick);
         next.beforeTick(tick);
     }
@@ -352,6 +359,7 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
         return continuePlaying(tick,players,false);
     }
     @Override public boolean continuePlaying(long tick, List<PreparedCohortService.Player> players,boolean registryPending) throws IOException {
+        if(chunkSessions!=null)chunkSessions.settle(plugins);
         if(noticeWorld!=null) {
             observePlayerLevels(players);
             equipmentNotices.refresh(plugins,players,pendingEquipment);
@@ -370,6 +378,10 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
     }
 
     @Override public void stopped() throws IOException {
+        if(chunkSessions!=null){
+            try{chunkSessions.settle(plugins);}
+            finally{chunkSessions.close();chunkSessions=null;}
+        }
         noticeWorld=null;
         levelsHeard=false;toldLevels=Map.of();
         equipmentNotices.clear();pendingEquipment=EMPTY_EQUIPMENT;
