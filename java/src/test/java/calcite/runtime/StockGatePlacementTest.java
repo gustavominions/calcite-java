@@ -163,7 +163,7 @@ public final class StockGatePlacementTest {
                     var input=new LiveBlockUseIngress(world,blocks,inventory,motion::get,()->false,0,32,
                             p->true,p->protectedAt.get(),box->!blockedCube.get()&&(!blockedUpper.get()||box.maxY()<=pos(0).y()+1),
                             hand->{},null,false,MovementShapeCatalog.builtin(),player);
-                    input.withPlayerEntity(73);input.onPlaced(placed::add);
+                    input.withPlayerEntity(73);input.onPlaced(state->placed.add(state));
                     input.withPlacement((at,against,s)->{
                         check(against.equals(at.offset(0,-1,0)),"normal placement against");
                         decisions.add(s);return new PreparedCohortService.PlacementDecision(s,blockedPlugin.get());

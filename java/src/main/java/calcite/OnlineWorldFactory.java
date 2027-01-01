@@ -18,6 +18,7 @@ import calcite.world.CarverAssets;
 import calcite.world.LiveChunkEditor;
 import calcite.world.SavedChunkTicks;
 import calcite.world.SavedWorldStart;
+import calcite.world.SavedWorldStart.StockClockSave.OrdinaryOwner;
 import calcite.world.StockWorldGeneration;
 import calcite.world.SurfaceAssets;
 import calcite.world.VanillaWorldRegistries;
@@ -850,13 +851,15 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public boolean sprintReportToOperators() {return reportToOps;}
             public void bringAutosaveForward(int interval) {metadataCheckpoint.bringForward(interval);}
             private void pollStockCheckpoint()throws IOException{
-                try{if(save.collectStockSavedDataCheckpoint(false)&&world.collectOrdinaryEntityCheckpoint(false)&&save.collectStockPoiCheckpoint(false)&&world.collectOrdinaryTerrainCheckpoint(false))metadataCheckpoint.ownersAccepted(metadataLane);}
-                catch(IOException|RuntimeException|Error failure){metadataCheckpoint.ownersRefused(failure);throw failure;}
+                var generation=metadataCheckpoint.waitingGeneration();
+                try{if(save.collectStockSavedDataCheckpoint(false)&&world.collectOrdinaryEntityCheckpoint(false)&&save.collectStockPoiCheckpoint(false)&&world.collectOrdinaryTerrainCheckpoint(false))metadataCheckpoint.ownersAccepted(generation,metadataLane);}
+                catch(IOException|RuntimeException|Error failure){metadataCheckpoint.ownersRefused(generation,failure);throw failure;}
                 metadataCheckpoint.poll();
             }
             private void drainStockCheckpoint()throws IOException{
-                try{save.collectStockSavedDataCheckpoint(true);world.collectOrdinaryEntityCheckpoint(true);save.collectStockPoiCheckpoint(true);world.collectOrdinaryTerrainCheckpoint(true);metadataCheckpoint.ownersAccepted(metadataLane);}
-                catch(IOException|RuntimeException|Error failure){metadataCheckpoint.ownersRefused(failure);throw failure;}
+                var generation=metadataCheckpoint.waitingGeneration();
+                try{save.collectStockSavedDataCheckpoint(true);world.collectOrdinaryEntityCheckpoint(true);save.collectStockPoiCheckpoint(true);world.collectOrdinaryTerrainCheckpoint(true);metadataCheckpoint.ownersAccepted(generation,metadataLane);}
+                catch(IOException|RuntimeException|Error failure){metadataCheckpoint.ownersRefused(generation,failure);throw failure;}
                 metadataCheckpoint.drain();
             }
             public boolean completedTick(int nextAutosaveInterval)throws IOException {
@@ -913,7 +916,9 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                     if(!poisHanded)save.checkpointStockPois();
                     var checkpoint=clockSave.stageCheckpoint(world.gameTime(),world.clocks(),Instant.now().toEpochMilli(),
                             world.difficulty().orElseThrow().difficulty(),weather.snapshot(),save.borderSettings());
-                    if(entityHanded||savedDataHanded||poisHanded||terrainHanded)metadataCheckpoint.waitForOwners(checkpoint);
+                    var selected=savedDataHanded?OrdinaryOwner.SAVED_DATA:terrainHanded?OrdinaryOwner.TERRAIN:
+                            entityHanded?OrdinaryOwner.ENTITY:poisHanded?OrdinaryOwner.POI:null;
+                    if(selected!=null)metadataCheckpoint.waitForOwners(checkpoint,selected);
                     else metadataCheckpoint.publish(checkpoint,metadataLane);
             }
             public void close() throws IOException {

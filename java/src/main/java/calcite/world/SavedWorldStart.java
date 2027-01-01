@@ -5735,7 +5735,7 @@ public final class SavedWorldStart implements AutoCloseable {
                             }
                         }
                     });
-                    var next=new Checkpoint(plan,clocks,weather,capturedBorders,capturedRules,changed,rescue!=null,base[0],stockEntityCheckpoint,stockSavedDataCheckpoint,stockPoiCheckpoint,stockTerrainCheckpoint,predecessor,
+                    var next=new Checkpoint(gameTime,plan,clocks,weather,capturedBorders,capturedRules,changed,rescue!=null,base[0],stockEntityCheckpoint,stockSavedDataCheckpoint,stockPoiCheckpoint,stockTerrainCheckpoint,predecessor,
                             levelRetryEnabled&&!drained&&rescue!=null&&(plan.levelRetryEligible()||namedClockRules[0])
                             &&(base[0]==null||base[0].canKeepLevel()));
                     inFlight=next;
@@ -5748,7 +5748,11 @@ public final class SavedWorldStart implements AutoCloseable {
             }
         }
 
+        /** The physical family already captured by this nonjournal ordinary cut. */
+        public enum OrdinaryOwner { SAVED_DATA, TERRAIN, ENTITY, POI }
+
         public final class Checkpoint implements AutoCloseable {
+            private final long capturedGameTime;
             private final WorldTimeFiles.StockPlan plan;
             private final WorldClockBanks clocks;
             private final SavedWorldWeather.Banks weather;
@@ -5764,15 +5768,29 @@ public final class SavedWorldStart implements AutoCloseable {
             private final WorldTimeFiles.PendingLevel predecessor;
             private final boolean mayDeferLevel;
             private boolean retired;
-            private Checkpoint(WorldTimeFiles.StockPlan plan,WorldClockBanks clocks,SavedWorldWeather.Banks weather,
+            private Checkpoint(long capturedGameTime,WorldTimeFiles.StockPlan plan,WorldClockBanks clocks,SavedWorldWeather.Banks weather,
                     Map<String,PreparedWorldBorder.Settings> borders,StockGameRules.Snapshot rules,String difficulty,boolean journaled,
                     RescueJournalRotation.MetadataBase base,StockEntityCheckpoint entities,StockSavedDataCheckpoint savedData,StockPoiCheckpoint pois,StockTerrainCheckpoint terrain,
                     WorldTimeFiles.PendingLevel predecessor,boolean mayDeferLevel){
-                this.plan=plan;this.clocks=clocks;this.weather=weather;this.borders=borders;this.rules=rules;
+                this.capturedGameTime=capturedGameTime;this.plan=plan;this.clocks=clocks;this.weather=weather;this.borders=borders;this.rules=rules;
                 this.difficulty=difficulty;this.journaled=journaled;this.base=base;this.entities=entities;this.savedData=savedData;this.pois=pois;this.terrain=terrain;
                 this.predecessor=predecessor;this.mayDeferLevel=mayDeferLevel;
             }
 
+            public long capturedGameTime(){return capturedGameTime;}
+            public OrdinaryOwner ordinaryOwner(){
+                if(journaled||(savedData==null?0:1)+(terrain==null?0:1)+(entities==null?0:1)+(pois==null?0:1)!=1)return null;
+                return savedData!=null?OrdinaryOwner.SAVED_DATA:terrain!=null?OrdinaryOwner.TERRAIN:
+                        entities!=null?OrdinaryOwner.ENTITY:OrdinaryOwner.POI;
+            }
+            /** Read the live collector's acceptance of this exact receipt, never a newer family. */
+            public boolean ordinaryOwnerAccepted(){
+                synchronized(SavedWorldStart.this){
+                    return !retired&&inFlight==this&&ordinaryOwner()!=null&&
+                            ((savedData!=null&&savedData.accepted)||(terrain!=null&&terrain.accepted)||
+                             (entities!=null&&entities.accepted)||(pois!=null&&pois.accepted));
+                }
+            }
             public void publish()throws IOException{
                 synchronized(SavedWorldStart.this){
                     if(retired||inFlight!=this)throw new IOException("stock clock checkpoint is stale or used");

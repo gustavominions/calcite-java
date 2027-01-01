@@ -59,11 +59,71 @@ public final class StockMetadataCheckpointTest {
                 }
                 check(Arrays.equals(latest,Files.readAllBytes(levelFile)),"refused checkpoint does not rewrite level");
             }
-            System.out.println("stock metadata checkpoints: verified rotation and restart");
+            ordinaryGenerations(Files.createDirectory(world.resolve("deferred")));
+            System.out.println("stock metadata checkpoints: rotation, restart and identity-fenced physical generations");
         }finally{
             try(var files=Files.walk(world)){
                 for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.delete(file);
             }
+        }
+    }
+
+    private static void ordinaryGenerations(Path world)throws Exception{
+        LevelDatFile.saveCurrent(world,LevelData.parse(new CompoundTag(Map.of("LevelName",new StringTag("deferred"),
+                "initialized",new ByteTag((byte)1),"Time",new LongTag(40)))),0);
+        writeSettings(Files.createDirectories(world.resolve("data/minecraft")));
+        var selected=SavedWorldStart.StockClockSave.OrdinaryOwner.SAVED_DATA;
+        var runs=new StockMetadataCheckpoint();
+        try(var open=SavedWorldStart.openWithPlayerPoseContinuity(world);
+                var lane=java.util.concurrent.Executors.newSingleThreadExecutor()){
+            open.enableTicketedBootstrap();
+            var clock=open.prepareStockClockSave();var clocks=clock.start().clocks();
+            var schedule=open.prepareStockFunctionSchedule();
+            var random=open.prepareStockRandomSequences();var watches=open.prepareStockStopwatches();
+            StockMetadataCheckpoint.OrdinaryGeneration previous=null;
+            for(int ordinal=1;ordinal<=3;ordinal++){
+                var level=Files.readAllBytes(world.resolve("level.dat"));
+                random.values().draw("fixture:autosave",500);
+                check(open.beginStockSavedDataCheckpoint(schedule,random,watches,lane),"live saved data handoff");
+                var cut=clock.stageCheckpoint(72,clocks,40_000+ordinal*1000,Difficulty.HARD,null,null);
+                try{runs.waitForOwners(cut,SavedWorldStart.StockClockSave.OrdinaryOwner.ENTITY);
+                    throw new AssertionError("unselected owner accepted");
+                }catch(IllegalStateException expected){check(runs.waitingGeneration()==null,"wrong owner bound");}
+                runs.waitForOwners(cut,selected);
+                var current=runs.waitingGeneration();
+                check(current.cut()==cut&&current.owner()==selected&&current.capturedTick()==72&&current.ordinal()==ordinal,
+                        "exact physical cut at repeatable game time");
+                lane.submit(()->{}).get();
+                // The physical writer alone has not retired its dirty/live owner.
+                check(!runs.ownersAccepted(current,lane),"worker completion alone must not admit metadata");
+                check(open.collectStockSavedDataCheckpoint(true),"definitive saved data result");
+                var equalFields=new StockMetadataCheckpoint.OrdinaryGeneration(current.ordinal(),72,selected,cut);
+                for(var stale:new StockMetadataCheckpoint.OrdinaryGeneration[]{previous,equalFields}){
+                    check(!runs.ownersAccepted(stale,lane),"stale/equal-fields token enqueued metadata");
+                    check(!runs.ownersRefused(stale,new IOException("old owner failed")),"stale/equal-fields token retired live cut");
+                }
+                check(runs.waitingGeneration()==current&&Arrays.equals(level,Files.readAllBytes(world.resolve("level.dat"))),
+                        "live immutable metadata survives stale callbacks");
+                if(ordinal==3){
+                    check(runs.ownersRefused(current,new IOException("owner refused")),"matching refusal");
+                    runs.drain();
+                    check(runs.lastAccepted().ordinal()==2&&Arrays.equals(level,Files.readAllBytes(world.resolve("level.dat"))),
+                            "refusal cannot create acceptance or replace level");
+                }else{
+                    check(runs.ownersAccepted(current,lane),"matching handoff");
+                    lane.submit(()->{}).get();
+                    check(ordinal==1?runs.lastAccepted()==null:runs.lastAccepted().ordinal()==ordinal-1,
+                            "accepted ordinal visible before definitive metadata collection");
+                    runs.drain();
+                    check(runs.lastAccepted().equals(new StockMetadataCheckpoint.AcceptedGeneration(ordinal,72,selected)),
+                            "both physical receipts required");
+                    check(Arrays.equals(level,Files.readAllBytes(world.resolve("level.dat_old"))),"backup belongs to prior generation");
+                }
+                previous=current;
+            }
+        }
+        try(var cold=SavedWorldStart.open(world)){
+            check(cold.metadata().time()==72&&cold.metadata().difficulty().name().equals("hard"),"cold accepted generation");
         }
     }
 

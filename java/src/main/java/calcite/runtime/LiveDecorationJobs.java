@@ -1,6 +1,7 @@
 package calcite.runtime;
 
 import calcite.world.ChunkPos;
+import calcite.world.FreshFlatDecoration;
 import calcite.world.FreshStockDecoration;
 import calcite.world.StockWorldGeneration;
 import java.io.IOException;
@@ -55,9 +56,23 @@ final class LiveDecorationJobs {
         returned.complete(null);
     }
 
+    /** Only the two ordinary fresh generators expose their exact terminal cursor. */
+    GenerationCpuRoom roomForFreshFinish(StockWorldGeneration.Cohort cohort){
+        return cohort instanceof FreshStockDecoration||cohort instanceof FreshFlatDecoration?cpuRoom:null;
+    }
+
     CompletableFuture<Map<ChunkPos,FreshStockDecoration.Column>> advance(StockWorldGeneration.Cohort cohort,
             AtomicBoolean permit) {
+        return advance(cohort,permit,null);
+    }
+
+    CompletableFuture<Map<ChunkPos,FreshStockDecoration.Column>> advance(StockWorldGeneration.Cohort cohort,
+            AtomicBoolean permit,GenerationCpuRoom freshFinishRoom) {
         while(permit.get()){
+            // On this path Finish follows take(). A terminal false probe would wait
+            // once for no work and overwrite the worker's last real stage duration.
+            if(freshFinishRoom!=null&&(cohort instanceof FreshStockDecoration stock&&!stock.hasPendingStage()
+                    ||cohort instanceof FreshFlatDecoration flat&&!flat.hasPendingStage()))break;
             var room=cpuRoom;
             if(room!=null)room.waitBeforeStage(permit);
             if(!permit.get())return CompletableFuture.completedFuture(null);
@@ -65,7 +80,7 @@ final class LiveDecorationJobs {
             if(pass!=null){
                 var wait=claim(pass);
                 // Return this worker to the pool; run the same stage after the owners return.
-                if(wait!=null)return wait.thenComposeAsync(unused->advance(cohort,permit),workers);
+                if(wait!=null)return wait.thenComposeAsync(unused->advance(cohort,permit,freshFinishRoom),workers);
             }
             boolean more,ran=false;
             long began=0;

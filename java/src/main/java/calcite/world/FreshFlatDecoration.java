@@ -100,9 +100,12 @@ public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
         return closed||terrainNext<terrainPlan.size()||next>=passes.size()?null:passes.get(next);
     }
 
+    /** Read by the owning worker only; checking the terminal cursor is not a CPU job. */
+    public boolean hasPendingStage(){return !closed&&next!=passes.size();}
+
     /** Run one decoration pass. A failed pass closes the cohort. */
     public boolean advance() {
-        if(closed||next==passes.size()) return false;
+        if(!hasPendingStage()) return false;
         try {
             if(terrainNext<terrainPlan.size()) {
                 chunks.put(terrainPlan.get(terrainNext++),new FeatureRegion.Chunk(settings.terrain(level,phase==null||phase.adjusted())));

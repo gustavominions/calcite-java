@@ -518,6 +518,11 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 ||savedRetroDecorated&&center.equals(pos));
     }
 
+    /** Read by the owning worker only; a retained pass is still a real cursor step. */
+    public boolean hasPendingStage(){
+        return !failed&&!taken&&(terrainNext<terrainPlan.size()||decorationNext<decorationPlan.size());
+    }
+
     /** Execute one job. A failed job permanently closes this cohort because it may have written blocks. */
     public boolean advance() {
         if(failed||taken) return false;

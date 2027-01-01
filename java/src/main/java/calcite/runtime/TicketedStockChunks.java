@@ -856,11 +856,23 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 if(!created.permitted.get())return CompletableFuture.completedFuture(Optional.empty());
                 var reused=prior instanceof Decorated fresh && sameInputs(fresh.inputs,neighbors)?fresh:null;
                 var cohort=reused==null?generate.begin(position,neighbors):null;
-                var staged=reused!=null?CompletableFuture.completedFuture(reused.columns):decorations.advance(cohort,created.permitted);
+                var room=reused==null&&neighbors.isEmpty()&&generate instanceof StockWorldGeneration
+                        ?decorations.roomForFreshFinish(cohort):null;
+                var staged=reused!=null?CompletableFuture.completedFuture(reused.columns):decorations.advance(cohort,created.permitted,room);
                 return LiveDecorationJobs.then(staged,columns->{
                     if(!created.permitted.get()||columns==null)return Optional.empty();
-                    var lit=farm?FreshStockLighting.finishWithCenterLight(position,columns,sky,tickCodec,time):null;
-                    var full=lit!=null?lit.generated():FreshStockLighting.finish(position,columns,sky,tickCodec,time);
+                    FreshStockLighting.LitGeneration lit;
+                    FreshStockLighting.Generated full;
+                    if(room!=null){
+                        room.waitBeforeStage(created.permitted);
+                        if(!created.permitted.get())return Optional.empty();
+                    }
+                    long start=room!=null?room.stageStarted():0;
+                    try{
+                        lit=farm?FreshStockLighting.finishWithCenterLight(position,columns,sky,tickCodec,time):null;
+                        full=lit!=null?lit.generated():FreshStockLighting.finish(position,columns,sky,tickCodec,time);
+                    }finally{if(room!=null)room.stageFinished(start);}
+                    // The native worker times Finish, not publication, saves or halo reads.
                     if(!created.permitted.get())return Optional.empty();
                     var late=reused!=null?reused.late:cohort.lateDecorations();
                     var blending=reused!=null?reused.blending:cohort.blended();

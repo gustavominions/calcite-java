@@ -30,12 +30,21 @@ public final class BlockEntitySaveOracleTest {
         assert snbt(load("potent_sulfur","{countdown:9223372036854775807L}")).equals("{countdown:-1}");
         assert BlockEntitySaveOracle.run(Map.of("id","minecraft:comparator","snbt","{}")).equals(Map.of("snbt","{OutputSignal:0}"));
 
-        try {
-            load("jigsaw","{components:{food:{nutrition:1}}}");
-            throw new AssertionError("guessed unported component map validation");
-        } catch (UnsupportedOperationException expected) {
-            assert expected.getMessage().contains("food component");
-        }
+        // Native components_loaded diagnoses the full map but the block_entity
+        // probe emits only saveWithoutMetadata. FoodProperties.DIRECT_CODEC
+        // requires nutrition and saturation, with non-negative nutrition.
+        // The old assertion predates this detached component codec.
+        String plain="{final_state:\"minecraft:air\",joint:\"aligned\",name:\"minecraft:empty\","+
+                "placement_priority:0,pool:\"minecraft:empty\",selection_priority:0,target:\"minecraft:empty\"}";
+        assert load("jigsaw","{}").equals(Map.of("snbt",plain,"problems",List.of()));
+        assert load("jigsaw","{components:{food:{nutrition:1}}}").equals(Map.of("snbt",plain,"problems",List.of(
+                "|Failed to decode value '{food:{nutrition:1}}' from field 'components': "+
+                "No key saturation in MapLike[{nutrition:1}] missed input: {food:{nutrition:1}}")));
+        assert load("jigsaw","{components:{food:{nutrition:-1,saturation:0.5f}}}").equals(Map.of("snbt",plain,"problems",List.of(
+                "|Failed to decode value '{food:{nutrition:-1,saturation:0.5f}}' from field 'components': "+
+                "Value must be non-negative: -1 missed input: {food:{nutrition:-1,saturation:0.5f}}")));
+        assert load("jigsaw","{components:{food:{nutrition:5,saturation:2.4f}}}").equals(
+                Map.of("snbt",plain,"problems",List.of()));
         try {
             load("unsupported_type","{}");
             throw new AssertionError("guessed an unsupported type");

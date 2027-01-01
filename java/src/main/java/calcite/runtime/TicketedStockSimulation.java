@@ -430,7 +430,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
                     blockRandom=selection.states()[index++];hits&=hits-1;
                     if(bits.mayTick(blockRandom>>2)&&selectedTick(world,column,section,properties)){
                         bits=world.stockTickBits(section);
-                        if(world.randomTickMask(section)!=mask){stale=true;break;}
+                        if(world.randomTickMask(section)!=mask||!selection.admission().current(level)){stale=true;break;}
                     }
                 }
                 if(!stale){blockRandom=selection.section().end();roll=speed;}
@@ -485,7 +485,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
             for(int section=0;section<world.sectionCount();section++){
                 var counts=world.counts(section);
                 if(counts.ticking()==0&&counts.tickingFluid()==0)continue;
-                var selection=proposed==null?null:proposed.get(column,section);
+                var selection=proposed==null?null:proposed.get(column,section,level);
                 if(exactBody&&counts.ticking()+counts.tickingFluid()<=128){
                     if(!ownsBits){stockTickNow.put(world,Boolean.TRUE);ownsBits=true;}
                     randomTicksExactSparse(world,column,section,speed,properties,selection);
@@ -501,7 +501,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
                         if(selectedTick(world,column,section,properties)){
                             // A callback can change the next selection even inside this section.
                             // Discard the remainder unless the live mask is still identical.
-                            if(world.randomTickMask(section)!=mask){stale=true;break;}
+                            if(world.randomTickMask(section)!=mask||!selection.admission().current(level)){stale=true;break;}
                         }
                     }
                     if(!stale){blockRandom=selection.section().end();roll=speed;}
@@ -552,7 +552,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
                 if(counts.ticking()==0&&counts.tickingFluid()==0)continue;
                 long mask=world.randomTickMask(section);
                 int roll=0;
-                var selection=proposed==null?null:proposed.get(column,section);
+                var selection=proposed==null?null:proposed.get(column,section,level);
                 if(selection!=null&&blockRandom==selection.section().start()&&mask==selection.section().mask()){
                     long hits=selection.rolls();int index=0;boolean stale=false;
                     while(hits!=0){
@@ -561,7 +561,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
                         if(selectedTick(world,column,section,properties)){
                             // A callback can change the next selection even inside this section.
                             // Discard the remainder unless the live mask is still identical.
-                            if(world.randomTickMask(section)!=mask){stale=true;break;}
+                            if(world.randomTickMask(section)!=mask||!selection.admission().current(level)){stale=true;break;}
                         }
                     }
                     if(!stale){blockRandom=selection.section().end();roll=speed;}
