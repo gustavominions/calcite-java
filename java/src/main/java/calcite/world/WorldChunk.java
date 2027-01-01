@@ -162,7 +162,11 @@ public final class WorldChunk {
         if(s.groups!=null)s.groups.put(x,y,z,state);
         if(STOCK_TICK_BITS_REFERENCE&&stockTickBits!=null){
             var bits=stockTickBits[(y>>4)-bottomSection];
-            if(bits!=null)bits.put(x,y,z,properties.ticking(state)||properties.tickingFluid(state));
+            boolean ticking=properties.ticking(state)||properties.tickingFluid(state);
+            if(bits!=null)bits.put(x,y,z,ticking);
+            // Native rebit adds the first newly active section to a chunk
+            // that already holds its bits, without a second chunk grant.
+            else if(ticking)stockTickBits[(y>>4)-bottomSection]=buildStockTickBits((y>>4)-bottomSection);
         }
         updateOccupancy((y>>4)-bottomSection,s);
         if(groupedHeights)updateStockLiveHeightmaps(x,y,z,col,old,state);
@@ -414,7 +418,11 @@ public final class WorldChunk {
         }
         if(blocks!=null)target.blocks=blocks;
         checkedFlatGround=null;target.groups=null;
-        if(STOCK_TICK_BITS_REFERENCE&&stockTickBits!=null)stockTickBits[(y>>4)-bottomSection]=null;
+        if(STOCK_TICK_BITS_REFERENCE&&stockTickBits!=null){
+            stockTickBits[(y>>4)-bottomSection]=null;
+            boolean any=false;for(var bits:stockTickBits)if(bits!=null){any=true;break;}
+            if(!any)stockTickBits=null;
+        }
         return target;
     }
     ChunkSectionNbt copySectionPalettes(ChunkSectionNbt section, ChunkSectionNbt.Registry blocks,
@@ -672,10 +680,18 @@ public final class WorldChunk {
         var s=sections[section];
         if(s.ticking==0&&s.tickingFluid==0)return NO_STOCK_TICKS;
         if(stockTickBits==null)stockTickBits=new StockTickBits[sections.length];
-        if(stockTickBits[section]==null){
-            var bits=new StockTickBits();
-            if(s.blocks.bits()==0)Arrays.fill(bits.words,-1L);
-            else for(int word=0;word<64;word++){
+        if(stockTickBits[section]==null)stockTickBits[section]=buildStockTickBits(section);
+        return stockTickBits[section];
+    }
+    private StockTickBits buildStockTickBits(int section){
+        var s=sections[section];var bits=new StockTickBits();
+        if(s.blocks.bits()==0)Arrays.fill(bits.words,-1L);
+        else {
+            // Native section_tick_bits skips the groups which provably
+            // cannot contain a ticking block or fluid.
+            long groups=randomTickMask(section);
+            while(groups!=0){
+                int word=Long.numberOfTrailingZeros(groups);groups&=groups-1;
                 long ticks=0;
                 for(int i=0;i<64;i++){
                     int state=s.blocks.get((word<<6)+i);
@@ -683,9 +699,39 @@ public final class WorldChunk {
                 }
                 bits.words[word]=ticks;
             }
-            stockTickBits[section]=bits;
         }
-        return stockTickBits[section];
+        return bits;
+    }
+    /** No acquisition on this read. A restored section may need a new
+     * grant; fall back to groups until the live owner can give it. */
+    public StockTickBits heldStockTickBits(int section){
+        return stockTickBits==null?null:stockTickBits[section];
+    }
+    public boolean wantsStockTickBits(){
+        if(!supportsStockTickBits())return false;
+        for(int i=0;i<sections.length;i++){
+            var s=sections[i];
+            if((s.ticking!=0||s.tickingFluid!=0)&&(stockTickBits==null||stockTickBits[i]==null))return true;
+        }
+        return false;
+    }
+    /** One native live chunk grant. Existing exact sections survive;
+     * a rebuild includes just the currently ticking sections. */
+    public void giveStockTickBits(){
+        if(!wantsStockTickBits())return;
+        var old=stockTickBits;var next=new StockTickBits[sections.length];
+        for(int i=0;i<sections.length;i++){
+            var s=sections[i];
+            if(s.ticking==0&&s.tickingFluid==0)continue;
+            next[i]=old!=null&&old[i]!=null?old[i]:buildStockTickBits(i);
+        }
+        stockTickBits=next;
+    }
+    public boolean holdsStockTickBits(){return stockTickBits!=null;}
+    public int stockTickBitsBytes(){
+        if(stockTickBits==null)return 0;
+        int bytes=0;for(var bits:stockTickBits)if(bits!=null)bytes+=512;
+        return bytes;
     }
     /** The ticking owner dropped this body from its actual weather cut.
      * No cache follows read-only snapshots, saving or a replacement body. */

@@ -904,12 +904,16 @@ public final class SavedWorldStart implements AutoCloseable {
      * exactly the same exclusive session marker/lease as a saved world. */
     static void completeStockSettingsOnly(Path root,WorldTimeFiles.Image prior,
             CompoundTag settings,LevelData uninitialized)throws IOException {
+        completeStockSettingsOnly(root,prior,settings,uninitialized,(attempt,stage,raw)->{});
+    }
+    static void completeStockSettingsOnly(Path root,WorldTimeFiles.Image prior,CompoundTag settings,
+            LevelData uninitialized,WorldTimeFiles.InitialStockWitness witness)throws IOException {
         if(uninitialized.initialized())throw new IllegalArgumentException("initialized first level");
         Path lockPath=root.resolve("session.lock");
         FileChannel channel;
         boolean created=false;
         try {
-            channel=FileChannel.open(lockPath,StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE,NOFOLLOW_LINKS);
+            channel=FileChannel.open(lockPath,StandardOpenOption.CREATE_NEW,StandardOpenOption.READ,StandardOpenOption.WRITE,NOFOLLOW_LINKS);
             created=true;
         } catch(FileAlreadyExistsException exists) {
             requireRegularLock(lockPath);knownSingleLink(lockPath);
@@ -929,6 +933,12 @@ public final class SavedWorldStart implements AutoCloseable {
                 if(!created&&!holdsLockMarker(leaseChannel))
                     throw new IOException("unknown interrupted world session.lock");
                 markExclusiveLock(lockPath,leaseChannel,created);
+                // Keep the actual selected generation and metadata under
+                // this same lease during a proven prepublication reissue.
+                // Unsupported physical identity retains the old writer.
+                if(WorldTimeFiles.publishStockInitialMetadata(root,actual,settings,uninitialized,System.currentTimeMillis(),
+                        ()->{if(!held.isValid()||!holdsLockMarker(leaseChannel))throw new IOException("first stock metadata lease changed");},
+                        witness))return;
                 final WorldTimeFiles.Image durable;
                 try {
                     durable=WorldTimeFiles.writeSavedData(actual,settings,ignored->{});

@@ -75,11 +75,11 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private final Map<ChunkPos,BaseSnapshot> sharedBases;
     private final Map<ChunkPos,FeatureRegion.Chunk> chunks=new HashMap<>();
     private final Map<ChunkPos,List<RuntimePalette>> quarts=new HashMap<>();
-    // The explicit native block lane owns only complete aligned jobs
-    // already in this fresh dependency closure. No extra terrain or
-    // saved/provider/shared input is acquired.
-    private java.util.Set<ChunkPos> stockBiomeBlockJobs=Set.of();
-    private int stockBiomeBlockSteps;
+    // The explicit native block comparison owns its exact first-touch jobs.
+    // Default ordinary, retained, structured and provider paths never acquire it.
+    private StockBiomeDemandOwner stockBiomeJobs;
+    private boolean stageStockBiomeJobs;
+    private int stagedBiomeBlocks,stagedBiomeScalars;
     private StructurePlacements.RingStages roomRings;
     private final Map<ChunkPos,ChunkNbtDocument> saved;
     private final boolean savedTerrain, savedRetroDecorated;
@@ -110,20 +110,32 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         var cohort=withoutStructures(center,name,seed,level,source,surfaces,carvers,facts,templates);
         if(!cohort.biomes.stockBlockEligible())
             throw new UnsupportedOperationException("native stock biome block source required");
-        var closure=Set.copyOf(cohort.terrainPlan);
-        var jobs=new java.util.HashSet<ChunkPos>();
-        for(var at:closure) {
-            if((at.x()&3)!=0||(at.z()&3)!=0)continue;
-            boolean complete=true;
-            for(int dz=0;dz<4&&complete;dz++)for(int dx=0;dx<4;dx++)
-                if(!closure.contains(new ChunkPos(at.x()+dx,at.z()+dz))){complete=false;break;}
-            if(complete)jobs.add(new ChunkPos(at.x()>>2,at.z()>>2));
-        }
-        cohort.stockBiomeBlockJobs=Set.copyOf(jobs);
+        cohort.stockBiomeJobs=new StockBiomeDemandOwner(cohort.terrainPlan,cohort.quarts,cohort.biomes,level);
         return cohort;
     }
 
-    int stockBiomeBlockSteps(){return stockBiomeBlockSteps;}
+    /** Isolate the native-shaped block handoff from DECORATE without
+     * prefetching earlier than the existing comparison owner's first touch.
+     * Not selected by the public/default generation path. */
+    static FreshStockDecoration withStagedStockBiomeBlocks(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
+            ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,Path facts,StockStructureTemplates templates)throws IOException{
+        var cohort=withStockBiomeBlocks(center,name,seed,level,source,surfaces,carvers,facts,templates);
+        cohort.stageStockBiomeJobs=cohort.stockBiomeJobs.hasBlocks();
+        return cohort;
+    }
+
+    int stockBiomeBlockSteps(){return stockBiomeJobs==null?0:stockBiomeJobs.blocksDone();}
+    int stagedBiomeBlocks(){return stagedBiomeBlocks;}
+    int stagedBiomeScalars(){return stagedBiomeScalars;}
+    List<StockBiomeDemandOwner.Job> stockBiomeHistory(){return stockBiomeJobs==null?List.of():stockBiomeJobs.history();}
+
+    /** Next real local request in the old Z-major nine-neighbor order.
+     * Already retained rows never become jobs; no later decoration is
+     * inspected and no outside column is requested. */
+    private ChunkPos nextStagedBiomeDemand(){
+        if(!stageStockBiomeJobs||failed||taken||terrainNext<terrainPlan.size()||decorationNext>=decorationPlan.size())return null;
+        return stockBiomeJobs.nextMissing(FeatureDependencyPlan.window(decorationPlan.get(decorationNext),1));
+    }
 
     /** Comparison lane: independently owned scratch for the ordinary fresh dependency closure.
      * Cold cohort timings do not justify switching the public default. */
@@ -508,7 +520,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     }
 
     @Override public ChunkPos nextDecoration(){
-        if(failed||taken||terrainNext<terrainPlan.size()||decorationNext>=decorationPlan.size())return null;
+        if(failed||taken||terrainNext<terrainPlan.size()||decorationNext>=decorationPlan.size()||nextStagedBiomeDemand()!=null)return null;
         var pos=decorationPlan.get(decorationNext);
         var prior=saved.get(pos);
         return alreadyDecorated(pos,prior)?null:pos;
@@ -573,7 +585,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 }
                 if(suppliedBases.isEmpty())generatedTerrain++;
                 if(sharedFresh)sharedBases.put(pos,new BaseSnapshot(base,structureProof));
-                var body=narrowFreshBodies&&stockBiomeBlockJobs.isEmpty()?FeatureRegion.Chunk.freshStock(base):new FeatureRegion.Chunk(base);
+                var body=narrowFreshBodies&&(stockBiomeJobs==null||!stockBiomeJobs.hasBlocks())?FeatureRegion.Chunk.freshStock(base):new FeatureRegion.Chunk(base);
                 if(ordinaryFullInputs.contains(pos))
                     body.restoreStructuredFullImposter(document);
                 else if(savedTerrain)body.restoreSaved(document,!pos.equals(center));
@@ -584,6 +596,17 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 return true;
             }
             if(decorationNext<decorationPlan.size()) {
+                // Native block work leaves neither a mutable region claim nor
+                // a partially handed-over row. Preserve the old scalar edge
+                // prefix before the next aligned job, one demand per turn.
+                var demand=nextStagedBiomeDemand();
+                if(demand!=null){
+                    int before=stockBiomeBlockSteps();
+                    quart(demand);
+                    if(stockBiomeBlockSteps()!=before)stagedBiomeBlocks++;
+                    else stagedBiomeScalars++;
+                    return true;
+                }
                 // A known positive structure never enters the observational
                 // union. Its mutable placement/feature cuts are independent.
                 if(sharedFresh&&sharedBasis.positiveStructures())throw new FeatureRegion.SharedWriteRequired();
@@ -712,24 +735,10 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
             "minecraft:sulfur_caves","minecraft:ice_caves");
 
     List<RuntimePalette> quart(ChunkPos pos) {
-        if(!stockBiomeBlockJobs.isEmpty()){
-            var kept=quarts.get(pos);
-            if(kept!=null)return kept;
-            var block=new ChunkPos(pos.x()>>2,pos.z()>>2);
-            if(stockBiomeBlockJobs.contains(block)){
-                var made=biomes.quartBlock4x4(block,level.minY(),level.height());
-                if(made.isPresent()){
-                    var out=made.orElseThrow();
-                    for(int dz=0;dz<4;dz++)for(int dx=0;dx<4;dx++){
-                        var p=new ChunkPos((block.x()<<2)+dx,(block.z()<<2)+dz);
-                        if(quarts.putIfAbsent(p,out.get(dz*4+dx))!=null)
-                            throw new IllegalStateException("stock biome block overlaps an existing quart owner");
-                    }
-                    stockBiomeBlockSteps++;
-                    return quarts.get(pos);
-                }
-            }
-        }
+        return stockBiomeJobs==null?scalarQuart(pos):stockBiomeJobs.request(pos,this::scalarQuart);
+    }
+
+    private List<RuntimePalette> scalarQuart(ChunkPos pos) {
         return quarts.computeIfAbsent(pos,p->{
             var doc=saved.get(p);
             requireSupportedSaved(doc);

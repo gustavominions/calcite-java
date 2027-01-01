@@ -1,0 +1,67 @@
+/// Actual CAL-3119 selected metadata source, failed native settings write
+/// and same selected retry: native SavedFiles and FirstLevel physical names.
+module test.stock_initial_metadata_provenance
+import java.properties.{Properties}
+import resources.identifier.{Identifier}
+import server.play.{parse_seed}
+import server.properties.{ServerProperties}
+import server.saving.{saved_bytes}
+import server.log.{Entry}
+import storage.world_gen.{WorldGenSettings,world_gen_id}
+import storage.world.{WorldFolder,FirstLevel,read_compressed}
+import storage.level.{LevelData}
+import storage.saved.{SavedFiles}
+import nbt.tag.{Accounter,Tag}
+import std.env.{args}
+import std.fs.{exists,make_dir_all,write,read,read_text,remove_dir_all,temp_dir}
+import std.path.{join}
+import std.zlib.{decompress,Format}
+import std.hash.{sha256}
+import std.bytes.{hex}
+import java.uuid.{Uuid}
+pub fn main(){
+    assert(args().len()==1,"actual Java first metadata witness directory")
+    let input=args()[0].copy()
+    let props=ServerProperties.from(Properties.parse(read_text(join(input.copy(),"server.properties"))!!)!)
+    let seed=parse_seed(props.level_seed) else panic("explicit deterministic seed")
+    let preset=Identifier.parse(props.level_type)!.to_string()
+    let selected=WorldGenSettings.new_world(seed,props.generate_structures,preset)
+    let raw=saved_bytes(selected.write())
+    let root=join(temp_dir()!,"native_first_selected_{Uuid.random().to_string()}")
+    make_dir_all(root.copy())!
+    var lines=List<Entry>()
+    let folder=WorldFolder.open(root.copy(),String("world"),mut lines)!
+    assert(lines.is_empty(),"unexpected native first lock diagnostics")
+    let settings=join(folder.path.copy(),"data/minecraft/world_gen_settings.dat")
+    let level=join(folder.path.copy(),"level.dat")
+    let obstruction=join(settings.copy(),"kept")
+    make_dir_all(obstruction.copy())!
+    write(join(obstruction.copy(),"marker"),[17u8])!
+    // D2685: a real first settings write fails, so no level is attempted.
+    if let err(e)=SavedFiles.world(folder).save_bytes(world_gen_id(),raw.copy(),mut lines){lines.push(Entry.error(e))}
+    assert(not lines.is_empty() and not exists(level.copy()),"native initial settings refusal incorrectly made a world")
+    assert(read(join(obstruction,"marker"))! == [17u8],"native refused source changed")
+    remove_dir_all(settings.copy())!
+    lines=[]
+    // The first save uses the very same actual selected generator; no
+    // reparse of properties/entropy. Java keeps this reissue before bind.
+    SavedFiles.world(folder).save_bytes(world_gen_id(),raw.copy(),mut lines)!
+    assert(lines.is_empty() and exists(settings.copy()) and not exists(level.copy()),"native settings were not written first")
+    let expected_settings=decompress(read(join(input.copy(),"world_gen_settings.dat"))!,Format.Gzip,1048576)!
+    let actual_settings=decompress(read(settings.copy())!,Format.Gzip,1048576)!
+    assert(expected_settings==actual_settings,"native selected config settings bytes differ")
+    var quota=Accounter.with_quota(1048576)
+    let parsed=read_compressed(join(input.copy(),"level.dat"),mut quota)!
+    let Tag.Compound(data)=parsed["Data"] else panic("actual Java initial level not compound")
+    let last=data["LastPlayed"].number_long()!
+    let meta=LevelData.parse(data.copy())
+    assert(not meta.initialized and meta.time==0,"Java marker is not the native first level")
+    FirstLevel.new(folder.path.copy(),meta.write(last)).write(mut lines)
+    assert(lines.is_empty() and exists(level.copy()) and not exists("{level}_old"),"native first level receipt differs")
+    let expected_level=decompress(read(join(input.copy(),"level.dat"))!,Format.Gzip,1048576)!
+    let actual_level=decompress(read(level.copy())!,Format.Gzip,1048576)!
+    assert(actual_level==expected_level,"native initial metadata raw bytes differ")
+    println("settings\t{seed}\t{actual_settings.len()}\t{hex(sha256(actual_settings))}")
+    println("level\t{actual_level.len()}\t{hex(sha256(actual_level))}")
+    remove_dir_all(root)!
+}

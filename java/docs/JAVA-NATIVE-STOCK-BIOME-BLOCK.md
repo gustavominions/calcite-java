@@ -80,3 +80,37 @@ bytes); the nine actual FULL/INIT_LIGHT body digest remained
 No default change. The existing 56 native climate chunk receipts
 (54,272 quarts, 896 post-point/last leaves), 90,426 climate-cache
 comparisons and 49,152 packed-tree choices also pass.
+
+
+## isolated biome demand stage (CAL-3106)
+
+The existing aligned comparison now owns a complete block receipt in
+`StockBiomeDemandOwner`. All sixteen palette rows are checked before
+any are installed. The separate package-private `withStagedStockBiomeBlocks`
+path compares the very same first-touch demand sequence, including
+scalar edges. It asks only for the next missing row of the impending
+ordinary decoration's existing 3x3 input, in the original order. A
+block or scalar edge miss takes one worker turn; the following
+decoration does not claim the mutable region until those rows are
+ready. Dynamic requests inside a running decoration still use the
+original lookup. No global scheduler, provider or public path selects
+this experiment.
+
+At seed 0, center (3,1), the old lazy comparison and isolated job path
+had identical 90 first-touch misses, including nine aligned blocks
+(144 chunk bodies) and 81 scalar edges. The isolated path executed
+409 actual turns: 225 terrain, 94 decoration, 9 block and 81 scalar
+edge. There were no additional or hidden misses during decoration in
+this cut. The 47,684-byte native FULL center and the complete previously
+sealed nine-column body digest remained exact; all nine rows physically
+reopened from Anvil. The existing decoration worker's permit was
+withdrawn immediately after its first aligned block, never taking or
+publishing the incomplete cohort.
+
+The independent 18-block native fixture (288 chunks, 319,488 biome
+IDs, 192 following point/leaf pairs, six declines) remains exact. This
+is source ownership evidence, not a throughput measurement. The
+ordinary default scalar resolver, retained/provider paths and the
+previous performance decision remain unchanged. The wider native
+scheduler's actual pre-terrain block ordering and its interaction with
+stateful biome tie history remain unported.

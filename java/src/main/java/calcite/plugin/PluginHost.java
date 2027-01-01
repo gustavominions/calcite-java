@@ -277,8 +277,9 @@ public final class PluginHost implements AutoCloseable {
 
     public record LoadReport(List<PluginInfo> loaded, Map<String, String> rejected) {}
 
-    private PluginInfo load(Descriptor d) throws IOException {return load(d,null,null);}
-    private PluginInfo load(Descriptor d,Integer originalOrder,PluginDataStore predecessor) throws IOException {
+    private PluginInfo load(Descriptor d) throws IOException {return load(d,null,null,null);}
+    private PluginInfo load(Descriptor d,Integer originalOrder,PluginDataStore predecessor,
+                            PreparedProvider staged) throws IOException {
         if (!trusted.contains(d.id)) throw new IOException("Plugin ID is not trusted: " + d.id);
         if (plugins.containsKey(d.id)) throw new IOException("Duplicate plugin ID: " + d.id);
         if(originalOrder==null)publishLifecycle();
@@ -288,14 +289,13 @@ public final class PluginHost implements AutoCloseable {
         Path dir = dataRoot.resolve(d.id);
         PluginDataStore data=new PluginDataStore(dir,Files.exists(dir,LinkOption.NOFOLLOW_LINKS),dataOwner);
         if(predecessor!=null)data.carryReloadSessions(predecessor);
-        var loader = new URLClassLoader(new URL[]{d.jar.toUri().toURL()}, new ApiParent());
-        var plugin = new Loaded(d, loader, data, originalOrder==null?nextPlugin++:originalOrder);
-        boolean accepted = false;
-        try {
-            var providers = ServiceLoader.load(CalcitePlugin.class, loader).stream().toList();
-            if (providers.size() != 1 || providers.getFirst().type().getClassLoader() != loader)
-                throw new IOException("Expected one JAR-local CalcitePlugin provider for " + d.id);
-            plugin.entry = providers.getFirst().get();
+        int order=originalOrder==null?nextPlugin++:originalOrder;
+        try (var mapped=staged==null?prepareProvider(d,null):staged) {
+            // A reload's linked but uninitialized candidate must still be
+            // exactly the artifact preflighted before the retirement cut.
+            mapped.requireCurrent(d);
+            var plugin = new Loaded(d,mapped.loader,data,order);
+            plugin.entry=mapped.provider.get();
             // Capabilities/import metadata were checked before executing this Java provider.
             Call load = invoke(plugin, PluginContext.Phase.LOAD, PluginEvent.Scope.GLOBAL, null,
                     null, plugin.entry::onLoad);
@@ -304,15 +304,72 @@ public final class PluginHost implements AutoCloseable {
             // Selective reload retains original insertion/callback order.
             if(originalOrder!=null){var ordered=plugins.values().stream().sorted(Comparator.comparingInt(p->p.order)).toList();
                 plugins.clear();for(var loaded:ordered)plugins.put(loaded.descriptor.id,loaded);}
-            accepted = true;
+            mapped.accepted=true;
             changedTrustedLifecycle();
             if(originalOrder==null){queueLifecycle(plugin,null,Integer.MAX_VALUE);publishLifecycle();}
             return d.info(plugin.enabled);
         } catch (ServiceConfigurationError | LinkageError e) {
             throw new IOException("Could not load Java SPI provider for " + d.id, e);
-        } finally {
-            if (!accepted) loader.close();
         }
+    }
+
+    private static final class PreparedProvider implements AutoCloseable {
+        final URLClassLoader loader;
+        final ServiceLoader.Provider<CalcitePlugin> provider;
+        final ReloadJar identity;
+        boolean accepted,closed;
+        PreparedProvider(URLClassLoader loader,ServiceLoader.Provider<CalcitePlugin> provider,ReloadJar identity){
+            this.loader=loader;this.provider=provider;this.identity=identity;
+        }
+        void requireCurrent(Descriptor d)throws IOException {
+            if(closed)throw new IOException("plugin candidate already retired");
+            if(identity!=null&&!identity.equals(reloadJar(d.jar)))
+                throw new IOException("plugin reload JAR changed after preflight");
+        }
+        @Override public void close()throws IOException {
+            if(!accepted&&!closed){closed=true;loader.close();}
+        }
+    }
+
+    // Resolve the one JAR-local provider type and constructor shape; do not
+    // instantiate or initialize it until after the old unload has committed.
+    private static PreparedProvider prepareProvider(Descriptor d,ReloadJar identity)throws IOException {
+        var loader=new URLClassLoader(new URL[]{d.jar.toUri().toURL()},new ApiParent());
+        boolean accepted=false;
+        try{
+            var providers=ServiceLoader.load(CalcitePlugin.class,loader).stream().toList();
+            if(providers.size()!=1||providers.getFirst().type().getClassLoader()!=loader)
+                throw new IOException("Expected one JAR-local CalcitePlugin provider for "+d.id);
+            var candidate=new PreparedProvider(loader,providers.getFirst(),identity);
+            candidate.requireCurrent(d);
+            accepted=true;
+            return candidate;
+        }catch(ServiceConfigurationError|LinkageError e){
+            throw new IOException("Could not link Java SPI provider for "+d.id,e);
+        }finally{
+            if(!accepted)loader.close();
+        }
+    }
+
+    private record ReloadJar(Object key,long size,java.nio.file.attribute.FileTime modified,String sha256){}
+    private static ReloadJar jarFields(Path path,String sha)throws IOException{
+        var a=Files.readAttributes(path,java.nio.file.attribute.BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+        if(!a.isRegularFile()||a.fileKey()==null)throw new IOException("plugin reload requires a physical JAR identity");
+        return new ReloadJar(a.fileKey(),a.size(),a.lastModifiedTime(),sha);
+    }
+    private static ReloadJar reloadJar(Path path)throws IOException{
+        ReloadJar before=jarFields(path,null);
+        try(var in=Files.newInputStream(path,LinkOption.NOFOLLOW_LINKS)){
+            var digest=java.security.MessageDigest.getInstance("SHA-256");
+            byte[] block=new byte[65536];long total=0;
+            for(int n;(n=in.read(block))!=-1;){
+                if(n<=0||(total+=n)>before.size)throw new IOException("plugin reload JAR changed while reading");
+                digest.update(block,0,n);
+            }
+            if(total!=before.size||!before.equals(jarFields(path,null)))
+                throw new IOException("plugin reload JAR changed while reading");
+            return new ReloadJar(before.key,before.size,before.modified,java.util.HexFormat.of().formatHex(digest.digest()));
+        }catch(java.security.NoSuchAlgorithmException impossible){throw new AssertionError(impossible);}
     }
 
     /** Local operator-owned integrations can bind a screen to an exact loaded SPI incarnation.
@@ -775,20 +832,24 @@ public final class PluginHost implements AutoCloseable {
             return new LocalReload(false,Optional.empty(),Optional.of("an already enabled explicitly trusted Java plugin is required"));
         if(!old.descriptor.requires.stream().allMatch(this::isEnabled)||plugins.values().stream().anyMatch(p->p!=old&&p.descriptor.requires.contains(id)))
             return new LocalReload(false,Optional.empty(),Optional.of("selective local reload requires an enabled leaf with unchanged active dependencies"));
-        Descriptor next;
+        Descriptor next; PreparedProvider candidate;
         try{
+            var identity=reloadJar(old.descriptor.jar);
             next=readDescriptor(old.descriptor.jar);
             if(!next.id.equals(old.descriptor.id)||!next.capabilities.equals(old.descriptor.capabilities)
                     ||!next.requires.equals(old.descriptor.requires))
                 throw new IOException("replacement changes trusted identity, capabilities or dependencies");
-        }catch(IOException failure){return new LocalReload(false,Optional.empty(),Optional.of(failure.toString()));}
+            // Native swap_in maps/validates the new backend before the old
+            // unload. JVM linking is safe here; initialization is not.
+            candidate=prepareProvider(next,identity);
+        }catch(IOException|RuntimeException failure){return new LocalReload(false,Optional.empty(),Optional.of(failure.toString()));}
         var expected=permissions.registered();
-        try{
+        try(candidate){
             unload(id,false,false);
             expectedReloadPermissions=expected;
             // The native reload cut retains the old store's committed session
             // records, including on_unload's writes, before new on_load.
-            load(next,old.order,old.data);
+            load(next,old.order,old.data,candidate);
             // The native reload pair belongs to the new committed incarnation,
             // with the same subject excluded from both notifications.
             expectedReloadPermissions=null;

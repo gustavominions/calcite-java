@@ -1,0 +1,45 @@
+/// Native ordinary live-chunk TickBits grant rules; no terrain workers or loans.
+/// Calls real Chunk.wants_tick_bits/tick_bits_now/hold_tick_bits/rebit.
+import world.chunk.{BlockStates,Chunk}
+import world.block_flags.{RANDOMLY_TICKING,FLUID_RANDOMLY_TICKING}
+fn give(table: BlockStates, chunk: mut Chunk, left: mut usize) {
+    if left == 0usize or not chunk.wants_tick_bits() { return }
+    left -= 1
+    if let bits = chunk.tick_bits_now(table) { chunk.hold_tick_bits(some(bits)) }
+}
+fn emit(chunks: List<Chunk>,name:String) {
+    var held=0usize
+    var bytes=0usize
+    for chunk in chunks {
+        if chunk.tick_bits_held()!=none { held+=1; bytes+=chunk.tick_bits_bytes() }
+    }
+    println("{name}|{held}|{bytes}")
+}
+fn main(){
+    let table=BlockStates.new([1],[1],1)
+    var plant=0u32
+    while plant==0u32 or table.flags(plant)&RANDOMLY_TICKING==0u32 or table.flags(plant)&FLUID_RANDOMLY_TICKING!=0u32 {
+        plant+=1
+    }
+    var chunks=List<Chunk>()
+    for _ in 0..70 {
+        var c=Chunk.new(table,-64,24,0)
+        _=c.set_block(table,0,-64,0,plant)
+        chunks.push(c)
+    }
+    var left=64usize
+    for c in mut chunks { give(table,mut c,mut left) }
+    emit(chunks,"first")
+    left=64usize
+    for c in mut chunks { give(table,mut c,mut left) }
+    emit(chunks,"second")
+    _=chunks[0].set_block(table,0,-48,0,plant)
+    emit(chunks,"new-section")
+    _=chunks[0].set_block(table,0,-48,0,1u32)
+    emit(chunks,"clear-section")
+    chunks[0].hold_tick_bits(none)
+    emit(chunks,"withdraw")
+    left=64usize
+    give(table,mut chunks[0],mut left)
+    emit(chunks,"regrant")
+}

@@ -413,85 +413,43 @@ public final class TicketedStockSimulation implements AutoCloseable {
         for(var at:prepared.keySet())if(level.blocksTicking(new calcite.world.ChunkPos(at.x(),at.z())))ticking.add(at);
         return ticking;
     }
-    // Exact native tick-bit ownership follows the actual selected weather
-    // body, not a speculative regional proposal or coordinate-only cache.
-    private java.util.IdentityHashMap<calcite.world.WorldChunk,Boolean> stockTickOwners,stockTickNow;
-    private void endStockTickOwners(){
-        for(var previous:stockTickOwners.keySet())if(!stockTickNow.containsKey(previous))previous.releaseStockTickBits();
-        stockTickOwners.clear();
-        var prior=stockTickOwners;stockTickOwners=stockTickNow;stockTickNow=prior;
-    }
+    // Explicit native reference only. The ordinary default allocates
+    // no exact-bit room; the per-level grant budget follows the actual cut.
+    private StockTickBitsRoom stockTickRoom;
     private void clearStockTickOwners(){
-        if(stockTickOwners==null)return;
-        for(var world:stockTickOwners.keySet())world.releaseStockTickBits();
-        for(var world:stockTickNow.keySet())world.releaseStockTickBits();
-        stockTickOwners.clear();stockTickNow.clear();
+        if(stockTickRoom!=null)stockTickRoom.clear();
     }
-    /** Measured native exact bit lane. A regional proposal still uses the
-     * original conservative group receipt, not these owner-local bits. */
-    private void randomTicksExactSparse(calcite.world.WorldChunk world,ChunkPos column,int section,int speed,
-            calcite.world.ChunkProperties properties,RegionalWeatherSelections.Selection selection){
-        var bits=world.stockTickBits(section);
-        int roll=0;
-        if(selection!=null){
-            long mask=world.randomTickMask(section);
-            if(blockRandom==selection.section().start()&&mask==selection.section().mask()){
-                long hits=selection.rolls();int index=0;boolean stale=false;
-                while(hits!=0){
-                    roll=Long.numberOfTrailingZeros(hits)+1;
-                    blockRandom=selection.states()[index++];hits&=hits-1;
-                    if(bits.mayTick(blockRandom>>2)&&selectedTick(world,column,section,properties)){
-                        bits=world.stockTickBits(section);
-                        if(world.randomTickMask(section)!=mask||!selection.admission().current(level)){stale=true;break;}
-                    }
-                }
-                if(!stale){blockRandom=selection.section().end();roll=speed;}
-            }
-        }
-        for(;roll<speed;roll++){
-            blockRandom=blockRandom*3+1013904223;
-            if(bits.mayTick(blockRandom>>2)&&selectedTick(world,column,section,properties))
-                // Callback may change any cells or restore this section.
-                bits=world.stockTickBits(section);
-        }
+    private static boolean mayTick(calcite.world.WorldChunk.StockTickBits bits,long mask,int position){
+        if(bits!=null)return bits.mayTick(position);
+        int localY=(position>>16)&15,z=(position>>8)&15;
+        return (mask&(1L<<((localY<<2)|(z>>2))))!=0;
     }
 
-    /** Explicit parity/performance reference only; the default keeps the
-     * prior original group selector untouched. */
     private void randomTicksWithStockBits(Iterable<ChunkPos> columns)throws IOException {
         int speed=randomTickSpeed.getAsInt();
-        // Only the measured sparse speed-50 stock regime uses the native
-        // exact bits. The default speed3 and dense/unmeasured cases retain
-        // their previous selector and never construct this per-cell cache.
-        boolean exactSpeed=speed==50;
-        if(exactSpeed&&stockTickOwners==null){
-            stockTickOwners=new java.util.IdentityHashMap<>();stockTickNow=new java.util.IdentityHashMap<>();
-        }
-        if(!exactSpeed&&stockTickOwners!=null&&!stockTickOwners.isEmpty())clearStockTickOwners();
+        if(stockTickRoom==null)stockTickRoom=new StockTickBitsRoom();
+        stockTickRoom.begin(level,columns);
         if(speed<=0){regionalWeatherPlan.clear(level);return;}
         var properties=calcite.world.ChunkProperties.vanilla26_4_1();
         var proposed=weatherProposals(columns,speed);
-        try{
         for(var column:columns){
-            var chunk=level.editable(new calcite.world.ChunkPos(column.x(),column.z()));
+            var at=new calcite.world.ChunkPos(column.x(),column.z());
+            var chunk=level.editable(at);
             if(chunk.isEmpty())continue;
             var world=chunk.orElseThrow().world();
-            boolean exactBody=exactSpeed&&world.supportsStockTickBits(),ownsBits=false;
+            long stamp=level.fullResidencyOrder(at);
             // Native precipitation rolls precede section selection, including empty columns.
             for(int roll=0;roll<speed;roll++)if(levelRandom.nextInt(48)==0){
                 blockRandom=blockRandom*3+1013904223;
                 int bits=blockRandom>>2;
                 hooks.precipitate((column.x()<<4)+(bits&15),(column.z()<<4)+((bits>>8)&15),levelRandom);
             }
+            boolean owned=stockTickRoom.give(level,column,world,stamp);
             for(int section=0;section<world.sectionCount();section++){
                 var counts=world.counts(section);
                 if(counts.ticking()==0&&counts.tickingFluid()==0)continue;
                 var selection=proposed==null?null:proposed.get(column,section,level);
-                if(exactBody&&counts.ticking()+counts.tickingFluid()<=128){
-                    if(!ownsBits){stockTickNow.put(world,Boolean.TRUE);ownsBits=true;}
-                    randomTicksExactSparse(world,column,section,speed,properties,selection);
-                    continue;
-                }
+                var exact=owned?world.heldStockTickBits(section):null;
                 long mask=world.randomTickMask(section);
                 int roll=0;
                 if(selection!=null&&blockRandom==selection.section().start()&&mask==selection.section().mask()){
@@ -499,9 +457,9 @@ public final class TicketedStockSimulation implements AutoCloseable {
                     while(hits!=0){
                         roll=Long.numberOfTrailingZeros(hits)+1;
                         blockRandom=selection.states()[index++];hits&=hits-1;
-                        if(selectedTick(world,column,section,properties)){
-                            // A callback can change the next selection even inside this section.
-                            // Discard the remainder unless the live mask is still identical.
+                        if(mayTick(exact,mask,blockRandom>>2)&&selectedTick(world,column,section,properties)){
+                            owned=stockTickRoom.give(level,column,world,stamp);
+                            exact=owned?world.heldStockTickBits(section):null;
                             if(world.randomTickMask(section)!=mask||!selection.admission().current(level)){stale=true;break;}
                         }
                     }
@@ -510,14 +468,14 @@ public final class TicketedStockSimulation implements AutoCloseable {
                 }
                 for(;roll<speed;roll++){
                     blockRandom=blockRandom*3+1013904223;
-                    int bits=blockRandom>>2;
-                    int localY=(bits>>16)&15,z=(bits>>8)&15;
-                    if((mask&(1L<<((localY<<2)|(z>>2))))!=0&&selectedTick(world,column,section,properties))
+                    if(mayTick(exact,mask,blockRandom>>2)&&selectedTick(world,column,section,properties)){
+                        owned=stockTickRoom.give(level,column,world,stamp);
+                        exact=owned?world.heldStockTickBits(section):null;
                         mask=world.randomTickMask(section);
+                    }
                 }
             }
         }
-        }finally{if(exactSpeed)endStockTickOwners();}
     }
     private RegionalWeatherSelections weatherProposals(Iterable<ChunkPos> columns,int speed){
         if(regionCut!=null&&regionCut.playersApart(regionDimension)&&speed>0&&speed<=64&&

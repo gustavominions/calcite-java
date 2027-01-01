@@ -59,11 +59,15 @@ public final class StockWorldInitializer {
 
     public static void createFromProperties(Path destination,Path assets,calcite.config.OrderedProperties properties,
             boolean bonusChest,VerifiedVanillaBundle bundle)throws IOException{
+        createFromProperties(destination,assets,properties,bonusChest,bundle,(attempt,stage,raw)->{});
+    }
+    static void createFromProperties(Path destination,Path assets,calcite.config.OrderedProperties properties,
+            boolean bonusChest,VerifiedVanillaBundle bundle,WorldTimeFiles.InitialStockWitness witness)throws IOException{
         var spec=StockCreationProperties.decode(properties,bonusChest,assets,bundle);
         // A real server startup commits settings and level metadata before
         // binding; spawn preparation belongs to the subsequent exclusive live
         // owner, for normal and flat just as for the remaining stock presets.
-        create(destination,assets,spec.seed(),spec.flat(),bonusChest,bundle,spec.settings(),true);
+        create(destination,assets,spec.seed(),spec.flat(),bonusChest,bundle,spec.settings(),true,witness);
     }
 
     private static void create(Path destination,Path assets,long seed,boolean flatWorld,boolean bonusChest,
@@ -73,6 +77,10 @@ public final class StockWorldInitializer {
 
     private static void create(Path destination,Path assets,long seed,boolean flatWorld,boolean bonusChest,
                                VerifiedVanillaBundle bundle,CompoundTag settings,boolean metadataOnly)throws IOException{
+        create(destination,assets,seed,flatWorld,bonusChest,bundle,settings,metadataOnly,(attempt,stage,raw)->{});
+    }
+    private static void create(Path destination,Path assets,long seed,boolean flatWorld,boolean bonusChest,
+                               VerifiedVanillaBundle bundle,CompoundTag settings,boolean metadataOnly,WorldTimeFiles.InitialStockWitness witness)throws IOException{
         Path target = destination.toAbsolutePath().normalize();
         Path parent = target.getParent();
         if (parent == null || target.getFileName() == null) throw new IOException("invalid world destination");
@@ -106,7 +114,7 @@ public final class StockWorldInitializer {
             // existing production startup will finish spawn initialization
             // after the level marker, not before the durable settings write.
             var level = initialLevel(target, new BlockPos(0, 0, 0), false);
-            SavedWorldStart.completeStockSettingsOnly(target, interrupted, settings, level);
+            SavedWorldStart.completeStockSettingsOnly(target, interrupted, settings, level,witness);
             return;
         }
         var ticks = SavedChunkTicks.stockOwner();

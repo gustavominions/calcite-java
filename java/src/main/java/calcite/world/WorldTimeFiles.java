@@ -1552,6 +1552,126 @@ final class WorldTimeFiles {
         }
     }
 
+    @FunctionalInterface interface InitialStockWitness {
+        void beforeMove(int attempt,Staged stage,byte[] exact)throws IOException;
+    }
+    @FunctionalInterface interface InitialStockCheck { void verify()throws IOException; }
+
+    /** CAL-3119: the actual currently selected immutable new-world spec and
+     * initial metadata are the only prospective images. Retry one known
+     * transient prepublication refusal under the original exclusive owner;
+     * never continue with a missing/different physical generator. */
+    static boolean publishStockInitialMetadata(Path root,Image prior,CompoundTag settings,LevelData level,long lastPlayed,
+            InitialStockCheck lease,InitialStockWitness witness)throws IOException{
+        var lockPath=root.resolve("session.lock");
+        if(!Files.getFileStore(root).supportsFileAttributeView("unix"))return false;
+        var lock=StockMapCheckpointCut.Identity.file(lockPath);
+        if(lock==null)return false;
+        if(!StockWorldInitializer.stockInitialData(settings)||level.initialized())
+            throw new IOException("stock initial metadata has no exact selected generator");
+        try{Stage.ensureParent(prior.path().getParent(),false);}
+        catch(IOException failure){throw new IOException("Could not save data to world_gen_settings.dat",failure);}
+        var parents=StockMapCheckpointCut.Parents.capture(root.getParent(),prior.path().getParent());
+        if(parents==null)return false;
+        var settingsBefore=InitialStockFile.capture(prior);
+        if(settingsBefore==null)return false;
+        InitialStockCheck verifyLease=()->{
+            lease.verify();parents.verify();
+            if(!lock.equals(StockMapCheckpointCut.Identity.file(lockPath)))throw new IOException("first stock metadata lock identity changed");
+        };
+        // Capture both byte images before writing either target; a retry
+        // cannot re-read properties, select new entropy, or advance LastPlayed.
+        var settingsBytes=AnvilCompression.GZIP.compress(savedDataBytes(prior,settings));
+        var levelBytes=AnvilCompression.GZIP.compress(encode(new CompoundTag(Map.of("Data",level.write(lastPlayed)))));
+        InitialStockCheck verifyBeforeSettings=()->{
+            verifyLease.verify();settingsBefore.verify();
+            if(!Objects.equals(StockWorldInitializer.interruptedSettings(root).digest(),prior.digest()))
+                throw new IOException("first stock settings-only cut changed");
+        };
+        InitialStockCheck noLevel=()->{
+            if(!Files.notExists(root.resolve("level.dat"),NOFOLLOW_LINKS)||!Files.notExists(root.resolve("level.dat_old"),NOFOLLOW_LINKS))
+                throw new IOException("first stock level name changed before settings publication");
+        };
+        final InitialStockFile durable;
+        try{
+            verifyBeforeSettings.verify();
+            durable=Arrays.equals(prior.bytes(),settingsBytes)?settingsBefore:
+                    publishInitialStockFile(settingsBefore,settingsBytes,verifyLease,verifyBeforeSettings,noLevel,witness,false);
+            // An unchanged settings image still has to reach disk, and all
+            // existing ancestor names must be synced before the first level.
+            durable.verifyWritable();
+            if(durable==settingsBefore)try(var file=FileChannel.open(prior.path(),StandardOpenOption.WRITE,NOFOLLOW_LINKS)){
+                file.force(true);
+            }
+            for(Path p=prior.path().getParent();p!=null;p=p.getParent()){
+                verifyLease.verify();durable.verify();RescueFilesystem.syncDirectory(p);
+                if(p.equals(root.getParent()))break;
+            }
+        }catch(IOException failure){throw new IOException("Could not save data to world_gen_settings.dat",failure);}
+        var levelBefore=InitialStockFile.capture(Image.capture(root.resolve("level.dat")));
+        if(levelBefore==null||levelBefore.image().bytes()!=null)throw new IOException("first stock level already exists");
+        InitialStockCheck verifyBeforeLevel=()->{
+            verifyLease.verify();durable.verify();levelBefore.verify();
+            if(!Objects.equals(StockWorldInitializer.interruptedSettings(root).digest(),durable.image().digest()))
+                throw new IOException("first stock metadata-only settings receipt changed");
+        };
+        // Never rotate a new primary, or rewrite settings on a level-only
+        // failure. A visibly moved target with a lost fence is not retried.
+        publishInitialStockFile(levelBefore,levelBytes,verifyLease,verifyBeforeLevel,()->{
+            durable.verify();
+            if(!Files.notExists(root.resolve("level.dat_old"),NOFOLLOW_LINKS))throw new IOException("first stock level backup appeared");
+        },witness,true);
+        return true;
+    }
+
+    private record InitialStockFile(Image image,StockMapCheckpointCut.Identity identity){
+        static InitialStockFile capture(Image image)throws IOException{
+            image.verify();
+            if(image.bytes()==null)return new InitialStockFile(image,null);
+            var id=StockMapCheckpointCut.Identity.file(image.path());
+            if(id==null)return null;
+            image.verify();return new InitialStockFile(image,id);
+        }
+        void verify()throws IOException{
+            image.verify();
+            if(identity!=null&&!identity.equals(StockMapCheckpointCut.Identity.file(image.path())))
+                throw new IOException("first stock metadata physical source changed: "+image.path());
+        }
+        void verifyWritable()throws IOException{verify();image.verifyWritable();verify();}
+    }
+
+    private static InitialStockFile publishInitialStockFile(InitialStockFile source,byte[] exact,
+            InitialStockCheck lease,InitialStockCheck cleanCut,InitialStockCheck earlier,
+            InitialStockWitness witness,boolean level)throws IOException{
+        for(int attempt=1;;attempt++){
+            cleanCut.verify();source.verifyWritable();
+            try(var stage=Stage.copyExisting(source.image().path(),exact)){
+                var id=StockMapCheckpointCut.Identity.file(stage.temporary());
+                if(id==null||!Arrays.equals(stage.image().bytes(),exact))
+                    throw new IOException("first stock private stage identity changed");
+                lease.verify();earlier.verify();source.verifyWritable();
+                witness.beforeMove(attempt,new Staged(stage.target(),stage.temporary()),exact.clone());
+                lease.verify();earlier.verify();source.verifyWritable();
+                if(!id.equals(StockMapCheckpointCut.Identity.file(stage.temporary()))||!Arrays.equals(stage.image().bytes(),exact))
+                    throw new IOException("first stock private stage changed before publication");
+                if(level)stage.publishMetadata(ignored->{});else stage.publish(ignored->{});
+                var accepted=new InitialStockFile(new Image(stage.target(),exact,SavedWorldWritePlan.digest(exact)),
+                        new StockMapCheckpointCut.Identity(stage.target(),id.key()));
+                lease.verify();earlier.verify();accepted.verify();
+                return accepted;
+            }catch(IOException refusal){
+                if(attempt!=1||!RescueJournalFile.transientRefusal(refusal)||refusal.getSuppressed().length!=0)throw refusal;
+                // No raw/hash-only adoption. This exact original inode or
+                // absent name, unchanged settings, directory and lock must
+                // remain after cleanup. No replay of a completed/uncertain move.
+                try{cleanCut.verify();source.verify();}
+                catch(IOException changed){refusal.addSuppressed(changed);throw refusal;}
+                System.getLogger(WorldTimeFiles.class.getName()).log(System.Logger.Level.WARNING,
+                        "Initial stock metadata write refused; retrying the same selected image: "+source.image().path().getFileName(),refusal);
+            }
+        }
+    }
+
     private static byte[] savedDataBytes(Image source,CompoundTag data)throws IOException{
         String name="";
         CompoundTag root;

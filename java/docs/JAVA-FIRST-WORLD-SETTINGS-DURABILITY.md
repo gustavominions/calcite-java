@@ -23,3 +23,72 @@ Native now writes a same-version reopened world's startup level.dat as the first
 The real `--create-from-properties` startup now uses the existing D2685 settings-first exclusive owner for normal and flat as well as the other five stock presets. Before binding, it publishes the canonical generator image, forces its ancestors and writes the uninitialized level marker; it no longer eagerly generates a private spawn area which will never be used if binding fails. The ordinary post-bind startup is the sole initial-spawn owner. Explicit pre-generated `createNormal` / `createFlat` API calls are unchanged.
 
 `PropertiesWorldCreationTest` exercises actual child-JVM loopback bind failures for custom desert/gold flat, normal, and debug presets, confirms uninitialized level and absent terrain before bind, then reopens with altered properties. It requests a real FULL column through the existing exclusive ticketed storage owner, verifies each bedrock/gold/air block cold, and compares exact original settings bytes. A nonempty directory obstructing settings publication preserves the directory and leaves level.dat absent. The native permissive fallback for a world with missing settings and continuing an in-memory startup when metadata cannot be saved remain outside this owner.
+
+
+## Same-owner explicit first-metadata reissue
+
+The ordinary stock metadata-only creator retains two immutable complete
+byte images, derived from the actually decoded selected configuration
+and one captured initial level timestamp, under its existing exclusive
+session marker. On filesystems with actual single-link inode and parent
+identity proof, the first writer verifies the exact original settings
+image (or absent name), the held lock and parent identities, and all
+existing pristine-prefix restrictions. It publishes and fences the
+selected settings first, then the new level marker. A recognized
+transient prepublication refusal can reissue **once**, only after the
+same original inode/bytes or absence, clean prefix, settings receipt
+and lock/directory identities are still proven after stage cleanup.
+No property reparse, regenerated seed, new timestamp, existing level
+replacement or backup rotation occurs. A moved or uncertain target is
+not reissued, and a failure leaves the world stopped. The existing
+unsupported-identity path and pre-generated explicit creation stay
+unchanged.
+
+`StockInitialMetadataProvenanceTest` drives the actual configured
+creation route. Two explicit injected transient errors at separately
+forced settings and level stages retain byte-identical retry images
+including LastPlayed and the same session lease. An actual changed
+properties file cannot change the still-held seed 1234, and the real
+stock spawn initialization and cold reopen preserve it. Two exhausted
+initial level attempts leave only the exact durable settings, no
+primary or backup; on a separate creation the native new-world rule
+selects seed 99 and initializes/reopens correctly. Same-byte foreign
+settings-inode substitution before a transient error refuses further
+attempts. A real POSIX write/execute-only settings directory lets the
+settings rename finish but denies its force: the moved bytes remain,
+no second rename or level publication, and the released directory
+allows the subsequent seed-99 creation. In a separate test process
+`RLIMIT_FSIZE=128` yields real kernel EFBIG during settings staging:
+no settings or level marker, no retry of an unrecognized transient,
+and an uncapped separate process creates and initializes seed 99.
+The two named transient reissues above are controlled injections
+against actual forced stages, not claimed to be kernel ENOSPC.
+
+The independent Calx 0a95712650ed9/ff3db0faa923
+`tools/reference/stock_initial_metadata_provenance.calx` uses actual
+`ServerProperties.from`, `parse_seed`, `WorldGenSettings.new_world`,
+`SavedFiles.world.save_bytes` and `FirstLevel.write`. A physically
+obstructed native first settings destination refuses while preserving
+its contents and not creating level.dat; the same retained native
+configuration then writes settings first and initial level last.
+Against the actual captured Java physical witness, all 795 uncompressed
+settings NBT bytes and 473 initial level NBT bytes matched exactly
+(observed settings SHA-256
+`99df0cb9fc242f2eb56192ccca22f91425f065427af1a2717e594fd440b36368`;
+level SHA-256
+`b2fba0774609c2b7236d2663bf94fbef0e4895fa3d230b1df6602f41169db3da`,
+whose timestamp varies by run). A 5-suite regression pass covered the
+old interrupted settings/permission/held lease cases, five additional
+presets and 15 cold generators, 28 native configured rows and 14 cold
+opens, startup options and the separate reopened first-level writer.
+
+This implements a bounded safe same-owner reissue before bind, not
+native's continued running after all initial writes fail. The Java
+saved-world constructor derives its realms from the persisted settings,
+and command seed, each generation owner, terrain write proofs, level
+metadata and journal naming rely on verified physical settings/level
+images. Supporting native's genuinely volatile new-world startup needs
+a single provisional generator/metadata ownership architecture across
+all those consumers plus a first-save publication barrier. Neither this
+nor the random normal fallback for an existing world whose generator
+settings are missing is enabled; #1839 remains partial.

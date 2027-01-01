@@ -1,0 +1,76 @@
+module trusted_plugin_reload_preflight_fixture
+import plugin.loader.{Notice,PluginHost,ReloadAsked,Settings}
+import server.saving.{Saving}
+import storage.players.{PlayerFiles}
+import std.env.{args}
+import std.fs.{make_dir_all,read,write,rename}
+import std.net.{Net}
+import std.thread.{sleep}
+import std.time.{Instant}
+
+fn lines(host:mut PluginHost, rejected:bool) {
+    var refusals=0
+    var callbacks=0
+    for n in host.take_notices() {
+        if let Notice.Log(_,_,line)=n {
+            println(line)
+            callbacks+=1
+        }
+        if let Notice.NotReloaded(id,_,_)=n {
+            assert(id=="records")
+            refusals+=1
+        }
+        if let Notice.Faulted(f)=n {panic("fault {f.plugin} {f.kind.name()}")}
+    }
+    if rejected {
+        assert(refusals==1 and callbacks==0)
+        println("refused active")
+    } else {
+        assert(refusals==0)
+    }
+}
+fn reload(host:mut PluginHost, expect:bool) {
+    let ReloadAsked.Readying(_)=host.ask_reload(some([String("records")]),false) else panic("reload did not start")
+    let begin=unsafe {Instant.now()}
+    var done=false
+    while host.reloading() {
+        assert(unsafe {Instant.now()}.secs_since(begin)<60.0)
+        unsafe {sleep(5000000)}
+        if host.finish_reloads(){done=true}
+    }
+    assert(done==expect and host.load_order==[String("records")])
+    lines(mut host,not expect)
+}
+fn swap(path:String,data:List<u8>){
+    let tmp="{path}.pending"
+    write(tmp.copy(),data)!
+    rename(tmp,path)!
+}
+pub fn main(){
+    let argv=args()
+    let root=argv[0].copy()
+    let cold=argv.len()>1
+    make_dir_all("{root}/world/players/data")!
+    let settings=Settings {dir:"{root}/plugins",cache:"{root}/cache",reports:"{root}/reports",universe:root.copy(),trusted:["records"],fault_limit:1}
+    let net=Net.new()!
+    var saving=Saving.start(PlayerFiles{folder:"{root}/world/players/data"},"{root}/world",net.waker()!,false)
+    var host=PluginHost.start(settings,[])
+    assert(host.load_order==[String("records")])
+    lines(mut host,false)
+    if not cold {
+        let path="{root}/plugins/records.so"
+        let good=read(path.copy())!
+        swap(path.copy(),[7u8,1,9,0,6])
+        reload(mut host,false)
+        swap(path,good)
+        reload(mut host,true)
+    }
+    host.prepare_unload()
+    host.settle_service_writes()
+    host.flush_services(mut saving)
+    saving.wait()
+    lines(mut host,false)
+    host.shutdown()
+    let bytes=read("{root}/plugins-data/records/global.dat")!
+    println("physical {bytes.len()}")
+}
