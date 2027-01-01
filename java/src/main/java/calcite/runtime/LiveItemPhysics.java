@@ -4031,6 +4031,62 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         }catch(IOException e){throw new IllegalStateException("could not read held neutral navigation region",e);}
         return new StockGroundFollow.Fence(List.copyOf(rows),farmNeutral);
     }
+    @Override public StockGroundFollow.Fence nativePassiveFarmAfterEdit(StockGroundFollow.Fence fence,LiveItemEntities.PassiveFarmShape edit){
+        if(fence==null||!fence.farmNeutral()||!headlessFrameAudienceFree())return null;
+        var changed=new ChunkPos(edit.at().x()>>4,edit.at().z()>>4);
+        var rows=new ArrayList<StockGroundFollow.Column>(fence.columns().size());
+        boolean saw=false;
+        try{
+            for(var row:fence.columns()){
+                if(level.fullResidencyOrder(row.pos())!=row.residency())return null;
+                if(row.residency()==0){if(row.pos().equals(changed))return null;rows.add(row);continue;}
+                var body=level.editable(row.pos()).map(calcite.world.SavedChunkFeed.LoadedChunk::world).orElse(null);
+                if(body==null||body!=row.body().get())return null;
+                if(!row.pos().equals(changed)){
+                    if(body.stockFarmPathVersion()!=row.version())return null;
+                    rows.add(row);continue;
+                }
+                if(body!=edit.body()||row.residency()!=edit.residency()||row.version()!=edit.beforeFarm()
+                        ||body.blockVersion()!=edit.beforeBlock()+1||body.stockFarmPathVersion()!=body.blockVersion())return null;
+                rows.add(new StockGroundFollow.Column(row.pos(),row.residency(),row.body(),body.stockFarmPathVersion()));saw=true;
+            }
+        }catch(IOException e){throw new IllegalStateException("could not check committed passive path edit",e);}
+        return saw?new StockGroundFollow.Fence(List.copyOf(rows),true):null;
+    }
+    private NativeResidentChunkReads.Plan passiveFarmDispatchReads;
+    @Override public boolean beginPassiveFarmDispatch(){
+        if(captureResidentReads||passiveFarmDispatchReads!=null||!headlessFrameAudienceFree())return false;
+        passiveFarmDispatchReads=residentReadPlan();return true;
+    }
+    @Override public boolean acceptPassiveFarmDispatch(){
+        return passiveFarmDispatchReads!=null&&(passiveFarmDispatchReads.empty()||level.acceptResidentReads(passiveFarmDispatchReads));
+    }
+    @Override public void discardPassiveFarmDispatch(){passiveFarmDispatchReads=null;}
+    @Override public calcite.game.MobPathSearch.Path nativePassiveFarmRepath(Vec3 feet,BlockPos target,float width,float height){
+        // Native create_path normalizes the retained target again. The
+        // existing ordinary grounded owner only admits a target in
+        // known neutral air over full support at the current height.
+        if(target==null||target.y()!=feet.y()||!headlessFrameAudienceFree()
+                ||!residentSearchAccessible(new ChunkPos(target.x()>>4,target.z()>>4)))return null;
+        try(var reads=new HeldCollisionReads(level)){
+            for(int y=target.y();y<target.y()+(int)Math.ceil(height);y++)
+                if(!climbExitAir(reads.state(new BlockPos(target.x(),y,target.z())).orElse(-1)))return null;
+            int under=reads.state(target.offset(0,-1,0)).orElse(-1);
+            if(under!=EMBEDDED_STONE&&under!=GROUND_PATH_GRASS&&under!=GROUND_PATH_DIRT)return null;
+        }
+        var prefix=captureResidentReads?baseResidentReads:passiveFarmDispatchReads;
+        var targetCol=new ChunkPos(target.x()>>4,target.z()>>4);
+        if(prefix==null||!level.nativeResidentNowAfter(prefix,targetCol.pack()))return null;
+        // The projected native now_at establishes a positive hit for
+        // the same-column surface reads. open_region's order is x then z,
+        // and absent FULL never creates a ticket or a remembered miss.
+        var path=nativeGroundAnimalPath(feet,target,width,height);
+        if(path==null||path.nodes().stream().anyMatch(n->n.pos().y()!=feet.y()))return null;
+        prefix.now(targetCol.x(),targetCol.z());
+        int bx=floor(feet.x()),bz=floor(feet.z());
+        for(int x=(bx-24)>>4;x<=(bx+24)>>4;x++)for(int z=(bz-24)>>4;z<=(bz+24)>>4;z++)prefix.now(x,z);
+        return path;
+    }
     @Override public boolean nativeGroundFollowCurrent(StockGroundFollow.Fence fence){
         if(fence==null)return false;
         try{

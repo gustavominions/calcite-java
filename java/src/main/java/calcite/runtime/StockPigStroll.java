@@ -55,7 +55,7 @@ final class StockPigStroll {
         if(tick==1||((tick+id)&1)==0){
             // Native running Stroll checks navigation completion at the
             // next full pass. STOP drops the path; the last target stays.
-            if(running&&nav.done()){running=false;nav.stop();fence=null;}
+            if(running&&nav.done()){running=false;nav.stop();if(!nav.waiting())fence=null;}
             if(look!=null&&look.time()<0)look=null;
             if(playerLook!=null&&(playerLook.remaining()<=0||rangeSquared(at,input.at())>36))playerLook=null;
             boolean blocked=false;
@@ -63,7 +63,7 @@ final class StockPigStroll {
                 var upper=priority.select(random);if(upper==null)return null;
                 blocked=upper.blocked();
                 if(upper.preempt()){
-                    if(upper.stopNavigation()){nav.stop();fence=null;}
+                    if(upper.stopNavigation()){nav.stop();if(!nav.waiting())fence=null;}
                     running=false;look=null;playerLook=null;
                 }
             }

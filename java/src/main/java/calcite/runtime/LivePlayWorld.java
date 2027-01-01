@@ -177,6 +177,20 @@ public final class LivePlayWorld {
     boolean directStockReplace(BlockPos pos,int expected,int state,CompoundTag expectedEntity,boolean strict)throws IOException{
         return commandStockReplace(pos,expected,state,expectedEntity,strict?834:258,true);
     }
+    private java.util.function.Consumer<LiveItemEntities.PassiveFarmShape> passiveFarmShapes;
+    void bindPassiveFarmShapes(java.util.function.Consumer<LiveItemEntities.PassiveFarmShape> sink){
+        check();
+        if(passiveFarmShapes!=null)throw new IllegalStateException("passive navigation already bound");
+        passiveFarmShapes=Objects.requireNonNull(sink);
+    }
+    private static final class NeutralShape {
+        private static final calcite.world.ChunkSectionNbt.Registry STATES=VanillaWorldRegistries.v26_4_1().blockStates();
+        private static final int STONE=STATES.decode(new StringTag("minecraft:stone"));
+        private static final int DIRT=STATES.decode(new StringTag("minecraft:dirt"));
+        private static final int GRASS=STATES.decode(new StringTag("minecraft:grass_block"));
+        static boolean cube(int state){return state==STONE||state==DIRT||state==GRASS;}
+        static boolean change(int old,int now){return old==0&&cube(now)||now==0&&cube(old);}
+    }
     private boolean commandStockReplace(BlockPos pos,int expected,int state,CompoundTag expectedEntity,int flags,boolean direct)throws IOException{
         check();flush();
         boolean fromContainer=expectedEntity!=null&&cloneContainerOwned(pos,expected,expectedEntity);
@@ -191,10 +205,25 @@ public final class LivePlayWorld {
         if(held.isEmpty()||this.state(pos).orElse(-1)!=expected||!fromContainer&&
                 !LiveChunkEditor.canReplace(held.orElseThrow(),position(pos),state))throw new IOException("clone lost held before-image");
         if(expected==state)return false;
+        // This is the actual existing strict direct command owner.
+        // Before and after the one committed neutral shape we can see
+        // the real synchronous sent-block cut; no other editor is
+        // inferred to have that order.
+        LiveItemEntities.PassiveFarmShape pathEdit=null;
+        if(direct&&flags==834&&passiveFarmShapes!=null&&expectedEntity==null
+                &&NeutralShape.change(expected,state)&&!level.hasRegisteredPlayers()){
+            var col=new ChunkPos(pos.x()>>4,pos.z()>>4);
+            var body=held.orElseThrow().world();long residency=level.fullResidencyOrder(col);
+            if(residency!=0)pathEdit=new LiveItemEntities.PassiveFarmShape(pos,body,residency,
+                    body.blockVersion(),body.stockFarmPathVersion(),level.itemSourceGameTime());
+        }
         var lighting=level.lighting();
         var edit=(fromContainer?lighting.replaceCommandContainer(position(pos),state,expectedEntity):lighting.replace(position(pos),state))
                 .orElseThrow(()->new IOException("clone stock edit unavailable"));
         finishReplacement(edit,expected,flags);
+        if(pathEdit!=null&&stablePassiveSupport()&&level.itemSourceGameTime()==pathEdit.time()
+                &&this.state(pos).orElse(-1)==state&&pathEdit.body().blockVersion()==pathEdit.beforeBlock()+1)
+            passiveFarmShapes.accept(pathEdit);
         return true;
     }
     /** Native loads copied container input after all final states. The target

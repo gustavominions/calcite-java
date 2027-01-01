@@ -98,3 +98,8 @@ cohort, 1,200 Pig Stroll, 231 GroundFollow, 240 GroundAnimalPath,
 isolated lamb physical frames and ResidentTurns pass.
 This is an ordinary passive path lifetime owner, not complete
 #1785, general dynamic navigation or whole-server parity.
+
+The later bounded strict direct-command dispatcher is documented in
+[JAVA-STOCK-PASSIVE-FARM-REPATH.md](JAVA-STOCK-PASSIVE-FARM-REPATH.md).
+It can accept a real shape edit only on that independently proved
+ordered source cut; the general refusals above remain for other editors.

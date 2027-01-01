@@ -211,6 +211,9 @@ pub fn main(){
     let stone=f.default_state(f.block_named(String("minecraft:stone"))!)
     let dirt=f.default_state(f.block_named(String("minecraft:dirt"))!)
     let argv=args();let carry=argv.len()>5
+    let node_probe=carry and argv[5]=="repath-node"
+    let repath=carry and (argv[5]=="repath" or node_probe)
+    let first_edit=if repath and argv.len()>6{i32.parse(argv[6])!}else{1}
     let profile=i32.parse(argv[0])!;let start_id=i32.parse(argv[1])!;let base=i64.parse(argv[2])!;let cold=i32.parse(argv[3])!;let length=i32.parse(argv[4])!
     let species: List<str>=if profile==0{["pig","pig"]}else if profile==1{["cow","sheep"]}else if profile==2 or profile==5 or profile==7 or profile==9{["cow","mooshroom","pig","chicken","sheep"]}else if profile==4{["cow","sheep"]}else if profile==8{["pig","cow"]}else{["chicken","mooshroom","pig"]}
     let count=i32.wrap(species.len());var es=Entities.new();var seeds=Seeds{base:some(base)};es.mob_drops=false;es.mob_griefing=false
@@ -233,7 +236,7 @@ pub fn main(){
         es.tick_again(id+j,0u64)
     }
     var air=Air{stone:grass,ticking:true,listing:true,time:0}
-    var restore:(i32,i32,i32)?=none
+    var restore:(i32,i32,i32)?=none;var sent_shape=false
     for turn in 1..=length{
         if turn==cold{
             var saved=List<JavaHashMap<String,Tag>>()
@@ -257,25 +260,33 @@ pub fn main(){
             var edit: (i32,i32,i32,u32,u32)?=none
             if let at=restore{
                 let (x,y,z)=at
-                edit=some((x,y,z,air.collision_state(x,y,z)!,grass))
+                edit=some((x,y,z,air.collision_state(x,y,z)!,if repath{0u32}else{grass}))
                 restore=none
-            }else{
+            }else if not repath or (not sent_shape and turn>=first_edit){
                 for j in 0..count{
                     let a=es.mob(id+j);let nav=a.live_navigation()
                     let (mx,_,mz,_)=nav.recompute_sphere(a.living.body.x,a.living.body.y,a.living.body.z) else continue
                     let bx=i32.saturate(mx.floor());let bz=i32.saturate(mz.floor())
+                    let y=if repath{64}else{63}
                     for x in bx-7..=bx+7{
                         if edit!=none{break}
                         for z in bz-7..=bz+7{
-                            if not nav.should_recompute_at(a.living.body.x,a.living.body.y,a.living.body.z,x,63,z){continue}
+                            if repath and (x<0 or x>15 or z<0 or z>15 or nav.target_block()==some((x,y,z))){continue}
+                            if node_probe{
+                                let path=nav.path else continue
+                                var on_path=false
+                                for k in nav.next..path.nodes.len(){let n=path.nodes[k];if n.x==x and n.y==y and n.z==z{on_path=true;break}}
+                                if not on_path{continue}
+                            }
+                            if not nav.should_recompute_at(a.living.body.x,a.living.body.y,a.living.body.z,x,y,z){continue}
                             var near=false
                             for k in 0..count{
                                 let q=es.mob(id+k).living.body
                                 if (q.x-(f64(x)+0.5)).abs()<4.0 and (q.z-(f64(z)+0.5)).abs()<4.0{near=true;break}
                             }
                             if near{continue}
-                            let now=if turn%2==0{dirt}else{stone}
-                            edit=some((x,63,z,grass,now));restore=some((x,63,z));break
+                            let now=if repath{stone}else if turn%2==0{dirt}else{stone}
+                            edit=some((x,y,z,if repath{0u32}else{grass},now));restore=some((x,y,z));sent_shape=true;break
                         }
                     }
                     if edit!=none{break}
@@ -287,7 +298,7 @@ pub fn main(){
                     let a=es.mob(id+j)
                     if a.live_navigation().should_recompute_at(a.living.body.x,a.living.body.y,a.living.body.z,x,y,z){hit+=1}
                 }
-                assert(m.same_shape(f,old,now,x,z), "not same shape")
+                assert(m.same_shape(f,old,now,x,z)!=repath, "unexpected shape relation")
                 var replaced=false
                 for k in 0..air.edits.len(){
                     let (bx,by,bz,_)=air.edits[k]
@@ -298,10 +309,17 @@ pub fn main(){
                 let before=es.nav_sent_seen()
                 var paths=List<String>()
                 for j in 0..count{paths.push(es.mob(id+j).live_navigation().snapshot_for_test())}
-                assert(not es.renavigate_changed(lf,f,m,air,-64), "same shape unexpectedly recomputed")
+                let told=es.renavigate_changed(lf,f,m,air,-64)
+                assert(told==(repath and hit>0), "wrong actual notification")
                 assert(es.nav_sent_seen()==before+1u64, "missing sent receipt")
-                for j in 0..count{assert(paths[usize.wrap(j)]==es.mob(id+j).live_navigation().snapshot_for_test(), "changed path")}
-                println("C {profile} {start_id} {base} {cold} {turn} 1 {x} {y} {z} {old} {now} {hit}")
+                if not repath{
+                    for j in 0..count{assert(paths[usize.wrap(j)]==es.mob(id+j).live_navigation().snapshot_for_test(), "changed path")}
+                }
+                print("C {profile} {start_id} {base} {cold} {turn} 1 {x} {y} {z} {old} {now} {hit}")
+                if repath{
+                    for j in 0..count{print(" {es.mob(id+j).live_navigation().snapshot_for_test()}")}
+                }
+                println("")
             }else{println("C {profile} {start_id} {base} {cold} {turn} 0")}
         }
         var sounds=List<EntitySound>();var events=List<(String,i32,f64,f64,f64)>();var starts=List<i32>();var born=false;var order=List<i32>();var counts=List<i32>()
@@ -347,13 +365,14 @@ pub fn main(){
             for who in starts{if who==id+j{start+=1}}
             print("P {profile} {start_id} {base} {cold} {turn} {id+j} {j} {species[usize.wrap(j)]} {a.living.body.x.to_bits()} {a.living.body.y.to_bits()} {a.living.body.z.to_bits()} {a.living.body.vx.to_bits()} {a.living.body.vy.to_bits()} {a.living.body.vz.to_bits()} {a.living.body.y_rot.to_bits()} {a.living.body.x_rot.to_bits()} {a.living.y_head_rot.to_bits()} {a.living.body.on_ground} {a.living.body.fall.to_bits()} {a.living.body.random.raw_seed()} {a.no_action_time} {a.age} {a.in_love} {running} {sx.to_bits()} {sy.to_bits()} {sz.to_bits()} {nav.next} {nav.paths_made()} {eating} {eat_clock} {start} {a.sheared()} {a.egg_time} {around} {look_time} {rx.to_bits()} {rz.to_bits()}")
             if carry{
-                assert(not nav.waits(),"same-shape delayed recompute")
+                if not repath{assert(not nav.waits(),"same-shape delayed recompute")}
                 let (tx,ty,tz)=nav.target_block()??(0,0,0)
                 print(" {nav.path_id()??0i64} {nav.is_done()} {nav.stuck_countdown()} {nav.max_distance_to_waypoint().to_bits()} {tx} {ty} {tz}")
                 if let path=nav.path{
                     print(" {path.nodes.len()-nav.next}")
                     for k in nav.next..path.nodes.len(){let n=path.nodes[k];print(" {n.x} {n.y} {n.z}")}
                 }else{print(" 0")}
+                if repath{print(" {nav.snapshot_for_test()}")}
             }
             println("")
         }

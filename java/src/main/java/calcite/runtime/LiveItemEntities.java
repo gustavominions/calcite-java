@@ -413,6 +413,11 @@ public final class LiveItemEntities {
 
         default StockGroundFollow.Fence nativeGroundFollowFence(Vec3 feet){return null;}
         default StockGroundFollow.Fence nativePassiveFarmFollowFence(Vec3 feet){return nativeGroundFollowFence(feet);}
+        default StockGroundFollow.Fence nativePassiveFarmAfterEdit(StockGroundFollow.Fence fence,PassiveFarmShape edit){return null;}
+        default boolean beginPassiveFarmDispatch(){return false;}
+        default boolean acceptPassiveFarmDispatch(){return false;}
+        default void discardPassiveFarmDispatch(){}
+        default calcite.game.MobPathSearch.Path nativePassiveFarmRepath(Vec3 feet,BlockPos target,float width,float height){return null;}
         default StockGroundFollow.Fence nativeGroundBlazeFence(Vec3 feet){return null;}
         default boolean nativeGroundFollowCurrent(StockGroundFollow.Fence fence){return false;}
         default Double nativeGroundFollowY(Vec3 wanted,float height){return null;}
@@ -1202,6 +1207,18 @@ public final class LiveItemEntities {
     private java.util.function.Predicate<NaturalSpawn> naturalSpawnGate=ignored->true;
     private boolean failed, pendingTransfers;
     private long soundSeeds;
+
+    /** Actual direct command edit receipt. A reference to the already
+     * held body is lent only for this synchronous callback. */
+    record PassiveFarmShape(BlockPos at,calcite.world.WorldChunk body,long residency,long beforeBlock,long beforeFarm,long time){}
+    void passiveFarmShapeChanged(PassiveFarmShape edit){
+        check();
+        // The source cut is a direct between-turn command notification,
+        // never a lent active body, owed worker or speculative prepared turn.
+        if(preparedResidents!=null||!items.isEmpty()||orbs.hasResidents()||!fireworks.residents().isEmpty()
+                ||!snowballs.residents().isEmpty()||!embeddedArrowViews().isEmpty()||!blazeFireballViews().isEmpty())return;
+        mobs.passiveFarmShapeChanged(edit,this);
+    }
 
     public LiveItemEntities(World world, ItemEntityAnvil storage, IntSupplier ids, Supplier<UUID> uuids) {
         this.world=Objects.requireNonNull(world); this.storage=Objects.requireNonNull(storage);

@@ -1691,6 +1691,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         if(chickenGiftLoot!=null)items.bindStockChickenGiftLoot(chickenGiftLoot);
         if(naturalAudit!=null)items.bindNaturalAudit(naturalAudit);
         if(hooks instanceof LiveSimulationHooks live){
+            live.world().bindPassiveFarmShapes(items::passiveFarmShapeChanged);
             live.world().lids.bodyPush(items::pushNativeLid);
             live.blocks().pistonBodyPush(items::pushNativePiston);
             live.blocks().bindFrameSignals(level,items);

@@ -20,8 +20,9 @@ final class NativeResidentChunkReads {
     private record Ticket(long key,int level){}
     private final LinkedHashMap<Ticket,Long> pending=new LinkedHashMap<>();
 
-    private sealed interface Step permits Read,Air,Inside,DryFluid {}
+    private sealed interface Step permits Read,Air,Inside,DryFluid,Now {}
     private record Read(long key,boolean load,boolean biome) implements Step {}
+    private record Now(long key,long stamp) implements Step {}
     private record Air(int x0,int y0,int z0,int x1,int y1,int z1) implements Step {}
     private record DryFluid(int x0,int z0,int x1,int z1) implements Step {}
     private record Inside(long x0,long z0,long x1,long z1,Plan fallback) implements Step {}
@@ -31,7 +32,7 @@ final class NativeResidentChunkReads {
         private final ArrayList<Step> steps=new ArrayList<>();
         private final HashMap<Long,Long> expected=new HashMap<>();
         private final LongUnaryOperator issue;
-        private boolean refused;
+        private boolean refused,hasNow;
         private final boolean missingBlocks;
         Plan(LongUnaryOperator issue){this(issue,false);}
         /** Actual already-admitted ordinary moving item, not a synthetic holder receipt. */
@@ -61,6 +62,14 @@ final class NativeResidentChunkReads {
             if(!steps.isEmpty()&&steps.getLast() instanceof Read r&&r.key()==key&&r.load()==load&&r.biome()==biome)return;
             if(qualify(key))add(new Read(key,load,biome));
         }
+        void now(int cx,int cz){
+            long bx=16L*cx,bz=16L*cz;
+            if(refused||bx< -30_000_000L||bx>=30_000_000L||bz< -30_000_000L||bz>=30_000_000L){refused=true;return;}
+            long key=pack(cx,cz),stamp=issue.applyAsLong(key);
+            // A now step has its own observed holder stamp, including
+            // absence. It cannot make an ordinary missing load acceptable.
+            hasNow=true;add(new Now(key,stamp));
+        }
         void air(int x0,int y0,int z0,int x1,int y1,int z1){
             for(int z=z0>>4;z<=z1>>4;z++)for(int x=x0>>4;x<=x1>>4;x++)
                 if(!qualify(pack(x,z)))return;
@@ -81,6 +90,7 @@ final class NativeResidentChunkReads {
             }
             for(int z=z0>>4;z<=z1>>4;z++)for(int x=x0>>4;x<=x1>>4;x++)
                 if(!qualify(pack(x,z)))return;
+            hasNow|=fallback.hasNow;
             add(new Inside(x0>>4,z0>>4,x1>>4,z1>>4,fallback));
         }
         /** Merge a private candidate's exact captured generations and source
@@ -92,12 +102,22 @@ final class NativeResidentChunkReads {
                 var previous=expected.putIfAbsent(row.getKey(),row.getValue());
                 if(previous!=null&&previous.longValue()!=row.getValue()||expected.size()>MAX_PLAN){refused=true;return;}
             }
+            hasNow|=later.hasNow;
             for(var step:later.steps)add(step);
+        }
+        boolean empty(){return !refused&&steps.isEmpty();}
+        private boolean currentNow(LongUnaryOperator current){
+            if(!hasNow)return true;
+            for(var step:steps){
+                if(step instanceof Now n&&current.applyAsLong(n.key())!=n.stamp())return false;
+                if(step instanceof Inside in&&!in.fallback().currentNow(current))return false;
+            }
+            return true;
         }
         private Map<Long,Long> qualify(LongUnaryOperator current){
             if(refused)return null;
             for(var row:expected.entrySet())if(!missingBlocks&&row.getValue()==0||current.applyAsLong(row.getKey())!=row.getValue())return null;
-            return expected;
+            return currentNow(current)?expected:null;
         }
 
     }
@@ -105,13 +125,21 @@ final class NativeResidentChunkReads {
      * prefix. The unknown retained native path-type entries may suppress
      * some block probes; certify that every possible probe is already a
      * positive FULL hit, so neither ordering nor requests can differ. */
-    boolean allFullAfter(Plan prefix,LongUnaryOperator current,long[] wanted){
+    private NativeResidentChunkReads projection(Plan prefix,LongUnaryOperator current){
         var projected=new NativeResidentChunkReads();
         projected.size=size;
         System.arraycopy(keys,0,projected.keys,0,size);
         System.arraycopy(stamps,0,projected.stamps,0,size);
         System.arraycopy(statuses,0,projected.statuses,0,size);
-        if(!projected.accept(prefix,current))return false;
+        return projected.accept(prefix,current)?projected:null;
+    }
+    boolean canNowAfter(Plan prefix,LongUnaryOperator current,long wanted){
+        var projected=projection(prefix,current);
+        return projected!=null&&current.applyAsLong(wanted)>0&&projected.chunkNow(wanted,current);
+    }
+    boolean allFullAfter(Plan prefix,LongUnaryOperator current,long[] wanted){
+        var projected=projection(prefix,current);
+        if(projected==null)return false;
         for(long key:wanted)if(current.applyAsLong(key)==0||!projected.heldFull(key))return false;
         return true;
     }
@@ -193,6 +221,9 @@ final class NativeResidentChunkReads {
     private void apply(Plan plan,Map<Long,Long> byKey){
         for(var s:plan.steps){
             if(s instanceof Read r)read(r.key(),byKey.get(r.key()),r.load(),r.biome());
+            else if(s instanceof Now n){
+                if(n.stamp()!=0&&slot(n.key())<0)read(n.key(),n.stamp(),false);
+            }
             else if(s instanceof Air a)air(a,byKey);
             else if(s instanceof DryFluid fluid)dryFluid(fluid,byKey);
             else {

@@ -23,17 +23,17 @@ final class StockGroundFollow {
     private BlockPos target,timeoutNode=new BlockPos(0,0,0);
     private int next,ticks,lastStuck;
     private Vec3 lastAt=new Vec3(0,0,0);
-    private long made,pathId,timeoutTimer,lastTimeoutCheck;
+    private long made,pathId,timeoutTimer,lastTimeoutCheck,lastRecompute;
     private double timeoutLimit,modifier;
     private float waypoint=.5F,moveSpeed;
-    private boolean stuck;
+    private boolean stuck,delayed;
     private Vec3 wanted;
 
     StockGroundFollow copy(){
         var n=new StockGroundFollow();
         n.path=path;n.target=target;n.timeoutNode=timeoutNode;n.next=next;n.ticks=ticks;n.lastStuck=lastStuck;
         n.lastAt=lastAt;n.made=made;n.pathId=pathId;n.timeoutTimer=timeoutTimer;n.lastTimeoutCheck=lastTimeoutCheck;
-        n.timeoutLimit=timeoutLimit;n.modifier=modifier;n.waypoint=waypoint;n.moveSpeed=moveSpeed;n.stuck=stuck;n.wanted=wanted;
+        n.delayed=delayed;n.lastRecompute=lastRecompute;n.timeoutLimit=timeoutLimit;n.modifier=modifier;n.waypoint=waypoint;n.moveSpeed=moveSpeed;n.stuck=stuck;n.wanted=wanted;
         return n;
     }
     record View(int next,int countdown,boolean stuck,boolean done,long made,Long id,BlockPos target,
@@ -55,6 +55,34 @@ final class StockGroundFollow {
             if(same)return;
         }
         out.clear();for(int i=0;i<size;i++)out.addLast(path.nodes().get(next+i).pos());
+    }
+    String snapshotForTest(){
+        var out=new StringBuilder("last=").append(lastRecompute).append(",delayed=").append(delayed)
+                .append(",next=").append(next).append(",nodes=");
+        if(path==null)out.append("none");
+        else for(var n:path.nodes())out.append('(').append(n.pos().x()).append(',').append(n.pos().y()).append(',').append(n.pos().z()).append(')');
+        return out.toString();
+    }
+    boolean waiting(){return delayed;}
+    long lastRecompute(){return lastRecompute;}
+    boolean recomputeDue(long time,boolean ground){return time-lastRecompute>20&&ground;}
+    void delayRecompute(){delayed=true;}
+    boolean nearChangedBlock(Vec3 feet,BlockPos cell){
+        if(delayed||done())return false;
+        var end=path.nodes().getLast().pos();
+        double dx=cell.x()+.5-(end.x()+feet.x())/2.0;
+        double dy=cell.y()+.5-(end.y()+feet.y())/2.0;
+        double dz=cell.z()+.5-(end.z()+feet.z())/2.0;
+        double left=path.nodes().size()-next;
+        return dx*dx+dy*dy+dz*dz<left*left;
+    }
+    /** Native recompute takes the prior path away BEFORE create_path,
+     * then put_path resets next even for identical nodes. Unlike
+     * move_along this does not change the speed or stuck-check anchor. */
+    void recomputed(MobPathSearch.Path found,long time){
+        Objects.requireNonNull(found);target=found.target();
+        path=found;pathId=++made;next=0;resetTimeout();
+        lastRecompute=time;delayed=false;
     }
     boolean done(){return path==null||next>=path.nodes().size();}
     boolean needsSearch(BlockPos goal){return done()||!Objects.equals(target,goal);}

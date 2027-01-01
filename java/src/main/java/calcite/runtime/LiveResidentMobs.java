@@ -3167,6 +3167,10 @@ final class LiveResidentMobs {
                         ||turn.look()!=null||m.velocity.x()!=0||m.velocity.z()!=0)return false;
                 width=(float)m.type.width();height=(float)m.type.height();
             }
+            if(nav.waiting()){
+                if(grows)return false;
+                fence=passiveFarmDelay(m,nav,fence,gameTime);if(fence==null)return false;
+            }
             var waypoint=nav.tick(m.pos,width,true,gameTime);
             if(waypoint!=null){
                 Double y=world.nativeGroundFollowY(waypoint,height);
@@ -3268,6 +3272,86 @@ final class LiveResidentMobs {
         }finally{world.discardNativeResidentReads();}
     }
     StockChickenTravel nativeChickenTravel(UUID id){var m=mobs.get(id);return m==null?null:m.chickenTravel;}
+    private StockPigStroll.State passiveFarmPath(Mob m){
+        if(m.pigStroll!=null&&!m.farmTempt&&canonicalFarmStroll(m))return m.pigStroll;
+        if(m.sheepTravel!=null&&!world.mobGriefing()&&canonicalSheepTravel(m))return m.sheepTravel.stroll();
+        if(m.chickenTravel!=null&&canonicalChickenTravel(m))return m.chickenTravel.stroll();
+        if(m.nativeParent!=null&&m.nativeParent.parent()==null&&m.nativeParent.requests()==0&&canonicalParentBody(m)
+                &&(!m.name.equals("minecraft:sheep")||!world.mobGriefing()))return m.nativeParent.stroll();
+        return null;
+    }
+    private record FarmPathUpdate(Mob mob,StockPigStroll.State state){}
+    /** Native between-turn direct block send. A complete already-owned
+     * passive cohort sees the real changed shape in the same holder;
+     * a lost or foreign owner retains its original version refusal. */
+    void passiveFarmShapeChanged(LiveItemEntities.PassiveFarmShape edit,LiveItemEntities owner){
+        if(mobs.isEmpty()||mobs.size()>5||uncertainCarryPeers!=0||!players.isEmpty()||!nearbyPlayers.isEmpty()||!naturalPlayers.isEmpty()
+                ||!world.headlessFrameAudienceFree()||!world.beginPassiveFarmDispatch())return;
+        try{
+            var from=new ChunkPos(edit.at().x()>>4,edit.at().z()>>4);
+            var block=new Aabb(edit.at().x(),edit.at().y(),edit.at().z(),edit.at().x()+1,edit.at().y()+1,edit.at().z()+1);
+            var next=new ArrayList<FarmPathUpdate>();
+            int told=0;
+            for(var m:mobs.values()){
+                var prior=passiveFarmPath(m);
+                if(prior==null||prior.playerLook()!=null||m.farmLookRoster!=null||!m.ground||m.noGravity||m.fallDistance!=0
+                        ||!m.column().equals(from)||!ordinaryFarmCohort(m,from,owner)||!owner.noSlimeReceivers(m.pos)
+                        ||m.target!=null||m.parent!=null||m.mate!=null||m.tempt.player()!=null||m.panicTicks!=0||m.wanderTarget!=null
+                        ||m.movementEmissionLost||inRain(m)||LiveItemEntities.dryCarryShell(m.box()).intersects(block))return;
+                if(prior.fence()==null){
+                    if(!prior.nav().done()||prior.nav().waiting())return;
+                    continue;
+                }
+                var fence=world.nativePassiveFarmAfterEdit(prior.fence(),edit);
+                if(fence==null)return;
+                var nav=prior.nav().copy();
+                if(nav.nearChangedBlock(m.pos,edit.at())){
+                    // Still unproved: two independently navigating
+                    // bodies told by the same shape-change dispatch,
+                    // including their combined path-search cache order.
+                    if(++told>1)return;
+                    if(!nav.recomputeDue(edit.time(),m.ground))nav.delayRecompute();
+                    else{
+                        var path=world.nativePassiveFarmRepath(m.pos,nav.target(),(float)m.width(),(float)m.height());
+                        if(path==null)return;
+                        fence=world.nativePassiveFarmFollowFence(m.pos);
+                        if(fence==null||!fence.farmNeutral())return;
+                        nav.recomputed(path,edit.time());
+                    }
+                }
+                next.add(new FarmPathUpdate(m,new StockPigStroll.State(prior.voice(),prior.look(),prior.running(),prior.target(),nav,fence)));
+            }
+            if(next.isEmpty()||!world.acceptPassiveFarmDispatch())return;
+            for(var changed:next){
+                var m=changed.mob();var state=changed.state();
+                if(m.pigStroll!=null)m.pigStroll=state;
+                else if(m.sheepTravel!=null)m.sheepTravel=new StockSheepTravel(state,m.sheepTravel.remaining(),m.sheepTravel.running());
+                else if(m.chickenTravel!=null)m.chickenTravel=new StockChickenTravel(state,m.chickenTravel.flight(),m.chickenTravel.nextFlap(),m.chickenTravel.speed());
+                else if(m.nativeParent!=null){
+                    var old=m.nativeParent;
+                    m.nativeParent=new StockFollowParent(state,old.parent(),old.recalc(),old.requests(),old.eatRemaining(),old.eating());
+                }
+                state.nav().publishRemaining(m.path);m.pathTarget=state.nav().target();
+            }
+        }catch(IllegalStateException failure){
+            // An optional read-only held proof may be unavailable after
+            // the original command already committed. Preserve its
+            // result and the original unproved-path version retirement.
+            if(!(failure.getCause() instanceof IOException))throw failure;
+        }finally{world.discardPassiveFarmDispatch();}
+    }
+    /** The native delayed recompute runs at Navigation.tick, after goals
+     * but before following the current node, with its original modifier. */
+    private StockGroundFollow.Fence passiveFarmDelay(Mob m,StockGroundFollow nav,StockGroundFollow.Fence fence,long time){
+        if(fence==null||!fence.farmNeutral()||!world.nativeGroundFollowCurrent(fence)
+                ||!players.isEmpty()||!nearbyPlayers.isEmpty()||!naturalPlayers.isEmpty()||!m.ground)return null;
+        if(!nav.recomputeDue(time,m.ground))return fence;
+        var path=world.nativePassiveFarmRepath(m.pos,nav.target(),(float)m.width(),(float)m.height());
+        if(path==null)return null;
+        var current=world.nativePassiveFarmFollowFence(m.pos);
+        if(current==null||!current.farmNeutral())return null;
+        nav.recomputed(path,time);return current;
+    }
     /** A small cohort of already admitted ordinary farm bodies
      * may retain each private source stream in the existing tick-list
      * order. This proves only one current same-column, same-height
@@ -3353,6 +3437,7 @@ final class LiveResidentMobs {
             }
             // The actual airborne selected target normalization has been
             // checked by searchDryStroll; canUpdatePath is false in dry flight.
+            if(nav.waiting()){fence=passiveFarmDelay(m,nav,fence,gameTime);if(fence==null)return false;}
             var waypoint=nav.tick(m.pos,(float)m.width(),m.ground,gameTime);
             if(waypoint!=null){
                 Double y=world.nativeGroundFollowY(waypoint,(float)m.height());
@@ -3534,6 +3619,10 @@ final class LiveResidentMobs {
             // GroundPathNavigation cannot create a dry airborne route.
             // Its target normalization was actually observed by the shared
             // ten-choice selector; the retained path stays absent.
+            if(nav.waiting()){
+                if(!noPlayers)return false;
+                fence=passiveFarmDelay(m,nav,fence,gameTime);if(fence==null)return false;
+            }
             var waypoint=nav.tick(m.pos,(float)m.width(),m.ground,gameTime);
             if(waypoint!=null){
                 Double y=world.nativeGroundFollowY(waypoint,(float)m.height());

@@ -101,6 +101,10 @@ public final class TicketedStockLevel implements AutoCloseable {
         check();return !closing&&residentReadWhole&&chunks.permitsOrdinaryResidentReads()
                 &&residentReads.allFullAfter(prefix,key->chunks.readyOrder(ChunkPos.unpack(key)),wanted);
     }
+    boolean nativeResidentNowAfter(NativeResidentChunkReads.Plan prefix,long target){
+        check();return !closing&&residentReadWhole&&chunks.permitsOrdinaryResidentReads()
+                &&residentReads.canNowAfter(prefix,key->chunks.readyOrder(ChunkPos.unpack(key)),target);
+    }
     List<Long> residentReadSlots(){check();return residentReads.readSlots();}
     List<NativeResidentChunkReads.Slot> residentReadStatusSlots(){check();return residentReads.statusSlots();}
     List<NativeResidentChunkReads.HeldSlot> residentReadHeldSlots(){check();return residentReads.heldSlots();}
