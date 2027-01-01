@@ -53,6 +53,7 @@ public final class ClimateRouter {
         private StockBulkRoot.Scratch bulkScratch;
         private StockFiveGrid.BoundMemo earlyBoundMemo;
         private DensityBlended.VolumeLoan earlyBlended;
+        private StockCaveDensity.VolumeScratch caveVolumeScratch;
         private BlendAccess blendAccess;
         private int epoch;
         private final StockFindTop.Source findTopNodes=this::call;
@@ -546,10 +547,47 @@ public final class ClimateRouter {
             context.earlyBlended=DensityBlended.nativeVolumeEnabled()&&blendedNoises[156]!=null
                     ?blendedNoises[156].new VolumeLoan(whole):null;
             if(context.earlyBoundMemo==null)context.earlyBoundMemo=new StockFiveGrid.BoundMemo();
-            return StockFiveGrid.earlyFill(fiveGrid,bx,low,bz,height,context::asVolume,out,rows,aq,context.earlyBoundMemo);
+            StockFiveGrid.MainVolume mainVolume=StockCaveDensity.nativeVolumeEnabled()&&stockCaves!=null
+                    ?(node,v,values,present)->remainingCaveMain(context,node,v,values,present):null;
+            return StockFiveGrid.earlyFill(fiveGrid,bx,low,bz,height,context::asVolume,out,rows,aq,context.earlyBoundMemo,mainVolume);
         }finally{
             context.corners=previous;context.bulk=previousBox;context.axes=previousAxes;context.fiveGridCorners=previousFiveGrid;
             context.earlyBlended=previousBlended;
+        }
+    }
+
+    /** Stock main nodes are root-authenticated by the exact table digest
+     * and existing five-grid/early-proof guard. This is the native
+     * Choice/Select volume, followed by the original two Y-only Lerp
+     * slides, neutral beard input and constant multiplication. */
+    private void remainingCaveMain(Context c,int node,TerrainNoise.Volume v,float[] values,boolean[] present){
+        int terrain=switch(node){case 276->157;case 488->474;case 557->543;default->-1;};
+        if(terrain<0||c.router!=this||!c.fiveGridCorners||c.bulk!=null||c.blendAccess!=null
+                ||!data.stockTerrain||legacy||v.width()!=5||v.depth()!=5||v.height()>49
+                ||v.stepX()!=4||v.stepY()!=8||v.stepZ()!=4||values.length!=v.size()||present.length!=v.size())return;
+        if(c.caveVolumeScratch==null)c.caveVolumeScratch=new StockCaveDensity.VolumeScratch();
+        var s=c.caveVolumeScratch;int ny=v.height(),topNode=node==276?97:439;
+        float bottomConstant=node==276?.4f:.1171875f,topConstant=-.078125f;
+        for(int y=0;y<ny;y++){
+            int by=v.y()+y*v.stepY();
+            s.bottomAlpha[y]=c.asVolume(96,v.x(),by,v.z());
+            s.topAlpha[y]=c.asVolume(topNode,v.x(),by,v.z());
+        }
+        int i=0;
+        for(int x=0;x<5;x++)for(int z=0;z<5;z++)for(int y=0;y<ny;y++,i++){
+            boolean live=!present[i]&&s.bottomAlpha[y]!=0f&&s.topAlpha[y]!=0f;
+            s.active[i]=(byte)(live?1:0);
+            if(live)s.terrain[i]=c.asVolume(terrain,v.x()+x*4,v.y()+y*8,v.z()+z*4);
+        }
+        stockCaves.fill(v,s.terrain,s.active,s.output,(x,y,z)->c.asVolume(243,x,y,z),s);
+        for(i=0;i<v.size();i++)if(!present[i]){
+            int y=i%ny;float bottom=s.bottomAlpha[y],top=s.topAlpha[y],vMain;
+            if(bottom==0f)vMain=bottomConstant;
+            else{
+                float a=top==0f?topConstant:top==1f?s.output[i]:topConstant+top*(s.output[i]-topConstant);
+                vMain=bottom==1f?a:bottomConstant+bottom*(a-bottomConstant);
+            }
+            values[i]=vMain==0f?0f:vMain*.64f;present[i]=true;
         }
     }
 

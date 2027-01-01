@@ -12,6 +12,7 @@ import static calcite.world.ClimateRouter.list;
 final class StockFiveGrid {
     record Plan(int root,int main,int trigger,int gap,int a,int b,float min,float max,float inside,float gain) {}
     @FunctionalInterface interface Corner { float sample(int node,int x,int y,int z); }
+    @FunctionalInterface interface MainVolume { void fill(int node,TerrainNoise.Volume v,float[] values,boolean[] present); }
     private StockFiveGrid() {}
 
     static Plan plan(List<?> nodes,int root) {
@@ -173,7 +174,7 @@ final class StockFiveGrid {
     /** Native prove over the authenticated stock DAG. The first filled
      * tile retains its actually-used grids. Missing noodle grids are
      * unbounded for the proof; they remain lazy for the exact fallback. */
-    static EarlyStats earlyFill(Plan plan,int bx,int by,int bz,int height,Corner source,float[][] out,int[] rows,TerrainAquifer aq,BoundMemo memo){
+    static EarlyStats earlyFill(Plan plan,int bx,int by,int bz,int height,Corner source,float[][] out,int[] rows,TerrainAquifer aq,BoundMemo memo,MainVolume mainVolume){
         var main=new Lattice(bx,by,bz,height,plan.main(),source);
         var trigger=new Lattice(bx,by,bz,height,plan.trigger(),source);
         var gap=new Lattice(bx,by,bz,height,plan.gap(),source);
@@ -184,6 +185,9 @@ final class StockFiveGrid {
         // The first tile is filled without density bounds, as native.
         fillTile(plan,main,trigger,gap,a,b,0,0,height,out,rows);
         boolean noodleKept=gap.hasSamples()&&a.hasSamples()&&b.hasSamples();
+        // The native proof visits every remaining main corner; preserve
+        // the original first tile and only prepare not-yet-read lanes.
+        if(mainVolume!=null)mainVolume.fill(plan.main(),new TerrainNoise.Volume(5,main.planes,5,bx,by,bz,4,8,4),main.values,main.present);
         // Native FastMemo first evaluates primitive vectors over the
         // remaining boxes. All used slots in the active prefix are
         // overwritten; no earlier chunk result survives in a proof.
