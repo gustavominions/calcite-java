@@ -168,6 +168,16 @@ public final class PlayerProgressFiles {
         }
         public void verify()throws IOException{verifyWritable(target,before);}
         public byte[] changedBytes(){return changed?bytes.clone():null;}
+        /** Only the owner-supplied plan for this exact typed file may be
+         * included in an ordinary complete player family. */
+        public boolean targetIs(Path expected){return target.equals(expected.toAbsolutePath().normalize());}
+        /** Exact physical readback after the actual durable publication,
+         * including an unchanged progress document. No new write or read
+         * of another player's records. */
+        public void verifyPublished()throws IOException{
+            if(!used||!Arrays.equals(readJson(target).map(Document::bytes).orElse(null),bytes))
+                throw new IOException("player progress physical receipt differs");
+        }
         public void publish(BeforePublish witness)throws IOException{
             if(used)throw new IOException("progress plan already used");
             used=true;

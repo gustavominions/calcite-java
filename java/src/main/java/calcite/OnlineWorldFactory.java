@@ -918,9 +918,10 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                     drainStockCheckpoint(); // no overlapping metadata bases
                     if(deferredSequences&&ordinaryPeriodicQueues&&world.ordinaryMixedMetadataIdle()){
                         var entityCuts=world.captureOrdinaryMixedEntities();
-                        if(entityCuts!=null&&save.checkpointOrdinaryLevelAndAncillary(clockSave,world.gameTime(),world.clocks(),
+                        var terrainCuts=entityCuts==null?null:world.captureOrdinaryMixedTerrain();
+                        if(entityCuts!=null&&terrainCuts!=null&&save.checkpointOrdinaryLevelAndAncillary(clockSave,world.gameTime(),world.clocks(),
                                 Instant.now().toEpochMilli(),world.difficulty().orElseThrow().difficulty(),weather.snapshot(),
-                                save.borderSettings(),scheduleSave,sequenceSave,stopwatchSave,nowNanos,entityCuts))return;
+                                save.borderSettings(),scheduleSave,sequenceSave,stopwatchSave,nowNanos,entityCuts,terrainCuts))return;
                     }
                     world.checkpointOrdinaryWanderingTrader();
                     boolean savedDataHanded=deferredEntities&&!deferredSequences&&!world.hasOrdinaryEntityCheckpointWork()

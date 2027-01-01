@@ -3059,16 +3059,15 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
 
         /** All unselected periodic owners must be demonstrably idle at the
          * same peer-free owner tick. Fixed data and ordinary POI repairs
-         * are selected by the saved-data owner; terrain/entity work retains
-         * its independent physical checkpoint route. */
+         * are selected by the saved-data owner; terrain and entity work
+         * must lend their exact complete admitted live captures. */
         public boolean ordinaryMixedMetadataIdle()throws IOException{
             check();
             if(!emptyPregenRoster()||!managed.isEmpty()||pregen!=null&&pregen.pending()||
                     queuedEntityWorld!=null||!queuedTerrainWorlds.isEmpty()||
                     !save.ordinaryMixedMapsIdle())return false;
             for(var world:dimensions.values())
-                if(world.portalSave!=null&&world.portalSave.pending(world.level.portalTicketTimers())||
-                        world.simulation.periodicTerrainWork(timeline.gameTime))return false;
+                if(world.portalSave!=null&&world.portalSave.pending(world.level.portalTicketTimers()))return false;
             return true;
         }
 
@@ -3140,6 +3139,76 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             check();
             for(var world:dimensions.values())world.flushItems();
         }
+        public static final class MixedTerrainSelection{
+            private final MultiDimension owner;
+            private final long time;
+            private final Map<TicketedStockWorld,TicketedStockChunks.PeriodicTerrain> staged;
+            private boolean activated;
+            private MixedTerrainSelection(MultiDimension owner,long time,Map<TicketedStockWorld,TicketedStockChunks.PeriodicTerrain> staged){
+                this.owner=owner;this.time=time;this.staged=new LinkedHashMap<>(staged);
+            }
+            public List<TicketedStockChunks.Storage.PeriodicReceipt> receipts(){
+                return staged.values().stream().map(TicketedStockChunks.PeriodicTerrain::receipt).toList();
+            }
+            public boolean current(SavedWorldStart save){
+                owner.check();
+                if(activated||owner.save!=save||owner.timeline.gameTime!=time||!owner.emptyPregenRoster()||
+                        !owner.managed.isEmpty()||owner.pregen!=null&&owner.pregen.pending()||
+                        !owner.queuedTerrainWorlds.isEmpty())return false;
+                try{
+                    for(var world:owner.dimensions.values()){
+                        if(world.portalSave!=null&&world.portalSave.pending(world.level.portalTicketTimers()))return false;
+                        var cut=staged.get(world);
+                        if(cut==null){if(world.simulation.periodicTerrainWork(time))return false;}
+                        else if(!world.level.mixedTerrainCurrent(cut))return false;
+                    }
+                    return true;
+                }catch(IOException changed){return false;}
+            }
+            public boolean activate(SavedWorldStart save){
+                if(!current(save))return false;
+                var prior=new ArrayList<TicketedStockWorld>();
+                try{
+                    for(var entry:staged.entrySet()){
+                        entry.getKey().level.activatePeriodicTerrain(entry.getValue());prior.add(entry.getKey());
+                    }
+                    activated=true;return true;
+                }catch(RuntimeException|Error refused){
+                    for(var world:prior)world.level.discardPeriodicTerrain(staged.get(world));
+                    throw refused;
+                }
+            }
+            public void discard(){
+                if(!activated)return;
+                for(var entry:staged.entrySet())entry.getKey().level.discardPeriodicTerrain(entry.getValue());
+                activated=false;
+            }
+            public void collect()throws IOException{
+                if(!activated)throw new IOException("mixed terrain holder selection not activated");
+                Throwable failure=null;
+                for(var world:staged.keySet()){
+                    try{if(!world.level.collectPeriodicTerrain(true))throw new IOException("mixed terrain physical receipt not ready");}
+                    catch(IOException|RuntimeException|Error next){if(failure==null)failure=next;else if(failure!=next)failure.addSuppressed(next);}
+                }
+                activated=false;
+                if(failure instanceof IOException e)throw e;if(failure instanceof RuntimeException e)throw e;if(failure instanceof Error e)throw e;
+            }
+        }
+        public MixedTerrainSelection captureOrdinaryMixedTerrain()throws IOException{
+            check();
+            var staged=new LinkedHashMap<TicketedStockWorld,TicketedStockChunks.PeriodicTerrain>();
+            int rows=TicketedStockChunks.Storage.PERIODIC_ROW_LIMIT;long bytes=TicketedStockChunks.Storage.PERIODIC_HELD_LIMIT;
+            for(var dimension:List.of("minecraft:overworld","minecraft:the_end","minecraft:the_nether")){
+                var world=dimensions.get(dimension);if(world==null||!world.simulation.periodicTerrainWork(timeline.gameTime))continue;
+                var cut=world.simulation.stageMixedTerrain(timeline.gameTime,rows,bytes).orElse(null);
+                if(cut==null)return null;
+                rows-=cut.receipt().rowCount();bytes-=cut.receipt().heldBytes();staged.put(world,cut);
+            }
+            for(var world:dimensions.values())if(!List.of("minecraft:overworld","minecraft:the_end","minecraft:the_nether").contains(world.spec.dimension())&&
+                    world.simulation.periodicTerrainWork(timeline.gameTime))return null;
+            return new MixedTerrainSelection(this,timeline.gameTime,staged);
+        }
+
         private List<TicketedStockWorld> queuedTerrainWorlds=List.of();
         public boolean beginOrdinaryTerrainCheckpoint(java.util.concurrent.ExecutorService lane)throws IOException{
             check();

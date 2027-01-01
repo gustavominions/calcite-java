@@ -951,6 +951,11 @@ public final class TicketedStockLevel implements AutoCloseable {
             int remainingRows,long remainingBytes,java.util.function.Consumer<calcite.game.BlockPos.ChunkPos> accepted)throws IOException{
         check();return chunks.stagePeriodicTerrain(snapshots,time,codec,remainingRows,remainingBytes,at->{locateEpoch++;locatedStarts.remove(at);},accepted);
     }
+    java.util.Optional<TicketedStockChunks.PeriodicTerrain> stageMixedTerrain(List<TicketedStockSimulation.QueueSnapshot> snapshots,long time,SavedChunkTicks codec,
+            int remainingRows,long remainingBytes,java.util.function.Consumer<calcite.game.BlockPos.ChunkPos> accepted)throws IOException{
+        check();return chunks.stagePeriodicTerrain(snapshots,time,codec,remainingRows,remainingBytes,at->{locateEpoch++;locatedStarts.remove(at);},accepted,true);
+    }
+    boolean mixedTerrainCurrent(TicketedStockChunks.PeriodicTerrain cut){check();return chunks.mixedTerrainCurrent(cut);}
     void activatePeriodicTerrain(TicketedStockChunks.PeriodicTerrain cut){check();chunks.activatePeriodicTerrain(cut);}
     void discardPeriodicTerrain(TicketedStockChunks.PeriodicTerrain cut){check();chunks.discardPeriodicTerrain(cut);}
     boolean hasPeriodicTerrain(){check();return chunks.hasPeriodicTerrain();}

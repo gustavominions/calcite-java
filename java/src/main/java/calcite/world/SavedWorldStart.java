@@ -737,7 +737,7 @@ public final class SavedWorldStart implements AutoCloseable {
         active();requireKnownSave();
         if(rescue==null)return false;
         if(ordinarySavedDataPending()!=null)return false;
-        if((stockClockSave!=null&&stockClockSave.inFlight!=null)||!stagedStockRegions.isEmpty()||!awaitingStockRegionResults.isEmpty())return false;
+        if((stockClockSave!=null&&stockClockSave.inFlight!=null)||stockMixedTerrain!=null||!stagedStockRegions.isEmpty()||!awaitingStockRegionResults.isEmpty())return false;
         synchronized(playerSessions){
             if(!playerSessions.isEmpty()||!pendingPlayerSaves.isEmpty()||!failedPlayerSessions.isEmpty()||!failedPlayerMigrations.isEmpty())return false;
         }
@@ -2976,6 +2976,7 @@ requireKnownSave();
     private StockSavedDataCheckpoint stockSavedDataCheckpoint;
     private volatile StockPoiCheckpoint stockPoiCheckpoint;
     private volatile StockTerrainCheckpoint stockTerrainCheckpoint;
+    private volatile MixedTerrainCut stockMixedTerrain;
     private Runnable stockTerrainCheckpointEncodeWitness;
     synchronized void observeStockTerrainCheckpointEncoding(Runnable witness)throws IOException{
         active();if(stockTerrainCheckpoint!=null||stockTerrainCheckpointEncodeWitness!=null)
@@ -3304,9 +3305,24 @@ requireKnownSave();
     }
 
     private boolean canStageStockTerrain(){
-        return stockTerrainCheckpoint==null&&stockSavedDataCheckpoint==null&&stockEntityCheckpoint==null&&
+        return stockTerrainCheckpoint==null&&stockMixedTerrain==null&&stockSavedDataCheckpoint==null&&stockEntityCheckpoint==null&&
                 stockPoiCheckpoint==null&&canQueueStockEntityCheckpoint()&&stockRegionInbox.diagnostic().total()==0&&
                 ordinaryTerrainSidecarsIdle();
+    }
+
+    private boolean canStageStockMixedTerrain(){
+        synchronized(playerSessions){
+            return rescue!=null&&coalesceOrdinaryRegionSync&&(firstLevel==null||firstLevel.ready)&&
+                    !lock.isShared()&&!editableContinuity&&ticketedBootstrap&&managedRuntime==null&&managedPlayerSource==null&&
+                    managedProviderQueue==null&&!declaredRegistryPresent&&declaredBlockStorage==null&&voidFrontier==null&&
+                    bootConstruction==null&&!bootConstructionFailed&&level.initialized()&&stockClockSave!=null&&stockClockSave.inFlight==null&&
+                    stockTerrainCheckpoint==null&&stockMixedTerrain==null&&stockSavedDataCheckpoint==null&&stockEntityCheckpoint==null&&stockPoiCheckpoint==null&&
+                    stagedStockRegions.isEmpty()&&awaitingStockRegionResults.isEmpty()&&stockRegionInbox.diagnostic().total()==0&&
+                    uncertainSave==null&&ordinarySavedDataPending()==null&&ordinaryMixedMapsIdle()&&
+                    dataPacks.enabled().equals(List.of("vanilla"))&&!dataPacks.hasWorldChanges()&&
+                    playerSessions.isEmpty()&&pendingPlayerSaves.isEmpty()&&pendingReconnects.isEmpty()&&
+                    failedPlayerSessions.isEmpty()&&failedPlayerMigrations.isEmpty();
+        }
     }
 
     /** An immutable existing local dimension cut. Staging is not permission
@@ -3318,17 +3334,25 @@ requireKnownSave();
         private final long heldBytes;
         private final StockTerrainPeriodicCut.Lease lease;
         private final Consumer<Set<TicketedStockChunks.Storage.SaveRequest>> transferSources;
+        private final boolean namedMixed;
         private StockTerrainCheckpoint checkpoint;
+        private MixedTerrainCut mixedOwner;
+        private boolean mixedAwaited;
         private TicketedStockChunks.Storage.PeriodicResult result;
         private boolean finished;
         private StockTerrainStage(StockTerrainPeriodicCut.Source source,long heldBytes,StockTerrainPeriodicCut.Lease lease,
-                Consumer<Set<TicketedStockChunks.Storage.SaveRequest>> transferSources){
-            this.source=source;this.heldBytes=heldBytes;this.lease=lease;this.transferSources=transferSources;
+                Consumer<Set<TicketedStockChunks.Storage.SaveRequest>> transferSources,boolean namedMixed){
+            this.source=source;this.heldBytes=heldBytes;this.lease=lease;this.transferSources=transferSources;this.namedMixed=namedMixed;
         }
         @Override public int rowCount(){return source.rows().size();}
         @Override public long heldBytes(){return heldBytes;}
-        @Override public boolean done(){return checkpoint!=null&&checkpoint.task.isDone();}
+        @Override public boolean done(){return namedMixed?result!=null:checkpoint!=null&&checkpoint.task.isDone();}
         @Override public TicketedStockChunks.Storage.PeriodicResult await()throws IOException{
+            if(namedMixed){
+                if(Thread.currentThread()!=owner||mixedOwner==null||result==null||mixedAwaited||finished)
+                    throw new IOException("mixed terrain physical result not ready");
+                mixedAwaited=true;return result;
+            }
             if(Thread.currentThread()!=owner||Thread.holdsLock(SavedWorldStart.this))
                 throw new IOException("foreign periodic terrain collector");
             synchronized(SavedWorldStart.this){
@@ -3344,6 +3368,12 @@ requireKnownSave();
         @Override public void finish(boolean liveAccepted)throws IOException{
             if(Thread.currentThread()!=owner)throw new IOException("foreign periodic terrain owner");
             synchronized(SavedWorldStart.this){
+                if(namedMixed){
+                    if(mixedOwner==null||!mixedAwaited||result==null||finished)throw new IOException("mixed terrain receipt not definitive");
+                    if(!liveAccepted&&!result.accepted().isEmpty())throw new IOException("mixed terrain lost physically accepted holder");
+                    if(liveAccepted)transferSources.accept(result.accepted());
+                    finished=true;return;
+                }
                 if(checkpoint==null||stockTerrainCheckpoint!=checkpoint||result==null||finished||!checkpoint.task.isDone())
                     throw new IOException("periodic terrain result not definitive");
                 checkpoint.finish(this,liveAccepted);
@@ -3414,7 +3444,7 @@ requireKnownSave();
         if(lane==null||receipts.isEmpty()||receipts.size()>3||!canStageStockTerrain())return false;
         var stages=new LinkedHashMap<String,StockTerrainStage>();int rows=0;long held=0;
         for(var receipt:receipts){
-            if(!(receipt instanceof StockTerrainStage stage)||stage.world!=this||stage.owner!=Thread.currentThread()||
+            if(!(receipt instanceof StockTerrainStage stage)||stage.namedMixed||stage.world!=this||stage.owner!=Thread.currentThread()||
                     stage.checkpoint!=null||stage.finished||stage.result!=null||stages.putIfAbsent(stage.source.dimension(),stage)!=null||
                     (rows+=stage.rowCount())>TicketedStockChunks.Storage.PERIODIC_ROW_LIMIT||
                     (held+=stage.heldBytes())>TicketedStockChunks.Storage.PERIODIC_HELD_LIMIT)return false;
@@ -3441,6 +3471,12 @@ requireKnownSave();
     private void awaitTerrainScope(StockRegionInbox.ReadScope scope)throws IOException{
         var receipt=stockTerrainCheckpoint;
         if(receipt!=null){receipt.cut.awaitScope(scope);requireHealthySave();}
+        var mixed=stockMixedTerrain;
+        if(mixed!=null&&mixed.cut!=null){
+            if(mixed.owner==Thread.currentThread()&&mixed.cut.pendingScope(scope))
+                throw new IOException("mixed terrain region still held by synchronous owner");
+            mixed.cut.awaitScope(scope);requireHealthySave();
+        }
     }
     private void awaitTerrainRegion(String dimension,ChunkPos pos)throws IOException{
         awaitTerrainScope(new StockRegionInbox.Region(dimension,pos.regionX(),pos.regionZ()));
@@ -3448,6 +3484,12 @@ requireKnownSave();
     private void awaitTerrainAll()throws IOException{
         var receipt=stockTerrainCheckpoint;
         if(receipt!=null){receipt.cut.awaitAll();requireHealthySave();}
+        var mixed=stockMixedTerrain;
+        if(mixed!=null&&mixed.cut!=null){
+            if(mixed.owner==Thread.currentThread()&&mixed.cut.pendingAll())
+                throw new IOException("mixed terrain still held by synchronous owner");
+            mixed.cut.awaitAll();requireHealthySave();
+        }
     }
 
     /** Native POI-only ordinary periodic owner: no competing earlier
@@ -5033,24 +5075,32 @@ requireKnownSave();
 
             @Override public Optional<TicketedStockChunks.Storage.PeriodicReceipt> stagePeriodicTerrain(
                     List<TicketedStockChunks.Storage.PeriodicSave> requests,int remainingRows,long remainingBytes)throws IOException{
+                return stagePeriodicTerrain(requests,remainingRows,remainingBytes,false);
+            }
+            @Override public Optional<TicketedStockChunks.Storage.PeriodicReceipt> stageMixedTerrain(
+                    List<TicketedStockChunks.Storage.PeriodicSave> requests,int remainingRows,long remainingBytes)throws IOException{
+                return stagePeriodicTerrain(requests,remainingRows,remainingBytes,true);
+            }
+            private Optional<TicketedStockChunks.Storage.PeriodicReceipt> stagePeriodicTerrain(
+                    List<TicketedStockChunks.Storage.PeriodicSave> requests,int remainingRows,long remainingBytes,boolean mixed)throws IOException{
                 if(Thread.holdsLock(SavedWorldStart.this))return Optional.empty();
                 synchronized(SavedWorldStart.this){
                     check();
                     if(requests.isEmpty()||requests.size()>remainingRows||
                             remainingRows>TicketedStockChunks.Storage.PERIODIC_ROW_LIMIT||remainingBytes<=0||
                             remainingBytes>TicketedStockChunks.Storage.PERIODIC_HELD_LIMIT||
-                            !canStageStockTerrain()||!groupsPeriodicQueueRegion())
+                            !(mixed?canStageStockMixedTerrain():canStageStockTerrain())||!groupsPeriodicQueueRegion())
                         return Optional.empty();
                     var rows=new ArrayList<StockTerrainPeriodicCut.Row>();long held=0;
                     for(var item:requests){
                         var request=item.request();
-                        if(!request.permit().get()||!request.position().equals(request.expected().position())||
+                        if(mixed&&!item.queues()||!request.permit().get()||!request.position().equals(request.expected().position())||
                                 !request.position().equals(request.updated().position())||!plainOrdinary(request,item.queues())||
                                 !item.queues()&&!OrdinaryTerrainBeforeImage.clockOnly(request.expected(),request.updated()))
                             return Optional.empty();
                         byte[] before=request.expected().bytes(),after=request.updated().bytes();
                         var row=new StockTerrainPeriodicCut.Row(request,before,after);
-                        long reserved=StockTerrainPeriodicCut.reserve(row);
+                        long reserved=mixed?StockTerrainPeriodicCut.reserveMixed(row):StockTerrainPeriodicCut.reserve(row);
                         if(reserved<0||(held+=reserved)>remainingBytes)return Optional.empty();
                         var verified=ChunkNbtDocument.read(after);
                         feed.fromDocument(verified);ticks.read(request.position(),verified.tag());
@@ -5065,7 +5115,7 @@ requireKnownSave();
                             var request=row.request();var listed=readForPoi.remove(request.expected());
                             if(listed!=null)readForPoi.put(request.updated(),listed);
                         }
-                    });
+                    },mixed);
                     return Optional.of(stage);
                 }
             }
@@ -6492,6 +6542,79 @@ requireKnownSave();
         }finally{if(!retained)cut.close();}
     }
 
+    private final class MixedTerrainCut implements AutoCloseable{
+        final calcite.runtime.TicketedStockWorld.MultiDimension.MixedTerrainSelection selection;
+        final Map<String,StockTerrainStage> stages;
+        final StockTerrainPeriodicCut cut;
+        final StockTerrainPeriodicCut.PreparedMixed prepared;
+        final int timestamp;
+        final Thread owner=Thread.currentThread();
+        boolean begun,finished;
+        MixedTerrainCut(calcite.runtime.TicketedStockWorld.MultiDimension.MixedTerrainSelection selection,
+                Map<String,StockTerrainStage> stages,StockTerrainPeriodicCut cut,StockTerrainPeriodicCut.PreparedMixed prepared,int timestamp){
+            this.selection=selection;this.stages=stages;this.cut=cut;this.prepared=prepared;this.timestamp=timestamp;
+        }
+        List<StockTerrainPeriodicCut.MixedReady> ready(){return prepared==null?List.of():prepared.ready();}
+        boolean begin(){
+            if(stockMixedTerrain!=null||!selection.activate(SavedWorldStart.this))return false;
+            for(var stage:stages.values())stage.mixedOwner=this;
+            if(cut!=null)stockMixedTerrain=this;
+            begun=true;return true;
+        }
+        void publish(List<StockWorldRescue.OrdinarySpatialReceipt> receipts)throws IOException{
+            if(!begun||finished)throw new IOException("mixed terrain owner not activated");
+            Throwable failure=null;
+            try{if(prepared!=null)prepared.publish(receipts,timestamp,stockTerrainCheckpointWriteWitness,
+                    SavedWorldStart.this::witnessOrdinaryRegionFence,
+                    lost->uncertainSave=new SaveWriteUncertain(SaveWriteUncertain.Part.TERRAIN,lost));}
+            catch(IOException|RuntimeException|Error changed){failure=changed;}
+            Set<TicketedStockChunks.Storage.SaveRequest> accepted=cut==null?Set.of():cut.accepted();
+            for(var stage:stages.values()){
+                var local=new LinkedHashSet<TicketedStockChunks.Storage.SaveRequest>();
+                for(var row:stage.source.rows())if(accepted.contains(row.request()))local.add(row.request());
+                stage.result=new TicketedStockChunks.Storage.PeriodicResult(Set.copyOf(local),failure);
+            }
+            try{selection.collect();}
+            catch(IOException|RuntimeException|Error lost){if(failure==null)failure=lost;else if(failure!=lost)failure.addSuppressed(lost);}
+            finally{finished=true;if(stockMixedTerrain==this)stockMixedTerrain=null;}
+            if(failure instanceof IOException e)throw e;if(failure instanceof RuntimeException e)throw e;if(failure instanceof Error e)throw e;
+        }
+        void refuse(){
+            if(begun&&!finished){
+                try{selection.discard();for(var stage:stages.values())stage.mixedOwner=null;}
+                finally{if(cut!=null)cut.releaseAll();if(stockMixedTerrain==this)stockMixedTerrain=null;finished=true;}
+            }
+        }
+        @Override public void close()throws IOException{if(prepared!=null)prepared.close();}
+    }
+    private MixedTerrainCut captureMixedTerrain(calcite.runtime.TicketedStockWorld.MultiDimension.MixedTerrainSelection selection)throws IOException{
+        if(selection==null||!selection.current(this))return null;
+        var receipts=selection.receipts();var stages=new LinkedHashMap<String,StockTerrainStage>();
+        if(receipts.isEmpty())return new MixedTerrainCut(selection,stages,null,null,0);
+        if(receipts.size()>3||!canStageStockMixedTerrain())return null;
+        int rows=0;long bytes=0;
+        for(var receipt:receipts){
+            if(!(receipt instanceof StockTerrainStage stage)||!stage.namedMixed||stage.world!=this||
+                    stage.owner!=Thread.currentThread()||stage.mixedOwner!=null||stage.result!=null||stage.finished||
+                    stages.putIfAbsent(stage.source.dimension(),stage)!=null||
+                    (rows+=stage.rowCount())>TicketedStockChunks.Storage.PERIODIC_ROW_LIMIT||
+                    (bytes+=stage.heldBytes())>TicketedStockChunks.Storage.PERIODIC_HELD_LIMIT)return null;
+            try{stage.lease.verify();}catch(IOException stale){return null;}
+        }
+        var cut=StockTerrainPeriodicCut.capture(root,stages.values().stream().map(stage->stage.source).toList());
+        if(cut==null)return null;
+        long timestamp=Clock.systemUTC().instant().getEpochSecond();
+        if(timestamp<0||timestamp>0xffff_ffffL)throw new IOException("invalid mixed terrain timestamp");
+        final StockTerrainPeriodicCut.PreparedMixed prepared;
+        try{prepared=cut.prepareMixed(rescue,capturedRescueTick(),rescue.captureTerrainGeneration(),dimension->{
+            var stage=stages.get(dimension);
+            if(stage==null)throw new IOException("foreign mixed terrain dimension");
+            stage.lease.verify();
+        },stockTerrainCheckpointEncodeWitness);}
+        catch(IOException refused){return null;}
+        return prepared==null?null:new MixedTerrainCut(selection,stages,cut,prepared,(int)timestamp);
+    }
+
     /** A synchronous tick-owner handoff: only the named ordinary peer-free
      * stock level plus the complete current set of selected ancillary rows.
      * Other deferred families and unnamed metadata bases keep the old path. */
@@ -6499,15 +6622,16 @@ requireKnownSave();
             WorldClockBanks clocks,long lastPlayed,PlayJoinPackets.Difficulty difficulty,SavedWorldWeather.Banks weather,
             Map<String,PreparedWorldBorder.Settings> borders,StockFunctionSchedule schedule,
             StockRandomSequenceSave sequences,StockStopwatchSave watches,long now,
-            calcite.runtime.TicketedStockWorld.MultiDimension.MixedEntitySelection selectedEntities)throws IOException{
+            calcite.runtime.TicketedStockWorld.MultiDimension.MixedEntitySelection selectedEntities,
+            calcite.runtime.TicketedStockWorld.MultiDimension.MixedTerrainSelection selectedTerrain)throws IOException{
         if(clock!=stockClockSave||!ordinaryAncillaryReadyScope(schedule,sequences,watches)||!clock.levelRetryEnabled
                 ||!ordinaryMixedMapsIdle()||mixedPoiPublishing||stockRegionInbox.diagnostic().total()!=0||
                 !rescue.ordinaryOwedFamilies().isEmpty())return false;
         var pois=captureMixedPoi();if(pois==null)return false;
-        try(pois;var entities=captureMixedEntity(selectedEntities)){
-            if(entities==null)return false;
+        try(pois;var entities=captureMixedEntity(selectedEntities);var terrain=captureMixedTerrain(selectedTerrain)){
+            if(entities==null||terrain==null)return false;
             var fixed=captureFixedMixed();if(fixed==null)return false;
-            var ancillary=captureOrdinaryAncillaryReady(schedule,sequences,watches,fixed.rows.isEmpty()&&pois.cuts.isEmpty()&&entities.prepared.isEmpty()?2:0);
+            var ancillary=captureOrdinaryAncillaryReady(schedule,sequences,watches,fixed.rows.isEmpty()&&pois.cuts.isEmpty()&&entities.prepared.isEmpty()&&terrain.stages.isEmpty()?2:0);
             if(ancillary==null)return false;
             clock.requireStage(clocks,weather,borders,false);
             var metadata=clock.captureMetadata(gameTime,clocks,lastPlayed,difficulty,weather,borders,false);
@@ -6522,8 +6646,9 @@ requireKnownSave();
                 var receiptBox=new StockWorldRescue.OrdinaryMixedReceipts[1];
                 plan.seal(ignored->{
                     if(!pois.current())return; // original owner selection changed before append
-                    receiptBox[0]=rescue.ordinaryMixedImages(images,ready.rows,fixedStages,poiReady,entities.prepared,metadata.savedTick,()->{
+                    receiptBox[0]=rescue.ordinaryMixedImages(images,ready.rows,fixedStages,poiReady,terrain.ready(),entities.prepared,metadata.savedTick,()->{
                         if(!entities.begin())return false;
+                        if(!terrain.begin()){entities.refuse(null);return false;}
                         publication.part=SaveWriteUncertain.Part.WORLD_TIME;return true;
                     });
                 });
@@ -6540,6 +6665,11 @@ requireKnownSave();
                         var uncertain=new SaveWriteUncertain(SaveWriteUncertain.Part.POI,failure);
                         uncertainSave=uncertain;throw uncertain;
                     }
+                    try{publication.part=SaveWriteUncertain.Part.TERRAIN;terrain.publish(receiptBox[0].terrain());}
+                    catch(IOException|RuntimeException failure){
+                        var uncertain=new SaveWriteUncertain(SaveWriteUncertain.Part.TERRAIN,failure);
+                        uncertainSave=uncertain;throw uncertain;
+                    }
                     try{publication.part=SaveWriteUncertain.Part.ENTITIES;entities.publish(receiptBox[0].entities());}
                     catch(IOException|RuntimeException failure){
                         var uncertain=new SaveWriteUncertain(SaveWriteUncertain.Part.ENTITIES,failure);
@@ -6553,13 +6683,13 @@ requireKnownSave();
                 fixed.publish(publication,now);
                 return true;
             }catch(IOException|RuntimeException failure){
-                entities.refuse(publication.part==null?null:failure);
+                if(publication.part!=null&&uncertainSave==null)uncertainSave=new SaveWriteUncertain(publication.part,failure);
+                terrain.refuse();entities.refuse(publication.part==null?null:failure);
                 if(publication.part==null)throw failure;
-                if(uncertainSave!=null)throw uncertainSave;
-                var uncertain=new SaveWriteUncertain(publication.part,failure);uncertainSave=uncertain;throw uncertain;
+                throw uncertainSave;
             }catch(Error fatal){
-                entities.refuse(publication.part==null?null:fatal);
                 if(publication.part!=null&&uncertainSave==null)uncertainSave=new SaveWriteUncertain(publication.part,fatal);
+                terrain.refuse();entities.refuse(publication.part==null?null:fatal);
                 throw fatal;
             }
         }
@@ -8214,6 +8344,19 @@ requireKnownSave();
 
         private void publishCheckpoint(PlayerSaveFiles writer,CompoundTag snapshot,
                 PlayerProgressFiles.PreparedSnapshot stats,PlayerProgressFiles.PreparedSnapshot progress,long savedTick)throws IOException {
+            if(coupledGuestPrimary==null&&orbSection==null){
+                boolean[] begun={false};
+                try{
+                    var cut=OrdinaryPlayerSaveCut.capture(root,verified.profile().id(),writer,checkpointSource,snapshot,
+                            stats,progress,savedTick,rescue,false);
+                    checkpointSource=cut.publish(()->begun[0]=true).accept(cut);
+                }catch(IOException|RuntimeException failure){
+                    checkpointFailed=true;
+                    if(begun[0])synchronized(playerSessions){failedPlayerSessions.add(verified.profile().id());}
+                    throw failure;
+                }
+                return;
+            }
             var ready=PlayerSaveFiles.prepareCheckpoint(checkpointSource,snapshot);
             if(coupledGuestPrimary!=null&&!java.util.Arrays.equals(coupledGuestPrimary,ready.bytes()))
                 throw new IOException("paired guest departure encoded player image changed");
@@ -9448,6 +9591,25 @@ requireKnownSave();
                 if(session!=null&&session.checkpointSource!=null){
                     if(terrain!=null||entities!=null)throw new IOException("resident checkpoint cannot replace coupled player data");
                     session.publishCheckpoint(new PlayerSaveFiles(directory("players/data",true),Clock.systemUTC()),data,stats,progress,savedTick);
+                    return;
+                }
+                if(session!=null&&!session.editing&&session.orbSection==null&&session.coupledGuestPrimary==null
+                        &&terrain==null&&entities==null){
+                    // A first ordinary terminal save uses the same exact
+                    // compressed primary/previous source CAS as a resident
+                    // checkpoint, while retaining its original unnamed root.
+                    var writer=new PlayerSaveFiles(directory("players/data",false),Clock.systemUTC());
+                    var captured=writer.captureCheckpoint(id);
+                    if(!before.equals(captured.current()))throw new IOException("player data changed after pose preparation");
+                    var cut=OrdinaryPlayerSaveCut.capture(root,id,writer,captured.source(),data,stats,progress,savedTick,rescue,true);
+                    boolean[] begun={false};
+                    try{
+                        session.checkpointSource=cut.publish(()->begun[0]=true).accept(cut);
+                    }catch(IOException|RuntimeException failure){
+                        if(!begun[0])throw failure;
+                        synchronized(playerSessions){failedPlayerSessions.add(id);}
+                        throw new IOException("player write may be partial; inspect this player's save before reconnecting",failure);
+                    }
                     return;
                 }
                 var ready=PlayerSaveFiles.prepare(id,data);

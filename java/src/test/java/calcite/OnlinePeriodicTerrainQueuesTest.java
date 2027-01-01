@@ -17,13 +17,13 @@ import jdk.jfr.consumer.RecordingFile;
 /** Actual periodic checkpoint of registered block/fluid tick containers.
  * Source order is the ordinary simulation roster, not a synthetic save list. */
 public final class OnlinePeriodicTerrainQueuesTest {
-    static final String DIM="minecraft:overworld";
-    static final List<ChunkPos> ROWS=List.of(new ChunkPos(0,0),new ChunkPos(1,0),new ChunkPos(2,0),new ChunkPos(3,0));
-    static final ChunkPos OTHER=new ChunkPos(4,0);
+    public static final String DIM="minecraft:overworld";
+    public static final List<ChunkPos> ROWS=List.of(new ChunkPos(0,0),new ChunkPos(1,0),new ChunkPos(2,0),new ChunkPos(3,0));
+    public static final ChunkPos OTHER=new ChunkPos(4,0);
     static void check(boolean yes,String why){if(!yes)throw new AssertionError(why);}
-    static Path region(Path w){return w.resolve("dimensions/minecraft/overworld/region");}
-    static byte[] raw(Path w,ChunkPos at)throws IOException{return OnlineFirstLevelSidecarReadTest.raw(region(w),at);}
-    static void fixture(Path root,Path assets)throws Exception{
+    public static Path region(Path w){return w.resolve("dimensions/minecraft/overworld/region");}
+    public static byte[] raw(Path w,ChunkPos at)throws IOException{return OnlineFirstLevelSidecarReadTest.raw(region(w),at);}
+    public static void fixture(Path root,Path assets)throws Exception{
         StockWorldInitializer.createFlat(root,assets,42);
         var folder=Files.createDirectories(region(root));
         for(int z=-3;z<=3;z++)for(int x=-3;x<=6;x++){
@@ -35,19 +35,19 @@ public final class OnlinePeriodicTerrainQueuesTest {
         Files.write(path,AnvilCompression.GZIP.compress(OnlineFirstLevelSidecarReadTest.encode(new CompoundTag(Map.of("DataVersion",
                 new IntTag(MinecraftProtocol.DATA_VERSION),"data",tickets)))));
     }
-    static TicketedStockSimulation simulation(PreparedCohortService.TicketedWorld owner)throws Exception{
+    public static TicketedStockSimulation simulation(PreparedCohortService.TicketedWorld owner)throws Exception{
         for(var field:owner.getClass().getDeclaredFields())if(field.getType()==TicketedStockWorld.MultiDimension.class){
             field.setAccessible(true);return ((TicketedStockWorld.MultiDimension)field.get(owner)).simulation(DIM);
         }
         throw new AssertionError("ordinary simulation owner not present");
     }
-    static Set<?> registered(TicketedStockSimulation simulation)throws Exception{
+    public static Set<?> registered(TicketedStockSimulation simulation)throws Exception{
         var f=TicketedStockSimulation.class.getDeclaredField("registered");f.setAccessible(true);return (Set<?>)f.get(simulation);
     }
-    static void step(PreparedCohortService.TicketedWorld owner)throws IOException{
+    public static void step(PreparedCohortService.TicketedWorld owner)throws IOException{
         owner.handedMillis(1000+owner.gameTime()*50);owner.settleBeforeGlobalPhase();owner.tick();
     }
-    static void proof(Path root,Path out,String phase)throws IOException{
+    public static void proof(Path root,Path out,String phase)throws IOException{
         if(out==null)return;var dir=Files.createDirectories(out.resolve(phase));
         for(var at:ROWS)Files.write(dir.resolve(at.x()+".nbt"),raw(root,at));
     }

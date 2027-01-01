@@ -1,0 +1,7 @@
+base 066c468; JDK21 wave38 classes; actual native source pinned 0a957126 (reference order; no new native executable claim).
+OrdinaryPlayerSaveCutTest: 3/1/3 exact ordered durable records at capture ticks 29/33/34; foreign progress target and world refused.
+Current primary/previous and progress exact before capture; stale actual backup refused without append; unchanged progress times preserved.
+Actual post-journal statistics drift refuses full receipt after primary publication; independent rewind and cold exact recovery of all 3 latest bodies.
+PlayerDisconnectFamilyTest: two child JVM full first/resident families, cold exact.
+CompletePlayerCheckpointTest: exact local reserved direct/queued held families and four cold files, preflight and close refusals.
+PlayerCheckpointFilesTest, ResidentPlayerCheckpointTest: exact source and rotation/cold/failed fences pass.

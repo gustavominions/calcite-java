@@ -267,6 +267,8 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
          * selected dimension stages before any physical work is submitted. */
         default Optional<PeriodicReceipt> stagePeriodicTerrain(List<PeriodicSave> requests,
                 int remainingRows,long remainingBytes)throws IOException{return Optional.empty();}
+        default Optional<PeriodicReceipt> stageMixedTerrain(List<PeriodicSave> requests,
+                int remainingRows,long remainingBytes)throws IOException{return Optional.empty();}
 
         default boolean groupsOrdinaryLightRegion(){return false;}
         default boolean groupsOrdinaryTerrainRegion(){return false;}
@@ -2687,6 +2689,11 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     Optional<PeriodicTerrain> stagePeriodicTerrain(List<TicketedStockSimulation.QueueSnapshot> snapshots,long time,SavedChunkTicks codec,
             int remainingRows,long remainingBytes,java.util.function.Consumer<ChunkPos> invalidate,
             java.util.function.Consumer<calcite.game.BlockPos.ChunkPos> accepted)throws IOException{
+        return stagePeriodicTerrain(snapshots,time,codec,remainingRows,remainingBytes,invalidate,accepted,false);
+    }
+    Optional<PeriodicTerrain> stagePeriodicTerrain(List<TicketedStockSimulation.QueueSnapshot> snapshots,long time,SavedChunkTicks codec,
+            int remainingRows,long remainingBytes,java.util.function.Consumer<ChunkPos> invalidate,
+            java.util.function.Consumer<calcite.game.BlockPos.ChunkPos> accepted,boolean mixed)throws IOException{
         check();
         if(remainingRows<=0||remainingBytes<=0||stockReadyTape!=null||pendingInhabited!=null||pendingTerrain!=null||!storage.groupsPeriodicQueueRegion()
                 ||!lightWrites.isEmpty()||!lightPublications.isEmpty()||!lighting.settledForPeriodicSave())return Optional.empty();
@@ -2710,9 +2717,17 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             captures.add(capture);requests.add(new Storage.PeriodicSave(capture.request,false));
         }
         if(captures.isEmpty())return Optional.empty();
-        var receipt=storage.stagePeriodicTerrain(List.copyOf(requests),remainingRows,remainingBytes).orElse(null);
+        var receipt=(mixed?storage.stageMixedTerrain(List.copyOf(requests),remainingRows,remainingBytes):
+                storage.stagePeriodicTerrain(List.copyOf(requests),remainingRows,remainingBytes)).orElse(null);
         if(receipt==null)return Optional.empty();
         return Optional.of(new PeriodicTerrain(List.copyOf(captures),queues,receipt,oldDirty,new LinkedHashSet<>(),invalidate,accepted));
+    }
+    boolean mixedTerrainCurrent(PeriodicTerrain cut){
+        check();
+        if(pendingTerrain!=null||pendingInhabited!=null||!inhabitedDirty.equals(cut.earlierDirty)||
+                !lightWrites.isEmpty()||!lightPublications.isEmpty()||!lighting.settledForPeriodicSave())return false;
+        try{for(var row:cut.captures)requirePeriodic(row);return true;}
+        catch(IOException changed){return false;}
     }
     void activatePeriodicTerrain(PeriodicTerrain cut){
         check();

@@ -30,6 +30,9 @@ final class StockTerrainPeriodicCut {
         if(row.before.length==0||row.after.length==0||packed>MAX_INLINE_PACKED)return -1;
         return row.before.length+(long)row.after.length+packed;
     }
+    static long reserveMixed(Row row){
+        long raw=reserve(row);return raw<0?raw:raw+packedReservation(row.after.length)+5;
+    }
     record Source(String dimension,Path directory,List<Row> rows){
         Source{rows=List.copyOf(rows);}
     }
@@ -122,6 +125,12 @@ final class StockTerrainPeriodicCut {
         for(var region:regions.values())if(scope.includes(region.key))awaitRegion(region);
     }
     void awaitAll(){for(var region:regions.values())awaitRegion(region);}
+    boolean pendingScope(StockRegionInbox.ReadScope scope){
+        for(var region:regions.values())if(scope.includes(region.key)&&!region.done.isDone())return true;
+        return false;
+    }
+    boolean pendingAll(){for(var region:regions.values())if(!region.done.isDone())return true;return false;}
+    void releaseAll(){for(var region:regions.values())region.done.complete(null);}
     private static void awaitRegion(Region region){
         boolean interrupted=false;
         try{
@@ -161,6 +170,105 @@ final class StockTerrainPeriodicCut {
         }
         return all;
     }
+    /** Named grouped queue owner. The same immutable periodic raw cut,
+     * bounded encoder, exact descriptor CAS, and accepted-request set
+     * are used. Only complete existing 2..32-row inline region runs can
+     * lend their preframed native journal bytes into the common append. */
+    static final class MixedReady implements StockWorldRescue.OrdinarySpatialReady{
+        private final PreparedMixed owner;private final EncodedRun run;
+        private final StockWorldRescue.OrdinarySpatialCapture source;
+        private MixedReady(PreparedMixed owner,EncodedRun run,StockWorldRescue.OrdinarySpatialCapture source){
+            this.owner=owner;this.run=run;this.source=source;
+        }
+        public StockWorldRescue.OrdinarySpatialCapture source(){return source;}
+        void verify()throws IOException{owner.verify(run);}
+        Object identity(){return run.source.region.file.key;}
+    }
+    final class PreparedMixed implements AutoCloseable{
+        private final List<EncodedRun> encoded;
+        private final ScopedLease lease;
+        private final Map<Region,AnvilRegionFile> files=new LinkedHashMap<>();
+        private final List<MixedReady> ready=new ArrayList<>();
+        private final Set<Region> closedFiles=new HashSet<>();
+        private boolean closed,used;
+        private PreparedMixed(List<EncodedRun> encoded,ScopedLease lease){this.encoded=encoded;this.lease=lease;}
+        List<MixedReady> ready(){return List.copyOf(ready);}
+        void verify(EncodedRun packed)throws IOException{
+            var run=packed.source;var region=run.region;var file=files.get(region);
+            if(closed||closedFiles.contains(region)||file==null)throw new IOException("mixed terrain descriptor retired");
+            lease.verify(region.key.dimension());region.verify();
+            if(!file.diagnostics().isEmpty())throw new IOException("unsafe mixed terrain region");
+            for(int i=0;i<run.rows.size();i++){
+                var row=run.rows.get(i);
+                if(!matches(file,region,row))throw new IOException("mixed terrain capture superseded "+row.request.position());
+                file.checkReplacePreflight(row.request.position());
+                file.checkEncodedReplacePreflight(row.request.position(),packed.chunks.get(i).packed().length,AnvilCompression.DEFLATE);
+            }
+            lease.verify(region.key.dimension());region.verify();
+        }
+        void publish(List<StockWorldRescue.OrdinarySpatialReceipt> receipts,int timestamp,Runnable physicalWitness,
+                SavedWorldStart.OrdinaryRegionFenceWitness fence,Consumer<Throwable> uncertain)throws IOException{
+            try{
+                if(used||closed||receipts.size()!=ready.size())throw new IOException("mixed terrain receipt changed");
+                used=true;
+                for(int i=0;i<encoded.size();i++){
+                    var packed=encoded.get(i);var run=packed.source;var region=run.region;var file=files.get(region);
+                    receipts.get(i).require(ready.get(i));verify(packed);
+                    if(physicalWitness!=null)physicalWitness.run();
+                    fence.observe(SavedWorldStart.OrdinaryRegionFencePhase.JOURNALED,file);verify(packed);
+                    file.writePreflightBatch(packed.chunks,AnvilCompression.DEFLATE,timestamp);
+                    fence.observe(SavedWorldStart.OrdinaryRegionFencePhase.WRITTEN,file);
+                    file.force();region.verify();
+                    fence.observe(SavedWorldStart.OrdinaryRegionFencePhase.SYNCED,file);
+                    for(var body:packed.chunks){
+                        var payload=body.packed();
+                        var expected=java.nio.ByteBuffer.allocate(5+payload.length).putInt(payload.length+1).put((byte)2).put(payload).array();
+                        if(!Arrays.equals(expected,file.readJournalRecord(body.position()).orElse(null)))
+                            throw new IOException("mixed terrain physical receipt changed");
+                    }
+                    for(var row:run.rows)if(!row.request.permit().get())throw new IOException("mixed terrain permit withdrawn");
+                    closedFiles.add(region);file.close();region.verify();
+                    for(var row:run.rows)accepted.add(row.request);
+                    region.finished();
+                }
+            }catch(IOException|RuntimeException|Error failure){
+                // Install the uncertainty fence before releasing blocked
+                // same-region readers of an incomplete durable mixed frame.
+                uncertain.accept(failure);throw failure;
+            }finally{releaseAll();}
+        }
+        @Override public void close()throws IOException{
+            if(closed)return;closed=true;IOException failure=null;
+            for(var entry:files.entrySet())if(closedFiles.add(entry.getKey()))try{entry.getValue().close();}
+            catch(IOException next){if(failure==null)failure=next;else failure.addSuppressed(next);}
+            if(failure!=null)throw failure;
+        }
+    }
+    PreparedMixed prepareMixed(StockWorldRescue journal,long frameTick,long generation,ScopedLease lease,Runnable encodingWitness)throws IOException{
+        // Every selected run must satisfy the previous named queue group
+        // size and one region descriptor. A repeated/noncontiguous region
+        // keeps the original scalar queue checkpoint route.
+        var distinct=new HashSet<Region>();
+        for(var run:runs)if(run.rows.size()<2||!distinct.add(run.region))return null;
+        var packed=encode(lease,encodingWitness);var cut=new PreparedMixed(packed,lease);boolean retained=false;long bytes=0;
+        try{
+            for(var row:packed){
+                var run=row.source;var region=run.region;region.verify();
+                var file=AnvilRegionFile.openExistingInlineDeferred(region.directory,region.key.x(),region.key.z());
+                cut.files.put(region,file);cut.verify(row);
+                var images=new ArrayList<StockWorldRescue.TerrainImage>(run.rows.size());
+                for(int i=0;i<run.rows.size();i++){
+                    var raw=run.rows.get(i);var body=row.chunks.get(i);
+                    if((bytes+=raw.before.length+(long)raw.after.length+2L*body.packed().length+5)>MAX_BYTES)return null;
+                    images.add(new StockWorldRescue.TerrainImage(body.position(),raw.request.updated().tag(),body.packed()));
+                }
+                var intent=journal.stageOrdinaryQueue("dimensions/"+region.key.dimension().replace(':','/')+"/region",images,frameTick,generation);
+                cut.ready.add(new MixedReady(cut,row,intent));
+            }
+            retained=true;return cut;
+        }finally{if(!retained)cut.close();}
+    }
+
     void write(int timestamp,ScopedLease lease,Consumer<Throwable> uncertain,Runnable encodingWitness,Runnable physicalWitness)throws IOException{
         IOException refused=null;
         try{

@@ -382,6 +382,10 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         }
     }
     boolean groupsPeriodicQueueRegion(){return world.stablePassiveSupport()&&level.groupsPeriodicQueueRegion();}
+    java.util.Optional<TicketedStockChunks.PeriodicTerrain> stageMixedTerrain(java.util.List<TicketedStockSimulation.QueueSnapshot> snapshots,long time,
+            int remainingRows,long remainingBytes)throws IOException{
+        return level.stageMixedTerrain(snapshots,time,codec,remainingRows,remainingBytes,blocks::unloadBlockEntities);
+    }
     java.util.Optional<TicketedStockChunks.PeriodicTerrain> stagePeriodicTerrain(java.util.List<TicketedStockSimulation.QueueSnapshot> snapshots,long time,
             int remainingRows,long remainingBytes)throws IOException{
         return level.stagePeriodicTerrain(snapshots,time,codec,remainingRows,remainingBytes,blocks::unloadBlockEntities);

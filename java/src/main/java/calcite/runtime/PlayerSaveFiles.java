@@ -217,8 +217,12 @@ public final class PlayerSaveFiles {
     public static final class PreparedCheckpoint {
         private final CheckpointSource source;
         private final PreparedSave save;
-        private PreparedCheckpoint(CheckpointSource source,PreparedSave save){this.source=source;this.save=save;}
+        private final String rootName;
+        private PreparedCheckpoint(CheckpointSource source,PreparedSave save,String rootName){
+            this.source=source;this.save=save;this.rootName=rootName;
+        }
         public byte[] bytes(){return save.bytes();}
+        public boolean belongsTo(Path folder,UUID id){return source.player.equals(id)&&source.folder.equals(folder.toAbsolutePath().normalize());}
     }
 
     public record CheckpointCapture(CheckpointSource source,Optional<CompoundTag> current) {}
@@ -537,7 +541,16 @@ public final class PlayerSaveFiles {
     public static PreparedCheckpoint prepareCheckpoint(CheckpointSource source,CompoundTag data)throws IOException{
         Objects.requireNonNull(source);
         requireCheckpointUuid(source.player,Objects.requireNonNull(data));
-        return new PreparedCheckpoint(source,prepare(source.player,data,source.rootName));
+        return new PreparedCheckpoint(source,prepare(source.player,data,source.rootName),source.rootName);
+    }
+
+    /** The original ordinary first departure encoded an unnamed root;
+     * keep that exact native body while lending the stronger current/backup
+     * checkpoint CAS. This is still a detached encoder, not admission. */
+    public static PreparedCheckpoint prepareDepartureCheckpoint(CheckpointSource source,CompoundTag data)throws IOException{
+        Objects.requireNonNull(source);
+        requireCheckpointUuid(source.player,Objects.requireNonNull(data));
+        return new PreparedCheckpoint(source,prepare(source.player,data,""),"");
     }
 
     /**
@@ -563,7 +576,7 @@ public final class PlayerSaveFiles {
                 next.publish();
                 MetadataPublication.syncMoved(primary);
             }
-            return new CheckpointSource(folder,before.player,fingerprint(ready.save.compressed),before.primary,before.rootName);
+            return new CheckpointSource(folder,before.player,fingerprint(ready.save.compressed),before.primary,ready.rootName);
         }
     }
 
