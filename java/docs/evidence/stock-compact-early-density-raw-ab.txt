@@ -1,0 +1,9 @@
+dense 83 exact actual native terrain frames
+compact 83 exact actual native terrain frames
+verified 83 sealed cases 1105852 binary bytes ebe737ebfc679080efd2c14252c2c6a65b0eb72928a19e17e0508390a44311e3
+dense p50 ms 23.6727635 CPU ms 25.833333333333314
+compact p50 ms 23.320498 CPU ms 24.50000000000001
+compact p50 ms 24.415347 CPU ms 25.833333333333314
+dense p50 ms 23.592239 CPU ms 24.50000000000001
+dense p50 ms 23.439793 CPU ms 24.499999999999982
+compact p50 ms 24.490728 CPU ms 26.33333333333335

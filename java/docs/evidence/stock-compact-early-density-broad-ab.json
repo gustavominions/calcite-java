@@ -1,0 +1,353 @@
+{
+  "revision": "3f328ce",
+  "order": "ABBAAB",
+  "cpu": 7,
+  "jvm": "OpenJDK 21.0.13.1",
+  "heap_mib": 500,
+  "gc": "SerialGC",
+  "active_processors": 1,
+  "warmup_batches": 30,
+  "rounds": 3,
+  "chunks_per_batch": 48,
+  "expected_sha256": "c428c3945547b4a4f24f169e777632940d9da227b242d6f8aa3d6f264eb1d37e",
+  "flags": {
+    "referenceNativeEarlyAquiferTiles": true,
+    "referenceNativeAquiferTiles": false,
+    "referenceNativeCaveVolume": true,
+    "referenceNativeBlendedVolume": false,
+    "referenceNativeTileWriter": true,
+    "referenceStockShallowMin": false
+  },
+  "results": [
+    {
+      "fork": 1,
+      "variant": "dense",
+      "warmup": {
+        "warmup_batches": 30,
+        "warmup_wall_ns": 15048592863,
+        "warmup_process_ns": 15040000000,
+        "warmup_gc_ms": 103,
+        "warmup_compile_ms": 5076
+      },
+      "rows": [
+        {
+          "process_ns": 140000000,
+          "gc_count": 1,
+          "gc_ms": 0,
+          "compilation_ms": 19,
+          "sched_runtime_ns": 130835620,
+          "sched_wait_ns": 12420259,
+          "timeslices": 15,
+          "cpu7_steal_ticks": 0,
+          "elapsed_ns": 140971048,
+          "cpu_ns": 128566683,
+          "allocated_bytes": 40915736,
+          "sha256": "c428c3945547b4a4f24f169e777632940d9da227b242d6f8aa3d6f264eb1d37e"
+        },
+        {
+          "process_ns": 130000000,
+          "gc_count": 0,
+          "gc_ms": 0,
+          "compilation_ms": 6,
+          "sched_runtime_ns": 129617480,
+          "sched_wait_ns": 5637688,
+          "timeslices": 14,
+          "cpu7_steal_ticks": 0,
+          "elapsed_ns": 131122835,
+          "cpu_ns": 128504579,
+          "allocated_bytes": 40915584,
+          "sha256": "c428c3945547b4a4f24f169e777632940d9da227b242d6f8aa3d6f264eb1d37e"
+        },
+        {
+          "process_ns": 130000000,
+          "gc_count": 0,
+          "gc_ms": 0,
+          "compilation_ms": 9,
+          "sched_runtime_ns": 129845340,
+          "sched_wait_ns": 5165585,
+          "timeslices": 12,
+          "cpu7_steal_ticks": 0,
+          "elapsed_ns": 133737043,
+          "cpu_ns": 129032946,
+          "allocated_bytes": 40915584,
+          "sha256": "c428c3945547b4a4f24f169e777632940d9da227b242d6f8aa3d6f264eb1d37e"
+        }
+      ]
+    },
+    {
+      "fork": 2,
+      "variant": "compact",
+      "warmup": {
+        "warmup_batches": 30,
+        "warmup_wall_ns": 11537228315,
+        "warmup_process_ns": 11490000000,
+        "warmup_gc_ms": 101,
+        "warmup_compile_ms": 6273
+      },
+      "rows": [
+        {
+          "process_ns": 110000000,
+          "gc_count": 0,
+          "gc_ms": 0,
+          "compilation_ms": 20,
+          "sched_runtime_ns": 92550781,
+          "sched_wait_ns": 11446986,
+          "timeslices": 9,
+          "cpu7_steal_ticks": 0,
+          "elapsed_ns": 95595191,
+          "cpu_ns": 89088614,
+          "allocated_bytes": 32116888,
+          "sha256": "c428c3945547b4a4f24f169e777632940d9da227b242d6f8aa3d6f264eb1d37e"
+        },
+        {
+          "process_ns": 90000000,
+          "gc_count": 0,
+          "gc_ms": 0,
+          "compilation_ms": 4,
+          "sched_runtime_ns": 89468136,
+          "sched_wait_ns": 3336963,
+          "timeslices": 11,
+          "cpu7_steal_ticks": 0,
+          "elapsed_ns": 88627431,
+          "cpu_ns": 88586408,
+          "allocated_bytes": 32116736,
+          "sha256": "c428c3945547b4a4f24f169e777632940d9da227b242d6f8aa3d6f264eb1d37e"
+        },
+        {
+          "process_ns": 110000000,
+          "gc_count": 0,
+          "gc_ms": 0,
+          "compilation_ms": 31,
+          "sched_runtime_ns": 92037189,
+          "sched_wait_ns": 20409855,
+          "timeslices": 23,
+          "cpu7_steal_ticks": 0,
+          "elapsed_ns": 111524659,
+          "cpu_ns": 91262389,
+          "allocated_bytes": 32116736,
+          "sha256": "c428c3945547b4a4f24f169e777632940d9da227b242d6f8aa3d6f264eb1d37e"
+        }
+      ]
+    },
+    {
+      "fork": 3,
+      "variant": "compact",
+      "warmup": {
+        "warmup_batches": 30,
+        "warmup_wall_ns": 11082925762,
+        "warmup_process_ns": 11050000000,
+        "warmup_gc_ms": 48,
+        "warmup_compile_ms": 5461
+      },
+      "rows": [
+        {
+          "process_ns": 110000000,
+          "gc_count": 0,
+          "gc_ms": 0,
+          "compilation_ms": 29,
+          "sched_runtime_ns": 92133391,
+          "sched_wait_ns": 12530825,
+          "timeslices": 21,
+          "cpu7_steal_ticks": 0,
+          "elapsed_ns": 102571118,
+          "cpu_ns": 90055938,
+          "allocated_bytes": 32116888,
+          "sha256": "c428c3945547b4a4f24f169e777632940d9da227b242d6f8aa3d6f264eb1d37e"
+        },
+        {
+          "process_ns": 90000000,
+          "gc_count": 0,
+          "gc_ms": 0,
+          "compilation_ms": 3,
+          "sched_runtime_ns": 90850339,
+          "sched_wait_ns": 3490919,
+          "timeslices": 16,
+          "cpu7_steal_ticks": 0,
+          "elapsed_ns": 90038981,
+          "cpu_ns": 89626230,
+          "allocated_bytes": 32116736,
+          "sha256": "c428c3945547b4a4f24f169e777632940d9da227b242d6f8aa3d6f264eb1d37e"
+        },
+        {
+          "process_ns": 100000000,
+          "gc_count": 0,
+          "gc_ms": 0,
+          "compilation_ms": 14,
+          "sched_runtime_ns": 90292021,
+          "sched_wait_ns": 9415220,
+          "timeslices": 16,
+          "cpu7_steal_ticks": 0,
+          "elapsed_ns": 93718221,
+          "cpu_ns": 89347418,
+          "allocated_bytes": 32116736,
+          "sha256": "c428c3945547b4a4f24f169e777632940d9da227b242d6f8aa3d6f264eb1d37e"
+        }
+      ]
+    },
+    {
+      "fork": 4,
+      "variant": "dense",
+      "warmup": {
+        "warmup_batches": 30,
+        "warmup_wall_ns": 11158970455,
+        "warmup_process_ns": 11140000000,
+        "warmup_gc_ms": 90,
+        "warmup_compile_ms": 5321
+      },
+      "rows": [
+        {
+          "process_ns": 100000000,
+          "gc_count": 1,
+          "gc_ms": 1,
+          "compilation_ms": 17,
+          "sched_runtime_ns": 89664267,
+          "sched_wait_ns": 5996308,
+          "timeslices": 10,
+          "cpu7_steal_ticks": 0,
+          "elapsed_ns": 95269794,
+          "cpu_ns": 89288169,
+          "allocated_bytes": 40915736,
+          "sha256": "c428c3945547b4a4f24f169e777632940d9da227b242d6f8aa3d6f264eb1d37e"
+        },
+        {
+          "process_ns": 90000000,
+          "gc_count": 0,
+          "gc_ms": 0,
+          "compilation_ms": 7,
+          "sched_runtime_ns": 90096561,
+          "sched_wait_ns": 7200333,
+          "timeslices": 12,
+          "cpu7_steal_ticks": 0,
+          "elapsed_ns": 89393200,
+          "cpu_ns": 89052782,
+          "allocated_bytes": 40915584,
+          "sha256": "c428c3945547b4a4f24f169e777632940d9da227b242d6f8aa3d6f264eb1d37e"
+        },
+        {
+          "process_ns": 100000000,
+          "gc_count": 0,
+          "gc_ms": 0,
+          "compilation_ms": 5,
+          "sched_runtime_ns": 91016523,
+          "sched_wait_ns": 4848867,
+          "timeslices": 10,
+          "cpu7_steal_ticks": 0,
+          "elapsed_ns": 94584610,
+          "cpu_ns": 90145282,
+          "allocated_bytes": 40915584,
+          "sha256": "c428c3945547b4a4f24f169e777632940d9da227b242d6f8aa3d6f264eb1d37e"
+        }
+      ]
+    },
+    {
+      "fork": 5,
+      "variant": "dense",
+      "warmup": {
+        "warmup_batches": 30,
+        "warmup_wall_ns": 11724602120,
+        "warmup_process_ns": 11700000000,
+        "warmup_gc_ms": 46,
+        "warmup_compile_ms": 4757
+      },
+      "rows": [
+        {
+          "process_ns": 110000000,
+          "gc_count": 1,
+          "gc_ms": 1,
+          "compilation_ms": 23,
+          "sched_runtime_ns": 92697020,
+          "sched_wait_ns": 6005610,
+          "timeslices": 11,
+          "cpu7_steal_ticks": 0,
+          "elapsed_ns": 100669102,
+          "cpu_ns": 92247032,
+          "allocated_bytes": 40915736,
+          "sha256": "c428c3945547b4a4f24f169e777632940d9da227b242d6f8aa3d6f264eb1d37e"
+        },
+        {
+          "process_ns": 110000000,
+          "gc_count": 0,
+          "gc_ms": 0,
+          "compilation_ms": 7,
+          "sched_runtime_ns": 101616935,
+          "sched_wait_ns": 16894218,
+          "timeslices": 21,
+          "cpu7_steal_ticks": 0,
+          "elapsed_ns": 110425297,
+          "cpu_ns": 100432028,
+          "allocated_bytes": 40915584,
+          "sha256": "c428c3945547b4a4f24f169e777632940d9da227b242d6f8aa3d6f264eb1d37e"
+        },
+        {
+          "process_ns": 100000000,
+          "gc_count": 0,
+          "gc_ms": 0,
+          "compilation_ms": 14,
+          "sched_runtime_ns": 100117870,
+          "sched_wait_ns": 11108092,
+          "timeslices": 14,
+          "cpu7_steal_ticks": 0,
+          "elapsed_ns": 103401025,
+          "cpu_ns": 98235087,
+          "allocated_bytes": 40915584,
+          "sha256": "c428c3945547b4a4f24f169e777632940d9da227b242d6f8aa3d6f264eb1d37e"
+        }
+      ]
+    },
+    {
+      "fork": 6,
+      "variant": "compact",
+      "warmup": {
+        "warmup_batches": 30,
+        "warmup_wall_ns": 11083721478,
+        "warmup_process_ns": 11050000000,
+        "warmup_gc_ms": 65,
+        "warmup_compile_ms": 5447
+      },
+      "rows": [
+        {
+          "process_ns": 110000000,
+          "gc_count": 0,
+          "gc_ms": 0,
+          "compilation_ms": 37,
+          "sched_runtime_ns": 96663533,
+          "sched_wait_ns": 13649384,
+          "timeslices": 18,
+          "cpu7_steal_ticks": 0,
+          "elapsed_ns": 108919494,
+          "cpu_ns": 96052436,
+          "allocated_bytes": 32116888,
+          "sha256": "c428c3945547b4a4f24f169e777632940d9da227b242d6f8aa3d6f264eb1d37e"
+        },
+        {
+          "process_ns": 90000000,
+          "gc_count": 0,
+          "gc_ms": 0,
+          "compilation_ms": 12,
+          "sched_runtime_ns": 94591599,
+          "sched_wait_ns": 7780145,
+          "timeslices": 14,
+          "cpu7_steal_ticks": 0,
+          "elapsed_ns": 94879180,
+          "cpu_ns": 93530495,
+          "allocated_bytes": 32116736,
+          "sha256": "c428c3945547b4a4f24f169e777632940d9da227b242d6f8aa3d6f264eb1d37e"
+        },
+        {
+          "process_ns": 100000000,
+          "gc_count": 0,
+          "gc_ms": 0,
+          "compilation_ms": 4,
+          "sched_runtime_ns": 97209524,
+          "sched_wait_ns": 4563271,
+          "timeslices": 6,
+          "cpu7_steal_ticks": 0,
+          "elapsed_ns": 100594737,
+          "cpu_ns": 96194118,
+          "allocated_bytes": 32116736,
+          "sha256": "c428c3945547b4a4f24f169e777632940d9da227b242d6f8aa3d6f264eb1d37e"
+        }
+      ]
+    }
+  ]
+}

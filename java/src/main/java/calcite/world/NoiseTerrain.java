@@ -152,6 +152,9 @@ public final class NoiseTerrain {
     private static final boolean NATIVE_TILE_ROWS=Boolean.getBoolean("calcite.referenceNativeAquiferTiles");
     private static final boolean NATIVE_EARLY_TILES=Boolean.parseBoolean(System.getProperty(
             "calcite.referenceNativeEarlyAquiferTiles",NATIVE_TILE_ROWS?"false":"true"));
+    // The measured stock base-column proof is now the ordinary default.
+    private static final boolean STOCK_COLUMN_SKY=Boolean.parseBoolean(System.getProperty(
+            "calcite.referenceStockColumnSkyPrefix","true"));
     private final FillScratch owned;
 
     /** Native SurfaceLevels.fn_density/fn_part: two bounded work buffers, not saved samples.
@@ -399,14 +402,16 @@ public final class NoiseTerrain {
             boolean[] applied=bulk==null?null:new boolean[parts];
             boolean ordinary=(NATIVE_TILE_ROWS||NATIVE_EARLY_TILES)&&aquatic!=null&&aquatic.ordinaryBoxProofs()&&adjustment==null&&blend==null&&given==null
                     &&defaultSolid==solid&&!density.legacyRandom()&&ordinaryCarveCut(chunkX,chunkZ);
-            int[] rows=null;
+            int[] rows=null;StockEarlyDensity compact=null;
             if(NATIVE_EARLY_TILES&&ordinary&&h>0&&(scratch==null||scratch.faces==null)){
                 rows=new int[h*16];
-                for(int part=0;part<parts;part++){
+                if(StockEarlyDensity.enabled()&&scratch==null&&StockTileWriter.enabled()&&h<=384&&(h&15)==0)
+                    compact=new StockEarlyDensity(h);
+                else for(int part=0;part<parts;part++){
                     int n=Math.min(segmentHeight,h-part*segmentHeight)*256;
                     samples[part]=scratch==null?new float[n]:scratch.buffer(part,n);
                 }
-                if(density.writeEarlyTiles(context,bx,low,bz,h,samples,rows,aquatic)==null)rows=null;
+                if(density.writeEarlyTiles(context,bx,low,bz,h,samples,rows,aquatic,compact)==null){rows=null;compact=null;}
             }
             // Only the guarded early material owner can use the new
             // Y-outer writer. The historic post-only lane stays intact.
@@ -421,10 +426,10 @@ public final class NoiseTerrain {
             }
             // Native D310 row reduction still applies to the actually
             // sampled unknown holes, never to untouched proved words.
-            if(ordinary&&(NATIVE_TILE_ROWS||rows!=null))rows=ordinaryTileRows(samples,h,bx,low,bz,aquatic,rows);
+            if(ordinary&&(NATIVE_TILE_ROWS||rows!=null))rows=ordinaryTileRows(samples,h,bx,low,bz,aquatic,rows,compact);
             if(earlyWriter){
                 var writeScratch=scratch==null?new StockTileWriter.Scratch():scratch.tileWriter();
-                StockTileWriter.fill(samples,rows,h,bx,low,bz,level.minY,defaultSolid,AIR,blocks,floor,surface,density,aquatic,marks,writeScratch);
+                StockTileWriter.fill(samples,rows,h,bx,low,bz,level.minY,defaultSolid,AIR,blocks,floor,surface,density,aquatic,marks,writeScratch,compact);
             }else for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
                 int c=horizontal(x,z),tile=((z>>2)*4+(x>>2))*h;
                 for(int y=high-1;y>=low;y--) {
@@ -453,23 +458,24 @@ public final class NoiseTerrain {
         return new CpuFill(new Chunk(level,blocks,floor,surface,marks.stream().map(List::copyOf).toList()),retained);
     }
 
-    private static int[] ordinaryTileRows(float[][] samples,int height,int bx,int low,int bz,TerrainAquifer aquatic,int[] rows){
+    private static int[] ordinaryTileRows(float[][] samples,int height,int bx,int low,int bz,TerrainAquifer aquatic,int[] rows,StockEarlyDensity compact){
         if(rows==null){rows=new int[16*height];Arrays.fill(rows,TerrainAquifer.UNKNOWN_ROW);}
         // The selected Overworld family has native cell_height eight;
         // the fixed 192 split and level bounds are aligned to it.
         if((height&7)!=0)return rows;
         for(int tz=0;tz<4;tz++)for(int tx=0;tx<4;tx++){
-            int tile=(tz*4+tx)*height;
+            int tileId=tz*4+tx,tile=tileId*height;
             for(int start=0;start<height;start+=8){
                 if(TerrainAquifer.earlyRow(rows[tile+start]))continue;
                 int part=start/PART_HEIGHT,local=start%PART_HEIGHT,n=Math.min(PART_HEIGHT,height-part*PART_HEIGHT);
-                float[] slice=samples[part];
+                float[] slice=compact==null?samples[part]:compact.tile(tileId);
+                int cell=compact==null?local:compact.cellOffset(tileId,start);
                 int nonSolid=0;
                 // Native classify_tile_density only needs zero, or >=6,
                 // nonpositive blocks for the row proof; every mixed row's
                 // individual signs are still read at the actual writer.
                 filled: for(int x=tx*4;x<tx*4+4;x++)for(int z=tz*4;z<tz*4+4;z++){
-                    int at=(x*16+z)*n+local;
+                    int at=compact==null?(x*16+z)*n+cell:cell+((((z&3)<<2)|(x&3))<<3);
                     for(int y=0;y<8;y++)if(!(slice[at+y]>0f)&&++nonSolid==6)break filled;
                 }
                 if(nonSolid==0)Arrays.fill(rows,tile+start,tile+start+8,TerrainAquifer.SOLID_ROW);
@@ -512,8 +518,13 @@ public final class NoiseTerrain {
         int[] blocks=new int[Math.max(0,high-low)];
         if (high>low) {
             TerrainAquifer aquatic=settings.localAquifer?aquifer(blockX,low,blockZ,blockX,high-1,blockZ):null;
-            float[] samples=density.densityForBaseTerrain(density.context(),new TerrainNoise.Volume(1,high-low,1,blockX,low,blockZ,1,1,1));
-            for(int y=low;y<high;y++) {
+            var volume=new TerrainNoise.Volume(1,high-low,1,blockX,low,blockZ,1,1,1);
+            var context=density.context();
+            float[] samples=STOCK_COLUMN_SKY&&settings==Setting.OVERWORLD&&aquatic!=null
+                    ?density.stockColumnMaterialPrefix(context,volume,aquatic):null;
+            if(samples==null)samples=density.densityForBaseTerrain(context,volume);
+            else if(AIR!=0)Arrays.fill(blocks,samples.length,blocks.length,AIR);
+            for(int y=low;y<low+samples.length;y++) {
                 int id=aquatic==null?material(y,samples[y-low],defaultSolid):aquatic.substance(blockX,y,blockZ,samples[y-low]);
                 blocks[y-low]=id;
                 if(id!=AIR) surface=y+1;

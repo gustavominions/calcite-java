@@ -1,0 +1,6 @@
+compact early density: 15 independent receipts, 1056768 dense words -> 197632 raw words, 859136 absent holes, 197632 raw f32 exact, 6775 refusals; retained chunks unchanged
+5760 exact native layer decisions / 46080 rows; 720 earlier native sky-pruned layers are exact air; SHA-256 7ff2899f14e291c2ec8a0ec569e845c1bdd09b8d527b47b8b48d51dc7a80fbb7
+Native early tile proof: 1404 solid layers, 4334 negative uniform/sky, 1270 filled; 734464 untouched poison slots and exact state/no-schedule checks, 162560 exact unknown raw f32; first tile and 49 owner/cut/shape/blend refusals preserved
+14 ordinary and given CPU fills, 140664 packed words, 1890 aquifer cells, 950272 native carve checks, 3628 schedules; SHA256 846511288c928b0cc1bc8e893a60e27a6c33ec280ace3bc10c2b3b514ccd2e11
+generator mixed handoff test SHA ea363996122e1ce77fdc48b3093a9c6e66c8aea570eb70229100ef3bf1ae1af2
+9 native columns, 98 sections, 401408 cells, 92869 raw/95589 packet bytes, 0 wrong profiles, 7 cold MCA, sha256 7ead73bff1ee21acc3b38dda413defc3802e9c37f7dcbeadb6a0ea352c909b5a

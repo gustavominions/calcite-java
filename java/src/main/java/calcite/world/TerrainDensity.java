@@ -73,6 +73,11 @@ public final class TerrainDensity {
         return graph.stockSkyTop(c,bx,bz,low,high,minimum);
     }
 
+    float[] stockColumnMaterialPrefix(ClimateRouter.Context context,TerrainNoise.Volume v,TerrainAquifer aquatic){
+        return aquatic.ownsColumnCut(this,v)
+                ?graph.stockColumnMaterialPrefix(context,v,aquatic.skyAbove()):null;
+    }
+
     float[] densityForBaseTerrain(ClimateRouter.Context context,TerrainNoise.Volume v) {
         // Native generation accepts some whole packed-int coordinates beyond the public sampling border.
         // The caller has already checked the bounded aquifer grid, and Volume caps the sample count.
@@ -113,8 +118,13 @@ public final class TerrainDensity {
 
     StockFiveGrid.EarlyStats writeEarlyTiles(ClimateRouter.Context context,int bx,int low,int bz,int height,
                                                 float[][] out,int[] rows,TerrainAquifer aq){
+        return writeEarlyTiles(context,bx,low,bz,height,out,rows,aq,null);
+    }
+
+    StockFiveGrid.EarlyStats writeEarlyTiles(ClimateRouter.Context context,int bx,int low,int bz,int height,
+                                                float[][] out,int[] rows,TerrainAquifer aq,StockEarlyDensity compact){
         return aq.ownsEarlyCut(this,bx,low,bz,height)
-                ?graph.terrainEarlyTiles(context,bx,low,bz,height,out,rows,aq):null;
+                ?graph.terrainEarlyTiles(context,bx,low,bz,height,out,rows,aq,compact):null;
     }
 
     float[] densityWithFaces(ClimateRouter.Context context,TerrainNoise.Volume v,StockCornerFaces faces) {

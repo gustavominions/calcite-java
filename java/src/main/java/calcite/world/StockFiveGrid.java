@@ -174,7 +174,7 @@ final class StockFiveGrid {
     /** Native prove over the authenticated stock DAG. The first filled
      * tile retains its actually-used grids. Missing noodle grids are
      * unbounded for the proof; they remain lazy for the exact fallback. */
-    static EarlyStats earlyFill(Plan plan,int bx,int by,int bz,int height,Corner source,float[][] out,int[] rows,TerrainAquifer aq,BoundMemo memo,MainVolume mainVolume){
+    static EarlyStats earlyFill(Plan plan,int bx,int by,int bz,int height,Corner source,float[][] out,int[] rows,TerrainAquifer aq,BoundMemo memo,MainVolume mainVolume,StockEarlyDensity compact){
         var main=new Lattice(bx,by,bz,height,plan.main(),source);
         var trigger=new Lattice(bx,by,bz,height,plan.trigger(),source);
         var gap=new Lattice(bx,by,bz,height,plan.gap(),source);
@@ -183,7 +183,7 @@ final class StockFiveGrid {
         java.util.Arrays.fill(rows,TerrainAquifer.UNKNOWN_ROW);
         int layers=height>>3,solid=0,negative=0;
         // The first tile is filled without density bounds, as native.
-        fillTile(plan,main,trigger,gap,a,b,0,0,height,out,rows);
+        fillTile(plan,main,trigger,gap,a,b,0,0,height,out,rows,compact);
         boolean noodleKept=gap.hasSamples()&&a.hasSamples()&&b.hasSamples();
         // The native proof visits every remaining main corner; preserve
         // the original first tile and only prepare not-yet-read lanes.
@@ -235,13 +235,14 @@ final class StockFiveGrid {
         // Only unknown positive/negative runs have real densities; no
         // synthetic values are written for a proved solid or fluid row.
         for(int tz=0;tz<4;tz++)for(int tx=0;tx<4;tx++)
-            if(tx!=0||tz!=0)fillTile(plan,main,trigger,gap,a,b,tx,tz,height,out,rows);
+            if(tx!=0||tz!=0)fillTile(plan,main,trigger,gap,a,b,tx,tz,height,out,rows,compact);
         return new EarlyStats(solid,negative,16*layers-solid-negative);
     }
 
     private static void fillTile(Plan plan,Lattice main,Lattice trigger,Lattice gap,Lattice a,Lattice b,
-                                 int tx,int tz,int height,float[][] out,int[] rows){
-        int tile=(tz*4+tx)*height,base=(tx*5+tz)*main.planes;
+                                 int tx,int tz,int height,float[][] out,int[] rows,StockEarlyDensity compact){
+        int tileId=tz*4+tx,tile=tileId*height,base=(tx*5+tz)*main.planes;
+        float[] tileData=compact==null?null:compact.prepare(tileId,rows);
         for(int x=tx*4;x<tx*4+4;x++)for(int z=tz*4;z<tz*4+4;z++){
             float fx=(x&3)*.25f,fz=(z&3)*.25f,m0=0,t0=0,m1=0,t1=0;
             int previous=-2;
@@ -254,8 +255,9 @@ final class StockFiveGrid {
                 m1=main.plane(p+1,fx,fz);t1=trigger.plane(p+1,fx,fz);previous=layer;
                 float ms=(m1-m0)*.125f,ts=(t1-t0)*.125f;
                 boolean branch=false;float g0=0,gs=0,a0=0,as=0,b0=0,bs=0;
-                int part=local/192,n=Math.min(192,height-part*192),off=(x*16+z)*n+local%192;
-                float[] dst=out[part];
+                int part=local/192,n=Math.min(192,height-part*192);
+                int off=compact==null?(x*16+z)*n+local%192:compact.cellOffset(tileId,local)+((((z&3)<<2)|(x&3))<<3);
+                float[] dst=compact==null?out[part]:tileData;
                 for(int dy=0;dy<8;dy++){
                     float solid=DensityUnary.SQUEEZE.sample(m0+ms*dy),decision=t0+ts*dy;
                     float noodle=plan.inside();
@@ -284,13 +286,22 @@ final class StockFiveGrid {
 
     /** Exact bulkGrid column path: aligned X/Z select one corner, not a weighted zero. */
     static void sampleColumn(Plan plan,TerrainNoise.Volume v,Corner sample,float[] out) {
+        sampleColumn(plan,v,sample,out,v.height());
+    }
+    /** Prefix ends at a proved full interpolation cell. Keep the
+     * original whole-column lattice even when zero cells remain. */
+    static void sampleColumnPrefix(Plan plan,TerrainNoise.Volume v,Corner sample,float[] out){
+        if(out.length>v.height()||(out.length&7)!=0)throw new IllegalArgumentException("invalid stock column prefix");
+        if(out.length!=0)sampleColumn(plan,v,sample,out,out.length);
+    }
+    private static void sampleColumn(Plan plan,TerrainNoise.Volume v,Corner sample,float[] out,int height){
         var main=new ColumnLattice(v,plan.main(),sample);
         var trigger=new ColumnLattice(v,plan.trigger(),sample);
         var gap=new ColumnLattice(v,plan.gap(),sample);
         var a=new ColumnLattice(v,plan.a(),sample);
         var b=new ColumnLattice(v,plan.b(),sample);
         int at=0;
-        for(int p=0;p<v.height()/8;p++) {
+        for(int p=0;p<height/8;p++) {
             float m0=main.plane(p),ms=(main.plane(p+1)-m0)*0.125f;
             float t0=trigger.plane(p),ts=(trigger.plane(p+1)-t0)*0.125f;
             boolean branch=false;

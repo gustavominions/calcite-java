@@ -430,17 +430,71 @@ public final class ClimateRouter {
         if(!Float.isFinite(alpha)||alpha<0f||alpha>1f)return false;
         if(alpha==0f)return true; // source literal -.078125 * .64
         for(int i=0;i<25;i++){
-            float b=columns.sample(i,y);
-            if(!Float.isFinite(b))return false;
-            double hi=widenUpper((double)b+old);
-            double lo=-widenUpper(-(double)b+old);
-            if(lo< -1_000_000d||hi>=1.5625d)return false;
-            // Same top-slide expression, bounded in its increasing input.
-            // Native widen_pair at every arithmetic boundary leaves more
-            // than enough room for the f32 interpolation and squeeze.
-            double upper=alpha==1f?hi:widenUpper(-.078125d+widenUpper(alpha*widenUpper(hi+.078125d)));
-            if(!(widenUpper(upper*(double).64f)< -0.0001d))return false;
+            if(!negativeSkyCorner(columns.sample(i,y),alpha,old))return false;
         }
+        return true;
+    }
+
+    private static boolean negativeSkyCorner(float b,float alpha,double old){
+        if(!Float.isFinite(b))return false;
+        double hi=widenUpper((double)b+old);
+        double lo=-widenUpper(-(double)b+old);
+        if(lo< -1_000_000d||hi>=1.5625d)return false;
+        // Source selector is the shallow min(input,entrance*5). Native
+        // f64 widen_pair bounds the increasing upper slide and scale.
+        double upper=alpha==1f?hi:widenUpper(-.078125d+widenUpper(alpha*widenUpper(hi+.078125d)));
+        return widenUpper(upper*(double).64f)< -0.0001d;
+    }
+
+    /** Material-only ordinary singleton: the actual incident corners of
+     * each omitted cell must satisfy the existing native sky proof. The
+     * original whole volume remains the interpolation owner; retained
+     * floats are real five-grid values, never placeholders for air. */
+    float[] stockColumnMaterialPrefix(Context c,TerrainNoise.Volume v,int minimum){
+        if(c.router!=this||c.blendAccess!=null||!data.stockTerrain||legacy||fiveGrid==null
+                ||fiveGrid.main()!=557||fields[6]!=561||!StockFiveGrid.columnEligible(v)
+                ||minimum>v.y()+v.height()-8)return null;
+        int x0=v.x()&~3,z0=v.z()&~3;
+        int nx=(v.x()==x0)?1:2,nz=(v.z()==z0)?1:2;
+        int high=v.y()+v.height(),bottom=Math.max(v.y(),(minimum+7)&~7);
+        if(bottom>=high)return null;
+        var beforeCorners=c.corners;var beforeBulk=c.bulk;var beforeAxes=c.axes;
+        var beforeSky=c.skyColumns;boolean beforeFiveGrid=c.fiveGridCorners;
+        try{
+            begin(c);
+            c.corners=new StockCornerGrid.Scope(v,gridSlots);c.bulk=null;
+            // The selected compiled grid actually reads these aligned
+            // coordinates, not an unaligned singleton's X/Z plane.
+            // Retain only their pure XZ fields for this call.
+            c.axes=axisFields.scope(new TerrainNoise.Volume(nx,(v.height()>>3)+1,nz,x0,v.y(),z0,4,8,4));
+            c.skyColumns=null;c.fiveGridCorners=true;
+            double old=widenUpper(blendedNoises[156].range().max());
+            if(!Double.isFinite(old))return null;
+            if(!columnSkyPlane(c,x0,z0,nx,nz,high,old))return null;
+            int top=high;
+            for(int y=high-8;y>=bottom;y-=8){
+                if(!columnSkyPlane(c,x0,z0,nx,nz,y,old))break;
+                top=y;
+            }
+            if(top==high)return null;
+            float[] prefix=new float[top-v.y()];
+            StockFiveGrid.sampleColumnPrefix(fiveGrid,v,c::asVolume,prefix);
+            return prefix;
+        }finally{
+            c.corners=beforeCorners;c.bulk=beforeBulk;c.axes=beforeAxes;
+            c.skyColumns=beforeSky;c.fiveGridCorners=beforeFiveGrid;
+            // Never leave a proof-specific cached scalar/volume sample.
+            begin(c);
+        }
+    }
+
+    private boolean columnSkyPlane(Context c,int x0,int z0,int nx,int nz,int y,double old){
+        if(c.asVolume(96,x0,y,z0)!=1f)return false;
+        float alpha=c.asVolume(439,x0,y,z0);
+        if(!Float.isFinite(alpha)||alpha<0f||alpha>1f)return false;
+        if(alpha==0f)return true;
+        for(int ix=0;ix<nx;ix++)for(int iz=0;iz<nz;iz++)
+            if(!negativeSkyCorner(c.asVolume(542,x0+4*ix,y,z0+4*iz),alpha,old))return false;
         return true;
     }
 
@@ -528,14 +582,16 @@ public final class ClimateRouter {
     /** Ordinary material-only CPU cut. No public raw-density call can
      * use proved-but-unwritten output words. The explicit full lattice
      * is a bounded corner volume, not a larger public block volume. */
-    StockFiveGrid.EarlyStats terrainEarlyTiles(Context context,int bx,int low,int bz,int height,float[][] out,int[] rows,TerrainAquifer aq){
+    StockFiveGrid.EarlyStats terrainEarlyTiles(Context context,int bx,int low,int bz,int height,float[][] out,int[] rows,TerrainAquifer aq,StockEarlyDensity compact){
         if(context.router!=this||context.blendAccess!=null||!data.stockTerrain||legacy||fiveGrid==null||!aq.ordinaryBoxProofs()
                 ||(bx&15)!=0||(bz&15)!=0||(low&15)!=0||(height&15)!=0||height<=0||height>384||low<-64||low+height>320
                 ||bx< -30_000_000||bz< -30_000_000||bx>29_999_984||bz>29_999_984||rows.length!=16*height)return null;
         int parts=(height+191)/192;
-        if(out.length<parts)return null;
-        for(int p=0;p<parts;p++)
-            if(out[p]==null||out[p].length<256*Math.min(192,height-p*192))return null;
+        if(compact==null){
+            if(out.length<parts)return null;
+            for(int p=0;p<parts;p++)
+                if(out[p]==null||out[p].length<256*Math.min(192,height-p*192))return null;
+        }else if(!compact.freshFor(height))return null;
         var whole=new TerrainNoise.Volume(5,(height>>3)+1,5,bx,low,bz,4,8,4);
         var previous=context.corners;var previousBox=context.bulk;var previousAxes=context.axes;
         var previousBlended=context.earlyBlended;
@@ -552,7 +608,7 @@ public final class ClimateRouter {
             if(context.earlyBoundMemo==null)context.earlyBoundMemo=new StockFiveGrid.BoundMemo();
             StockFiveGrid.MainVolume mainVolume=StockCaveDensity.nativeVolumeEnabled()&&stockCaves!=null
                     ?(node,v,values,present)->remainingCaveMain(context,node,v,values,present):null;
-            return StockFiveGrid.earlyFill(fiveGrid,bx,low,bz,height,context::asVolume,out,rows,aq,context.earlyBoundMemo,mainVolume);
+            return StockFiveGrid.earlyFill(fiveGrid,bx,low,bz,height,context::asVolume,out,rows,aq,context.earlyBoundMemo,mainVolume,compact);
         }finally{
             context.corners=previous;context.bulk=previousBox;context.axes=previousAxes;context.fiveGridCorners=previousFiveGrid;
             context.earlyBlended=previousBlended;

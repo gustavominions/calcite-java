@@ -1,0 +1,3 @@
+dense 83 exact actual native terrain frames
+compact 83 exact actual native terrain frames
+verified 83 sealed cases 1105852 binary bytes ebe737ebfc679080efd2c14252c2c6a65b0eb72928a19e17e0508390a44311e3

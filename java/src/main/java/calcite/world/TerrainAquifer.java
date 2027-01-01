@@ -33,7 +33,7 @@ final class TerrainAquifer {
     private final int sea,air,water,lava,solid,skipAbove;
     private final Status globalWater, globalLava;
     private final int maxSurface;
-    private final boolean preseeded,chunkCut;
+    private final boolean preseeded,chunkCut,columnCut;
     private final int cutX,cutY,cutZ,cutTop;
     // Native cell_status/locations: a bounded dense Y/Z/X bank for
     // ordinary generation volumes. Retain the scalar map for unusual
@@ -83,6 +83,7 @@ final class TerrainAquifer {
         preseeded=given!=null;
         cutX=minX;cutY=minY;cutZ=minZ;cutTop=maxY+1;
         chunkCut=(long)maxX-minX==15&&(long)maxZ-minZ==15;
+        columnCut=minX==maxX&&minZ==maxZ;
         this.fields=fields; this.sea=sea;
         this.air=air; this.water=water; this.lava=lava; this.solid=solid;
         globalWater=new Status(sea,water); globalLava=new Status(-54,lava);
@@ -154,6 +155,11 @@ final class TerrainAquifer {
     boolean ownsEarlyCut(TerrainDensity owner,int bx,int low,int bz,int height){
         return fields==owner&&chunkCut&&ordinaryBoxProofs()&&cutX==bx&&cutY==low&&cutZ==bz
                 &&height>0&&(long)low+height<=cutTop;
+    }
+    boolean ownsColumnCut(TerrainDensity owner,TerrainNoise.Volume v){
+        return fields==owner&&columnCut&&ordinaryBoxProofs()&&sea==63&&v.width()==1&&v.depth()==1
+                &&v.x()==cutX&&v.y()==cutY&&v.z()==cutZ&&(long)v.y()+v.height()==cutTop
+                &&v.stepX()==1&&v.stepY()==1&&v.stepZ()==1;
     }
     // Native filled-row global/lava overrides; only the selected stock
     // water aquifer can use this ordinary branch.

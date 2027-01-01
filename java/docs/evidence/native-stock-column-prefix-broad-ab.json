@@ -1,0 +1,477 @@
+{
+  "base": "3f328cecc3223ade1119eca06fb9b5a3422c0b5a",
+  "native": "0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0",
+  "cpu": 8,
+  "order": "ABBAAB",
+  "warm_batches": 30,
+  "measured_batches": 7,
+  "columns_per_batch": 392,
+  "exact_batches": 234,
+  "exact_columns": 91728,
+  "native_frames": 28,
+  "native_bytes": 478464,
+  "native_sha256": "12111dd605c9049b0e7a63f3d57a7f4e88c80cd7239e17acba26013520481ed4",
+  "input_sha256": "c90ebf8312da9220a8d66afba7a1102cf4683cb55a1c985881284635aa87cf22",
+  "warm": [
+    {
+      "fork": 1,
+      "variant": "A",
+      "batches": 30,
+      "wall_ns": 5976597844,
+      "process_ns": 5970000000
+    },
+    {
+      "fork": 2,
+      "variant": "B",
+      "batches": 30,
+      "wall_ns": 4085928722,
+      "process_ns": 4070000000
+    },
+    {
+      "fork": 3,
+      "variant": "B",
+      "batches": 30,
+      "wall_ns": 4197741376,
+      "process_ns": 4170000000
+    },
+    {
+      "fork": 4,
+      "variant": "A",
+      "batches": 30,
+      "wall_ns": 6048168531,
+      "process_ns": 6030000000
+    },
+    {
+      "fork": 5,
+      "variant": "A",
+      "batches": 30,
+      "wall_ns": 5811149156,
+      "process_ns": 5780000000
+    },
+    {
+      "fork": 6,
+      "variant": "B",
+      "batches": 30,
+      "wall_ns": 4139066655,
+      "process_ns": 4120000000
+    }
+  ],
+  "runs": [
+    {
+      "fork": 1,
+      "variant": "A",
+      "sample": 1,
+      "wall_ns": 183414208,
+      "main_ns": 163171772,
+      "process_ns": 170000000,
+      "allocated": 16946272
+    },
+    {
+      "fork": 1,
+      "variant": "A",
+      "sample": 2,
+      "wall_ns": 165105215,
+      "main_ns": 161109842,
+      "process_ns": 160000000,
+      "allocated": 16946120
+    },
+    {
+      "fork": 1,
+      "variant": "A",
+      "sample": 3,
+      "wall_ns": 161696612,
+      "main_ns": 161617766,
+      "process_ns": 170000000,
+      "allocated": 16946120
+    },
+    {
+      "fork": 1,
+      "variant": "A",
+      "sample": 4,
+      "wall_ns": 162353614,
+      "main_ns": 162280339,
+      "process_ns": 160000000,
+      "allocated": 16946120
+    },
+    {
+      "fork": 1,
+      "variant": "A",
+      "sample": 5,
+      "wall_ns": 161674359,
+      "main_ns": 161582203,
+      "process_ns": 160000000,
+      "allocated": 16946120
+    },
+    {
+      "fork": 1,
+      "variant": "A",
+      "sample": 6,
+      "wall_ns": 161074802,
+      "main_ns": 161035442,
+      "process_ns": 160000000,
+      "allocated": 16946120
+    },
+    {
+      "fork": 1,
+      "variant": "A",
+      "sample": 7,
+      "wall_ns": 162944769,
+      "main_ns": 162848945,
+      "process_ns": 160000000,
+      "allocated": 16946120
+    },
+    {
+      "fork": 2,
+      "variant": "B",
+      "sample": 1,
+      "wall_ns": 121187585,
+      "main_ns": 99632739,
+      "process_ns": 120000000,
+      "allocated": 17404664
+    },
+    {
+      "fork": 2,
+      "variant": "B",
+      "sample": 2,
+      "wall_ns": 100380206,
+      "main_ns": 100194683,
+      "process_ns": 100000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 2,
+      "variant": "B",
+      "sample": 3,
+      "wall_ns": 96755122,
+      "main_ns": 96718715,
+      "process_ns": 90000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 2,
+      "variant": "B",
+      "sample": 4,
+      "wall_ns": 97557870,
+      "main_ns": 97463060,
+      "process_ns": 100000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 2,
+      "variant": "B",
+      "sample": 5,
+      "wall_ns": 96986023,
+      "main_ns": 96953875,
+      "process_ns": 100000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 2,
+      "variant": "B",
+      "sample": 6,
+      "wall_ns": 96920246,
+      "main_ns": 96882438,
+      "process_ns": 100000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 2,
+      "variant": "B",
+      "sample": 7,
+      "wall_ns": 96977852,
+      "main_ns": 96659378,
+      "process_ns": 100000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 3,
+      "variant": "B",
+      "sample": 1,
+      "wall_ns": 126650307,
+      "main_ns": 100711921,
+      "process_ns": 120000000,
+      "allocated": 17404664
+    },
+    {
+      "fork": 3,
+      "variant": "B",
+      "sample": 2,
+      "wall_ns": 99449757,
+      "main_ns": 99408496,
+      "process_ns": 90000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 3,
+      "variant": "B",
+      "sample": 3,
+      "wall_ns": 102134729,
+      "main_ns": 102093211,
+      "process_ns": 100000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 3,
+      "variant": "B",
+      "sample": 4,
+      "wall_ns": 100891108,
+      "main_ns": 100871187,
+      "process_ns": 100000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 3,
+      "variant": "B",
+      "sample": 5,
+      "wall_ns": 98815447,
+      "main_ns": 98771863,
+      "process_ns": 100000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 3,
+      "variant": "B",
+      "sample": 6,
+      "wall_ns": 99211243,
+      "main_ns": 98198051,
+      "process_ns": 100000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 3,
+      "variant": "B",
+      "sample": 7,
+      "wall_ns": 101594579,
+      "main_ns": 101564025,
+      "process_ns": 100000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 4,
+      "variant": "A",
+      "sample": 1,
+      "wall_ns": 175231107,
+      "main_ns": 166496806,
+      "process_ns": 170000000,
+      "allocated": 16946272
+    },
+    {
+      "fork": 4,
+      "variant": "A",
+      "sample": 2,
+      "wall_ns": 168125252,
+      "main_ns": 164601264,
+      "process_ns": 160000000,
+      "allocated": 16946120
+    },
+    {
+      "fork": 4,
+      "variant": "A",
+      "sample": 3,
+      "wall_ns": 164227473,
+      "main_ns": 164162942,
+      "process_ns": 170000000,
+      "allocated": 16946120
+    },
+    {
+      "fork": 4,
+      "variant": "A",
+      "sample": 4,
+      "wall_ns": 164109228,
+      "main_ns": 164038518,
+      "process_ns": 160000000,
+      "allocated": 16946120
+    },
+    {
+      "fork": 4,
+      "variant": "A",
+      "sample": 5,
+      "wall_ns": 164457784,
+      "main_ns": 164397601,
+      "process_ns": 170000000,
+      "allocated": 16946120
+    },
+    {
+      "fork": 4,
+      "variant": "A",
+      "sample": 6,
+      "wall_ns": 167331076,
+      "main_ns": 167149816,
+      "process_ns": 170000000,
+      "allocated": 16946120
+    },
+    {
+      "fork": 4,
+      "variant": "A",
+      "sample": 7,
+      "wall_ns": 170940518,
+      "main_ns": 170847352,
+      "process_ns": 180000000,
+      "allocated": 16946120
+    },
+    {
+      "fork": 5,
+      "variant": "A",
+      "sample": 1,
+      "wall_ns": 167122616,
+      "main_ns": 157563179,
+      "process_ns": 170000000,
+      "allocated": 16946272
+    },
+    {
+      "fork": 5,
+      "variant": "A",
+      "sample": 2,
+      "wall_ns": 160862154,
+      "main_ns": 157289684,
+      "process_ns": 160000000,
+      "allocated": 16946120
+    },
+    {
+      "fork": 5,
+      "variant": "A",
+      "sample": 3,
+      "wall_ns": 156616801,
+      "main_ns": 156547344,
+      "process_ns": 160000000,
+      "allocated": 16946120
+    },
+    {
+      "fork": 5,
+      "variant": "A",
+      "sample": 4,
+      "wall_ns": 156001331,
+      "main_ns": 155943685,
+      "process_ns": 160000000,
+      "allocated": 16946120
+    },
+    {
+      "fork": 5,
+      "variant": "A",
+      "sample": 5,
+      "wall_ns": 166056359,
+      "main_ns": 159048193,
+      "process_ns": 160000000,
+      "allocated": 16946120
+    },
+    {
+      "fork": 5,
+      "variant": "A",
+      "sample": 6,
+      "wall_ns": 156994491,
+      "main_ns": 156896282,
+      "process_ns": 160000000,
+      "allocated": 16946120
+    },
+    {
+      "fork": 5,
+      "variant": "A",
+      "sample": 7,
+      "wall_ns": 156474260,
+      "main_ns": 156388486,
+      "process_ns": 150000000,
+      "allocated": 16946120
+    },
+    {
+      "fork": 6,
+      "variant": "B",
+      "sample": 1,
+      "wall_ns": 119990453,
+      "main_ns": 102574343,
+      "process_ns": 120000000,
+      "allocated": 17404664
+    },
+    {
+      "fork": 6,
+      "variant": "B",
+      "sample": 2,
+      "wall_ns": 102035026,
+      "main_ns": 102009065,
+      "process_ns": 100000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 6,
+      "variant": "B",
+      "sample": 3,
+      "wall_ns": 106612008,
+      "main_ns": 99541245,
+      "process_ns": 100000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 6,
+      "variant": "B",
+      "sample": 4,
+      "wall_ns": 99461348,
+      "main_ns": 99397058,
+      "process_ns": 110000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 6,
+      "variant": "B",
+      "sample": 5,
+      "wall_ns": 99783394,
+      "main_ns": 99729153,
+      "process_ns": 100000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 6,
+      "variant": "B",
+      "sample": 6,
+      "wall_ns": 101857102,
+      "main_ns": 100184378,
+      "process_ns": 100000000,
+      "allocated": 17404512
+    },
+    {
+      "fork": 6,
+      "variant": "B",
+      "sample": 7,
+      "wall_ns": 100738167,
+      "main_ns": 100685653,
+      "process_ns": 100000000,
+      "allocated": 17404512
+    }
+  ],
+  "summary": {
+    "A": {
+      "wall_ns": {
+        "p50": 164109228,
+        "p95": 175231107
+      },
+      "main_ns": {
+        "p50": 161617766,
+        "p95": 167149816
+      },
+      "process_ns": {
+        "p50": 160000000,
+        "p95": 170000000
+      },
+      "allocated": {
+        "p50": 16946120,
+        "p95": 16946272
+      }
+    },
+    "B": {
+      "wall_ns": {
+        "p50": 100380206,
+        "p95": 121187585
+      },
+      "main_ns": {
+        "p50": 99632739,
+        "p95": 102093211
+      },
+      "process_ns": {
+        "p50": 100000000,
+        "p95": 120000000
+      },
+      "allocated": {
+        "p50": 17404512,
+        "p95": 17404664
+      }
+    }
+  }
+}
