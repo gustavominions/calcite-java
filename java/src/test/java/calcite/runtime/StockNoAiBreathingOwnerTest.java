@@ -41,7 +41,7 @@ public final class StockNoAiBreathingOwnerTest {
                 if(current==1&&p.equals(COL))floor.set(9,15,8,water);
                 doc=doc.withSection(ChunkSectionNbt.create(3).withPalette(floor.kind(),REG.blockStates(),floor));
                 var liquid=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates().size(),0);
-                for(int x=0;x<16;x++)for(int z=0;z<16;z++)for(int y=0;y<=(current==2?0:2);y++)liquid.set(x,y,z,water);
+                for(int x=0;x<16;x++)for(int z=0;z<16;z++)for(int y=0;y<=(current>=3?-1:current==2?0:2);y++)liquid.set(x,y,z,water);
                 if(current==1&&p.equals(COL))liquid.set(9,0,8,0);
                 if(p.equals(COL)){liquid.set(11,1,8,sensor("inactive",0));if(pair)liquid.set(13,1,8,shrieker());}
                 doc=doc.withSection(ChunkSectionNbt.create(4).withPalette(liquid.kind(),REG.blockStates(),liquid));
@@ -100,17 +100,18 @@ public final class StockNoAiBreathingOwnerTest {
     }
     private static void run(String species,int current,boolean silent,List<String[]> expected,String[] hurt,String[] splash,String[] cold,List<Long> slotsExpected,
                             PinnedVanillaRegistrySnapshot registry,boolean dryEyes,boolean damageRoute,boolean invulnerable)throws Exception{
+        boolean dryEntry=current>=3, brokenSource=current==4;
         var root=Files.createTempDirectory("stock-noai-breathing");
         var age=new AtomicLong();
         try{
             var disk=new ItemEntityAnvil(root.resolve("entities"));
             var input=new LinkedHashMap<String,Tag>();
             input.put("id",new StringTag("minecraft:"+species));input.put("UUID",LiveItemEntities.uuidTag(ID));
-            input.put("Pos",vec(new Vec3(8.5,dryEyes?64.70:64.1,8.5)));input.put("Motion",vec(new Vec3(0,0,0)));
+            input.put("Pos",vec(new Vec3(8.5,dryEntry?70.1:dryEyes?64.70:64.1,8.5)));input.put("Motion",vec(new Vec3(0,0,0)));
             input.put("Rotation",new ListTag(5,List.of(new FloatTag(0),new FloatTag(0))));
             input.put("OnGround",new ByteTag((byte)0));input.put("Age",new IntTag(0));
             float health=species.equals("sheep")?8F:10F;
-            input.put("Health",new FloatTag(health));input.put("Air",new ShortTag((short)(dryEyes?298:-18)));input.put("fall_distance",new DoubleTag(4));
+            input.put("Health",new FloatTag(health));input.put("Air",new ShortTag((short)(dryEntry?300:dryEyes?298:-18)));input.put("fall_distance",new DoubleTag(dryEntry?0:4));
             input.put("NoGravity",new ByteTag((byte)1));input.put("NoAI",new ByteTag((byte)1));input.put("PersistenceRequired",new ByteTag((byte)1));
             if(silent)input.put("Silent",new ByteTag((byte)1));if(invulnerable)input.put("Invulnerable",new ByteTag((byte)1));
             if(species.equals("cow"))input.put("sound_variant",new StringTag("minecraft:moody"));
@@ -151,7 +152,7 @@ public final class StockNoAiBreathingOwnerTest {
                     vibrations.postResidentDamage(event);eq(slots(level),before);damagePosts.incrementAndGet();
                 });
                 var posts=new AtomicInteger();physics.nativeGroundPosts(event->{
-                    eq(event.event(),"minecraft:splash");eq(event.source(),ID);eq(age.get(),5L);
+                    eq(event.event(),"minecraft:splash");eq(event.source(),ID);if(dryEntry){if(age.get()!=32L&&age.get()!=54L)throw new AssertionError("late/duplicate splash");}else eq(age.get(),5L);
                     eq(slots(level),slotsExpected);var before=slots(level);vibrations.postBodyGround(event);eq(slots(level),before);
                     posts.incrementAndGet();
                 });
@@ -163,7 +164,55 @@ public final class StockNoAiBreathingOwnerTest {
                 eq(entities.mobViews().size(),1);sim.bindRandomTicks(()->0,new Random(0));sim.tickAt(false,age.get(),0);
                 var tracker=new LiveResidentMobTracker(registry);
                 var viewer=new Vec3(8.5,64.1,9);
-                                checkAir(tracker.refresh(entities,viewer,5,c->true),dryEyes?298:-18);
+                if(dryEntry){
+                    var at=new Vec3(8.5,70.1,8.5);var still=new Vec3(0,0,0);
+                    var held=entities.loadedColumns();int count=0,ambient=0;
+                    for(var row:expected){
+                        int tick=Integer.parseInt(row[1]);age.set(tick);
+                        if(tick==32||tick==46||tick==54){
+                            int state=tick==46?0:REG.blockStates().decode(new StringTag("minecraft:water"));
+                            var edit=level.editable(COL).orElseThrow().world();
+                            for(int y=69;y<75;y++)for(int z=6;z<=10;z++)for(int x=6;x<=10;x++)edit.setBlock(x,y,z,state);
+                        }
+                        // A single unproved wet shell retires the dry
+                        // source; removing the obstruction cannot reseed it.
+                        if(brokenSource&&(tick==32||tick==33)){
+                            var edit=level.editable(COL).orElseThrow().world();
+                            edit.setBlock(9,70,8,REG.blockStates().decode(new StringTag(tick==32?"minecraft:glass":"minecraft:water")));
+                        }
+                        level.clearResidentReadSlots();int n=sounds.size();
+                        entities.tick(List.of(COL),tick,2);var v=entities.mobViews().getFirst();
+                        eq(v.uuid(),ID);eq(v.position(),at);eq(v.velocity(),still);eq(v.health(),health);
+                        if(brokenSource&&tick>=32){
+                            eq(posts.get(),0);eq(sounds.size(),0);eq(entities.bodyRandomState(ID).isEmpty(),true);
+                            eq(entities.loadedColumns(),held);if(tick==34)return;continue;
+                        }
+                        eq(v.air(),Integer.parseInt(row[2]));eq(entities.loadedColumns(),held);
+                        if(tick>=32)eq(entities.bodyRandomState(ID).orElseThrow().seed(),Long.parseLong(row[3]));
+                        int sp=Integer.parseUnsignedInt(row[4]),vc=Integer.parseUnsignedInt(row[5]);
+                        if(sp!=0)count++;if(vc!=0)ambient++;
+                        eq(posts.get(),count);eq(sounds.size()-n,silent?0:(sp==0?0:1)+(vc==0?0:1));
+                        if(!silent&&sp!=0){var sound=sounds.get(n++);eq(sound.at(),at);eq(sound.kind().name(),"minecraft:entity.generic.splash");
+                            eq(sound.kind().volume(),0F);eq(Float.floatToRawIntBits(sound.pitch()),sp);}
+                        if(!silent&&vc!=0){var sound=sounds.get(n);eq(sound.at(),at);eq(sound.kind().name().endsWith(".ambient"),true);
+                            eq(Float.floatToRawIntBits(sound.pitch()),vc);}
+                        if(tick==32){var chosen=selector(play);var event=(CompoundTag)chosen.children().get("event");
+                            eq(event.children().get("game_event"),new StringTag("minecraft:splash"));
+                            eq(event.children().get("source"),LiveItemEntities.uuidTag(ID));eq(event.children().get("pos"),vec(at));}
+                        vibrations.tick(Set.of(SENSOR.chunk()));
+                        if(tick==42)eq(play.blockEntity(SENSOR).orElseThrow().children().get("last_vibration_frequency"),new IntTag(2));
+                    }
+                    eq(count,2);eq(ambient,1);eq(expected.size(),140);
+                    int air=entities.mobViews().getFirst().air();entities.flush(140,()->{});
+                    var saved=new ItemEntityAnvil(root.resolve("entities")).read(COL).entities().getFirst();
+                    eq(saved.children().get("Air"),new ShortTag((short)air));eq(saved.children().get("Pos"),vec(at));
+                    entities.unload(COL);entities.activate(COL);age.set(141);
+                    entities.tick(List.of(COL),141,2);var reopened=entities.mobViews().getFirst();
+                    eq(reopened.entity(),2);eq(reopened.position(),at);eq(reopened.air(),air-1);
+                    eq(entities.bodyRandomState(ID).orElseThrow().seed(),Long.parseLong(cold[1]));
+                    eq(posts.get(),2);return;
+                }
+                checkAir(tracker.refresh(entities,viewer,5,c->true),dryEyes?298:-18);
                 if(invulnerable){
                     for(int t=1;t<=2;t++){age.set(t);entities.tick(List.of(COL),t,2);vibrations.tick(Set.of(SENSOR.chunk()));}
                     var live=entities.mobViews().getFirst();eq(live.air(),0);eq(live.health(),health);
@@ -282,6 +331,13 @@ public final class StockNoAiBreathingOwnerTest {
                 run(species,current,false,expected,hurt,splash,cold,slotsExpected,registry,false,true,true);
         }
         for(boolean route:List.of(false,true))run("cow",0,false,nativeRows.stream().filter(r->r[0].equals("e")).toList(),null,null,null,slotsExpected,registry,true,route,false);
+        var dry=nativeRows.stream().filter(r->r[0].equals("w")).toList();
+        var wc=nativeRows.stream().filter(r->r[0].equals("wc")).findFirst().orElseThrow();
+        for(String species:List.of("cow","pig","sheep","mooshroom"))
+            run(species,3,species.equals("sheep"),dry,null,null,wc,slotsExpected,registry,false,false,false);
+        run("cow",4,false,dry,null,null,wc,slotsExpected,registry,false,false,false);
+        System.out.println("unproved mixed shell refused before splash; removing it did not reconstruct the lost body stream");
+        System.out.println("4 dry-origin adults, 560 physical turns + 4 cold admissions, 8 splash events; exact oxygen and post-entry body RNG including native ambient at tick 44; unchanged holders and sensor frequency 2");
         System.out.println("wet feet/dry eyes refill cap; sixteen actual NoAI adults incl eight native ENTITY_DAMAGE→freq7 sensor-only headless pairs, no invulnerable or dry-eyes post: 96 native oxygen/current/ambient/hurt/splash RNG turns incl 16 cold Anvil re-admissions, physical Air -19→0→4→8→7→6 and damage2, real paired bubble67 then damage event and air metadata, no late replay");
     }
 }

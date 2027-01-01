@@ -68,6 +68,37 @@ pub fn main(){
   _=dry_eyes.body.random.next_int_below(1000)
   println("e {tick} {dry_eyes.air()} {dry_eyes.body.random.raw_seed()}")
  }
+ // Stationary NoAI loaded dry: the same living/body stream spends
+ // every ambient draw, including across both later water entries.
+ var dry_r=LegacyRandom.new(mix_stafford13(1785i64^1i64))
+ _=insecure_uuid(mut dry_r)
+ _=dry_r.next_float()
+ var dry=Mob{living:Living{body:Body{random:dry_r},air_count:300}}
+ var was_wet=false
+ var dry_quiet=0
+ for tick in 1..=140 {
+  let wet=(tick>=32 and tick<=45) or tick>=54
+  var splash:u32=0
+  if wet and not was_wet {
+   let (volume,pitch)=splash_draws(mut dry.living.body.random,0.9f32,0.0,0.0,0.0)
+   assert(volume==0.0f32)
+   splash=pitch.to_bits()
+  }
+  if wet {let prior=dry.living.air();dry.living.air_count=dry.living.less_air(LivingFacts(),prior)}
+  else if dry.living.air()<300 {dry.living.air_count=dry.living.more_air()}
+  let drawn=dry.living.body.random.next_int_below(1000)
+  let due=drawn<dry_quiet
+  dry_quiet+=1
+  var voice:u32=0
+  if due {dry_quiet=-120;voice=dry.voice_pitch().to_bits()}
+  println("w {tick} {dry.living.air()} {dry.living.body.random.raw_seed()} {splash} {voice} {dry_quiet}")
+  was_wet=wet
+ }
+ var recold=LegacyRandom.new(mix_stafford13(1785i64^2i64))
+ _=insecure_uuid(mut recold)
+ _=recold.next_float()
+ _=recold.next_int_below(1000)
+ println("wc {recold.raw_seed()}")
  for current in [0,1] {
   let level=Level{cache:ChunkReads.new()}
   var r=LegacyRandom.new(mix_stafford13(1785i64^1i64))

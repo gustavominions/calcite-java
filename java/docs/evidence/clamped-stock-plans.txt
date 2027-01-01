@@ -1,0 +1,1 @@
+clamped stock plans: 21 full (1508886 bytes), 21 corners (1351150 bytes), 91172 raw CPU corner bytes; 14 empty shapes and 17 foreign outer-level cuts refused; 2952460 bytes sha256 cdf243dca223b26013b8e73ad6ff89b85e93ae939ac88f549e9829255b23fe98

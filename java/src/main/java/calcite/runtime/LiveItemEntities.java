@@ -379,6 +379,10 @@ public final class LiveItemEntities {
         default Vec3 nativeNoAiBubble(Vec3 feet,float width,float height,Vec3 velocity){return null;}
         default NativeProjectileFluid nativeNoAiBreathingFluid(UUID source,Vec3 at,Vec3 velocity,float width,float height,float eyes,
                 boolean wasWet,boolean first,boolean silent,WorldgenRandom.Legacy random,boolean mayDrown,boolean grounded,double fall){return null;}
+        /** Optional dry-owner transition. A dry or unproved candidate has
+         * no effect on native random, holders, read order or ambient time. */
+        default NativeProjectileFluid nativeNoAiWaterEntry(UUID source,Vec3 at,Vec3 velocity,float width,float height,float eyes,
+                boolean first,boolean silent,WorldgenRandom.Legacy random,boolean mayDrown,double fall){return null;}
         /** Immobile/dead body: source-water current before native snap; no
          * FloatGoal, oxygen or living inside-effect owner is introduced. */
         default NativeDryStroll nativeDryStroll(Vec3 feet,float width,float height,float eyes,Vec3 snapped,double fall,

@@ -1,0 +1,88 @@
+/// CPU-only clamped stock plan witness (D2619), pinned Calx 0a957126.
+/// Build at src/native_clamped_stock_plans.calx; the only argument is the verified vanilla JAR.
+module native_clamped_stock_plans
+
+import json.tree.{Json}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar}
+import registry.builtin.{builtin_entries, builtin_names}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import world.chunk.{BlockStates}
+import world.states.{StateCodec}
+import worldgen.density.{Functions, data_json}
+import worldgen.gpu_program.{GridProgram, translate}
+import gpu.plan.{put_count, put_text, put_u32}
+import std.io.{write, flush}
+import std.env.{args}
+import worldgen.terrain.{clamped, precompile_shape, read_shape}
+import worldgen.sampler.{Context, corner_values, volume}
+
+fn blocks() -> Registry {
+    let names = builtin_names()
+    for i in 0..names.len() {
+        if names[i] == "block" {
+            var r = Registry.new(Identifier { namespace: String("minecraft"), path: String("block") }, false)
+            for e in builtin_entries(i) {
+                r.add(Identifier { namespace: String("minecraft"), path: e.copy() }, none)
+            }
+            return r
+        }
+    }
+    panic("no blocks")
+}
+
+
+fn append_plan(out: mut List<u8>, g: GridProgram) {
+    var record = List<u8>()
+    g.plan.write(mut record)
+    put_count(mut out, record.len())
+    out.extend(record)
+}
+
+pub fn main() {
+    let argv = args()
+    assert(argv.len() == 1, "expected local vanilla jar")
+    let zip = Data.of_zip(vanilla_jar(argv[0].copy())!)
+    let states = BlockStates.new([], [], 64u32)
+    for name in ["overworld", "large_biomes", "amplified", "nether", "end", "caves", "floating_islands"] {
+        let Json.Object(m) = data_json(zip, "minecraft:{name}", String("noise_settings"))! else panic("missing settings")
+        let legacy = m.any(|p| p.key == "legacy_random_source" and p.value == Json.Bool(true))
+        var functions = Functions.new(legacy, 3070)
+        var shape = read_shape(mut functions, zip, m, StateCodec.new(blocks()), states)!
+        precompile_shape(mut functions, mut shape)
+        let root = shape.density_root() ?? panic("missing density")
+        for (level_min, level_height) in [(-32, 96), (-96, 128), (96, 288), (1024, 16), (-128, 16)] {
+            let (low, height) = clamped(shape, level_min, level_height)
+            var out = List<u8>()
+            put_text(mut out, String(name))
+            for word in [level_min, level_height, low, height] { put_u32(mut out, u32.wrap(word)) }
+            if height <= 0 {
+                match translate(functions.program, root, low, height, none) {
+                    ok(_) => panic("empty shape produced a plan"),
+                    err(_) => {},
+                }
+                write(out)
+                continue
+            }
+            let filled = translate(functions.program, root, low, height, shape.fill_facts(states))!
+            assert(filled.fill != none, "missing stock fill")
+            let corners = translate(functions.program, root, low, height, none)!
+            assert(corners.fill == none, "unexpected fill")
+            append_plan(mut out, filled)
+            append_plan(mut out, corners)
+            var ctx = Context.new(true)
+            let volume_of = volume(16, height, 16, -48, low, 80, 1, 1, 1)!
+            var words = List<u8>()
+            for id in corners.ids {
+                for f in corner_values(functions.program, mut ctx, id, volume_of)! {
+                    put_u32(mut words, f.to_bits())
+                }
+            }
+            put_count(mut out, words.len())
+            out.extend(words)
+            write(out)
+        }
+    }
+    flush()
+}

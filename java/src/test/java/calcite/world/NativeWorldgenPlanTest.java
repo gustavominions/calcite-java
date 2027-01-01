@@ -111,7 +111,11 @@ public final class NativeWorldgenPlanTest {
             if(name.equals("overworld")){
                 refuses(()->noFill.plan().stockLayout(grid,layout));
                 refuses(()->plan.stockCornerLayout(grid));
-                refuses(()->owner.nativeStockCornerPlan(-3,5,new NoiseTerrain.Level(low,height-16)));
+                // Native translates a clipped stock shape, but its grid must
+                // not validate the old nominal plan (or vice versa).
+                var smaller=owner.nativeStockCornerPlan(-3,5,new NoiseTerrain.Level(low,height-16));
+                refuses(()->noFill.plan().stockCornerLayout(smaller.reference().layout()));
+                refuses(()->smaller.plan().stockCornerLayout(grid));
                 byte[] nonzeroSeed=noFillBytes.clone();var in=little(nonzeroSeed);
                 skipBytes(in);skipBytes(in);in.getInt();in.getInt();skipBytes(in);
                 check(in.getInt()>=64,"corner-only layer metadata");

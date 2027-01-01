@@ -200,6 +200,43 @@ The native CPU oracle accepts `<verified vanilla jar> corner-plan`; its
 optional fifth Java test argument checks all the native fixture bytes,
 while the ordinary test checks the same native digest. The reader
 rejects a corner-only layout presented as full fill, the reverse,
-nonzero aquifer seed slots, and incomplete stock extents. These plans
+nonzero aquifer seed slots, and receipts bound to a different world extent. These plans
 remain inert: the producer gives only CPU-owned words, not a device
 result or an admission change.
+
+### Clipped stock dimensions
+
+Native `card_terrain` calls `terrain.clamped` before `gpu_program.translate`.
+A world's section-aligned bounds need not equal the stock noise settings:
+the low bound is the greater of the two bottoms and the high bound is the
+lesser of the two exclusive tops. Java's existing CPU fill takes that
+intersection. Its offline plan compiler now uses the same intersection for
+both corner-only and full plans, including the prefix, vertical sample
+count, aquifer rows, scratch/result strides and batch cap. No overlap
+produces no plan. A full CPU receipt is still bound to its original
+generator, chunk and **world** bounds, not just to its clipped grid.
+
+The independent native CPU witness uses the seven original settings at
+seed 3070 and chunk (-3,5), and world bounds (bottom,height) (-32,96),
+(-96,128), (96,288), (1024,16) and (-128,16). Of 35 requests,
+21 yield 21 full plans and 21 corner-only plans; 14 are disjoint.
+The 1,508,886 full-plan bytes, 1,351,150 corner-plan bytes and 91,172
+actual native CPU corner bytes were compared byte-for-byte. Including
+frame labels and bounds this is 2,952,460 bytes, SHA-256
+`cdf243dca223b26013b8e73ad6ff89b85e93ae939ac88f549e9829255b23fe98`.
+All 17 attempts to substitute a different outer extent with the exact
+same clipped noise extent for a full receipt were rejected.
+
+Reproduce using the pinned native source `0a95712650ed9b8e`, compiler
+`ff3db0faa923` and local verified 26.4.1 JAR (SHA-1
+`20079a472e74225dc17f924ae69eb7710b372f58`). In an isolated native
+checkout copy `java/tools/native_clamped_stock_plans.calx` to
+`src/native_clamped_stock_plans.calx`, build it with `calx build --release`
+and run it with the JAR as its only argument. Pass the resulting stdout
+file to `calcite.world.NativeClampedStockPlansTest` for direct comparison;
+without an argument the test checks the pinned transcript digest. The
+existing nominal shapes keep their original full and corner-only plans.
+
+This fixes the CPU translation's geometry for the seven existing stock
+graphs only. No custom graph, new runtime path, card execution, external
+terrain result or speed improvement is claimed.

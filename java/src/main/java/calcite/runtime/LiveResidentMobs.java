@@ -215,7 +215,7 @@ final class LiveResidentMobs {
         long drownSequence,drownDamageSequence;
         WorldgenRandom.Legacy breathingRandom;
         ResidentIdleAmbient breathingAmbient;ResidentIdleAmbient.Kind breathingKind;
-        boolean breathingWet,breathingTurn,breathingStriking,breathingBubble;
+        boolean breathingWet,breathingTurn,breathingStriking,breathingBubble,dryBreathingSource;
         void retireBreathing(){breathingRandom=null;breathingTurn=false;}
         WorldgenRandom.Legacy cactusRandom;
         ResidentIdleAmbient cactusAmbient;
@@ -1219,6 +1219,7 @@ final class LiveResidentMobs {
                 // A missing field keeps precisely that constructor value.
                 if(mob.chickenEgg!=null&&!f.containsKey("EggLayTime"))mob.eggTime=nativeBirth.eggTime();
                 mob.savedAmbientRandom=WorldgenRandom.Legacy.fromState(nativeBirth.state());
+                mob.dryBreathingSource=canonicalBreathing&&mob.fireTicks==0;
                 if(mob.fireTicks>0)mob.shortBurnExpected=mob.fireTicks;
             }
         }else if(savedAmbientSeeds!=null&&canonicalSavedFloat(mob)&&world.residentInWater(mob.box())){
@@ -4285,15 +4286,33 @@ final class LiveResidentMobs {
      * admitted; actual nonlethal environmental damage reuses combat. */
     private void tickNativeBreathingBase(Mob m,LiveItemEntities owner)throws IOException{
         m.breathingTurn=false;
-        if(m.breathingRandom==null)return;
+        // The previously admitted stationary dry body owns precisely the
+        // same native random + ambient timer. Transfer them only at an
+        // actual admitted water base turn, before this turn's ambient draw.
+        boolean entering=m.breathingRandom==null;
+        if(entering&&(!m.dryBreathingSource||m.ambientUnproved||m.savedAmbientRandom==null
+                ||m.age>0&&(m.ambient==null||m.ambientKind==null)||m.air!=300
+                ||m.hurtTime!=0||m.lastLivingAttacker!=null||m.lastPlayer!=null
+                ||m.panicTicks!=0||m.ground||m.fallDistance!=0||m.stuck!=LiveItemEntities.ResidentStuck.NONE
+                ||!m.velocity.equals(SavedBodyMotion.REST)))return;
         var still=new Vec3(0,0,0);
         if(!m.noAi()||m.health<=0||m.fireTicks!=0||m.wards!=null||m.protection!=null||m.impulse!=null
                 ||!m.equipment.isEmpty()||m.pendingLidMove||!knownCarryPeer(m)||ambientSounds==null
                 ||!isolatedDryCarry(m,still)||!owner.simpleCarryResidents(m.box(),still)){m.retireBreathing();return;}
         boolean mayDrown=m.air>-19||m.health>2||m.invulnerable;
-        var fluid=world.nativeNoAiBreathingFluid(m.uuid,m.pos,m.velocity,(float)m.width(),(float)m.height(),m.eyeHeight(),
-                m.breathingWet,m.age==0,m.presentation.silent(),m.breathingRandom,mayDrown,m.ground,m.fallDistance);
-        if(fluid==null){m.retireBreathing();return;}
+        var fluid=entering
+                ?world.nativeNoAiWaterEntry(m.uuid,m.pos,m.velocity,(float)m.width(),(float)m.height(),m.eyeHeight(),
+                    m.age==0,m.presentation.silent(),m.savedAmbientRandom,mayDrown,m.fallDistance)
+                :world.nativeNoAiBreathingFluid(m.uuid,m.pos,m.velocity,(float)m.width(),(float)m.height(),m.eyeHeight(),
+                    m.breathingWet,m.age==0,m.presentation.silent(),m.breathingRandom,mayDrown,m.ground,m.fallDistance);
+        if(fluid==null){if(!entering)m.retireBreathing();return;}
+        if(entering){
+            m.breathingRandom=m.savedAmbientRandom;
+            m.breathingAmbient=m.ambient!=null?m.ambient:new ResidentIdleAmbient();
+            m.breathingKind=m.ambientKind!=null?m.ambientKind:
+                    ResidentIdleAmbient.stock(m.name,m.appearance==null?"minecraft:classic":m.appearance.sound());
+            m.savedAmbientRandom=null;m.ambient=null;m.ambientKind=null;m.dryBreathingSource=false;m.ambientUnproved=true;
+        }
         m.breathingTurn=true;m.breathingWet=fluid.wet();m.breathingBubble=fluid.submergedBubble();m.velocity=fluid.velocity();m.airObserved=true;
         if(fluid.waterEyes()){
             if(--m.air<=-20){

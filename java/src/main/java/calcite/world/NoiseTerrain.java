@@ -249,12 +249,27 @@ public final class NoiseTerrain {
         return density.nativeAquiferNoiseText(bound);
     }
 
+    /** Native card_terrain clamps the stock shape to the requested world bounds
+     * before translating either plan. The CPU fill stays bound to the original
+     * level, even if another world extent clips to the very same noise rows. */
+    private Level stockPlanExtent(Level level){
+        int low=Math.max(settings.minY,level.minY());
+        int high=Math.min(settings.minY+settings.height,level.topExclusive());
+        if(high<=low)throw new IllegalArgumentException("empty stock plan extent");
+        return new Level(low,high-low);
+    }
+    private void verifyStockPlanCut(NativeTerrainFill cut,int cx,int cz,Level level){
+        cut.verify(this,cx,cz,level);
+        var extent=stockPlanExtent(level);
+        var grid=cut.corners();
+        if(grid.low()!=extent.minY()||grid.height()!=extent.height())
+            throw new IllegalArgumentException("stock plan grid differs from clamped shape");
+    }
+
     /** Complete inert selected-stock source; still bound to the real CPU
      * receipt and verified immutable layer table, not an executable plan. */
     String nativeProgramText(NativeTerrainFill cut,int cx,int cz,Level level,NativeNoiseLayers.Bound bound){
-        cut.verify(this,cx,cz,level);
-        if(level.minY()!=settings.minY||level.height()!=settings.height)
-            throw new IllegalArgumentException("not a complete stock program extent");
+        verifyStockPlanCut(cut,cx,cz,level);
         return NativeStockProgramText.emit(cut.corners(),cut.layout(),bound,
                 nativeCornerText(cut,cx,cz,level,bound),nativeBlockText(cut,cx,cz,level),
                 settings.sea,fluid==LAVA,settings.fluid.equals("water"),fluid==AIR,density.legacyRandom(),settings==Setting.END);
@@ -264,9 +279,7 @@ public final class NoiseTerrain {
      * including fresh seeded noise constants and first-use table order.
      * A native serialized plan is not required or read by this method. */
     NativeWorldgenPlan nativeStockPlan(NativeTerrainFill cut,int cx,int cz,Level level){
-        cut.verify(this,cx,cz,level);
-        if(level.minY()!=settings.minY||level.height()!=settings.height)
-            throw new IllegalArgumentException("not a complete stock plan extent");
+        verifyStockPlanCut(cut,cx,cz,level);
         var built=density.nativeNoiseConstruction(settings.localAquifer);
         var lowered=nativeCornerText(cut,cx,cz,level,built);
         String source=NativeStockProgramText.emit(cut.corners(),cut.layout(),built,lowered,
@@ -281,9 +294,8 @@ public final class NoiseTerrain {
      * corner grid, no material fill, surface levels or aquifer seed slots.
      * No device, executable or externally supplied result is involved. */
     CornerPlan nativeStockCornerPlan(int cx,int cz,Level level){
-        if(level.minY()!=settings.minY||level.height()!=settings.height)
-            throw new IllegalArgumentException("not a complete stock corner plan extent");
-        var corners=density.cpuCornerReference(cx,cz,level.minY(),level.height());
+        var extent=stockPlanExtent(level);
+        var corners=density.cpuCornerReference(cx,cz,extent.minY(),extent.height());
         var grid=corners.layout();
         // Native precompile_shape still compiles the aquifer's samplers,
         // while translate(facts:none) leaves the seed slots zero.

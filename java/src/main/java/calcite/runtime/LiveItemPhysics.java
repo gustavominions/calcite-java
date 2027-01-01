@@ -117,20 +117,34 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
      * before the splash dispatcher asks the surrounding FULL chunks. */
     @Override public LiveItemEntities.NativeProjectileFluid nativeProjectileFluid(java.util.UUID source,Vec3 at,Vec3 velocity,float width,float height,float eyes,boolean wasWet,
             boolean first,boolean silent,calcite.world.WorldgenRandom.Legacy random){
-        return ordinaryStockFluid(source,at,velocity,width,height,eyes,wasWet,first,silent,random,false,true,false,0);
+        return ordinaryStockFluid(source,at,velocity,width,height,eyes,wasWet,first,silent,random,false,true,false,0,false);
     }
     @Override public LiveItemEntities.NativeProjectileFluid nativeNoAiBreathingFluid(java.util.UUID source,Vec3 at,Vec3 velocity,
             float width,float height,float eyes,boolean wasWet,boolean first,boolean silent,calcite.world.WorldgenRandom.Legacy random,boolean mayDrown,boolean grounded,double fall){
-        return ordinaryStockFluid(source,at,velocity,width,height,eyes,wasWet,first,silent,random,true,mayDrown,grounded,fall);
+        return ordinaryStockFluid(source,at,velocity,width,height,eyes,wasWet,first,silent,random,true,mayDrown,grounded,fall,false);
+    }
+    @Override public LiveItemEntities.NativeProjectileFluid nativeNoAiWaterEntry(java.util.UUID source,Vec3 at,Vec3 velocity,
+            float width,float height,float eyes,boolean first,boolean silent,calcite.world.WorldgenRandom.Legacy random,boolean mayDrown,double fall){
+        return ordinaryStockFluid(source,at,velocity,width,height,eyes,false,first,silent,random,true,mayDrown,false,fall,true);
     }
     private LiveItemEntities.NativeProjectileFluid ordinaryStockFluid(java.util.UUID source,Vec3 at,Vec3 velocity,float width,float height,float eyes,
-            boolean wasWet,boolean first,boolean silent,calcite.world.WorldgenRandom.Legacy random,boolean living,boolean mayDrown,boolean grounded,double fall){
+            boolean wasWet,boolean first,boolean silent,calcite.world.WorldgenRandom.Legacy random,boolean living,boolean mayDrown,boolean grounded,double fall,boolean wetOnly){
         if(random==null||groundPost==null||projectileSplashSound==null||!headlessFrameAudienceFree()
                 ||!(residentFluids instanceof LiveFluidCurrents delegate))return null;
-        var half=width/2F;var body=new Aabb(at.x()-half,at.y(),at.z()-half,at.x()+half,at.y()+height,at.z()+half);var plan=residentReadPlan();
+        var half=width/2F;var body=new Aabb(at.x()-half,at.y(),at.z()-half,at.x()+half,at.y()+height,at.z()+half);
+        // A dry→wet handoff has no read/clock side effects on ordinary
+        // dry ticks. The source palette occupancy check is not a load.
+        if(wetOnly){
+            boolean any=false;
+            for(int z=floor(body.minZ())>>4;z<=floor(body.maxZ())>>4&&!any;z++)
+                for(int x=floor(body.minX())>>4;x<=floor(body.maxX())>>4&&!any;x++)
+                    any=delegate.hasFluidSections(x,z,floor(body.minY()),floor(body.maxY()));
+            if(!any)return null;
+        }
+        var plan=residentReadPlan();
         var reads=new OrdinaryStockFluidReads(delegate,plan,false,living);
         var fluid=calcite.game.FluidCurrents.at(reads,body,false,new calcite.game.FluidCurrents.Eyes(floor(at.x()),at.y()+(double)eyes,floor(at.z())));
-        if(!reads.valid||fluid.lavaDepth()>0)return null;
+        if(!reads.valid||fluid.lavaDepth()>0||wetOnly&&!(fluid.waterDepth()>0))return null;
         boolean waterAir=fluid.waterEyes(),submergedBubble=false;
         if(living){
             // Living.breathe reads the actual eye block even when eyes
