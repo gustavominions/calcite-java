@@ -53,6 +53,13 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
  * Does not generate chunks, start a listener or implicitly write saves. Entity ownership is an explicit opt-in.
  */
 public final class SavedWorldStart implements AutoCloseable {
+    /** Minted only after all selected physical MCA before-images,
+     * write preflights and permits have passed on the actual worker. */
+    static final class QueueJournalReady implements StockWorldRescue.OrdinarySpatialReady {
+        private final StockWorldRescue.OrdinarySpatialCapture source;
+        private QueueJournalReady(StockWorldRescue.OrdinarySpatialCapture source){this.source=source;}
+        public StockWorldRescue.OrdinarySpatialCapture source(){return source;}
+    }
     private static final String OVERWORLD="minecraft:overworld", NETHER="minecraft:the_nether", END="minecraft:the_end";
     private static final int WORLD_EDGE=29_999_984, MAX_SEARCH_RADIUS=16, MAX_PREPARED_WIRE_BYTES=32<<20;
     private static final List<String> VANILLA_DIMS=List.of(OVERWORLD,NETHER,END);
@@ -167,6 +174,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private StockMapStore stockMapStore;
     private StockCommandStorage stockCommandStorage;
     private StockScoreboardSave stockScoreboardSave;
+    private StockInitialScoreboardSave ordinaryInitialScoreOwner;
     private StockRandomSequenceSave ordinaryRandomSequenceOwner;
     private StockFunctionSchedule ordinaryScheduleOwner;
     private StockStopwatchSave ordinaryStopwatchOwner;
@@ -1624,7 +1632,10 @@ public final class SavedWorldStart implements AutoCloseable {
         }
         public void checkpoint(CompoundTag before,CompoundTag next)throws IOException{
             synchronized(SavedWorldStart.this){
-                check();requireKnownSave();
+                check();
+                if(fixedPending.containsKey(ordinaryInitialScoreOwner))
+                    throw new IOException("initial scoreboard awaits exact physical checkpoint");
+requireKnownSave();
                 if(!data.equals(before))throw new IOException("scoreboard owner snapshot changed");
                 if(next.equals(data))return;
                 changedSinceLoad=true; // never overwrite younger actual committed edits
@@ -1669,7 +1680,8 @@ public final class SavedWorldStart implements AutoCloseable {
             // A current already-packed source remains untouched.
             if(source.image().bytes()!=null&&packed.equals(data))return Optional.empty();
             source.verify();board.initialClaimed=true;
-            return Optional.of(new StockInitialScoreboardSave(board,source,board.image,board.data,packed));
+            ordinaryInitialScoreOwner=new StockInitialScoreboardSave(board,source,board.image,board.data,packed);
+            return Optional.of(ordinaryInitialScoreOwner);
         }catch(IOException|IllegalArgumentException unsuitable){return Optional.empty();}
     }
     /** Exact cut of a particular already-owned fixed ordinary bank. It
@@ -1741,6 +1753,7 @@ public final class SavedWorldStart implements AutoCloseable {
         public boolean hasCheckpointWork(){synchronized(SavedWorldStart.this){return current();}}
         public void checkpoint()throws IOException{
             synchronized(SavedWorldStart.this){
+                if(fixedPending.containsKey(this)){active();requireKnownSave();return;}
                 var cut=captureCheckpoint();
                 if(cut==null){disabled=true;return;}
                 publishCheckpoint(cut);
@@ -5039,8 +5052,21 @@ public final class SavedWorldStart implements AutoCloseable {
                     var journal=rescue;long generation=journal==null?0:journal.captureTerrainGeneration();
                     long timestamp=Clock.systemUTC().instant().getEpochSecond();
                     if(timestamp<0||timestamp>0xffff_ffffL)throw new IOException("invalid region pass write timestamp");
+                    StockWorldRescue.OrdinarySpatialCapture queueCut=null;
+                    if(periodicQueues&&journal!=null&&coalesceOrdinaryRegionSync){
+                        // Keep the existing total staging bound, including the
+                        // framed rescue bytes shared by this cut and its receipt.
+                        long frameBytes=rows.stream().mapToLong(r->5L+r.encoded.packed().length).sum();
+                        // Large already-admitted groups keep the original late
+                        // framing on their worker rather than losing their batch.
+                        if(bytesHeld+frameBytes<=(16L<<20)){
+                            var images=rows.stream().map(r->new StockWorldRescue.TerrainImage(
+                                    r.request.position(),r.request.updated().tag(),r.encoded.packed())).toList();
+                            queueCut=journal.stageOrdinaryQueue(folder+"/region",images,savedTick,generation);
+                        }
+                    }
                     var staged=new OrdinaryRegionStage(first.regionX(),first.regionZ(),List.copyOf(rows),
-                            regionWriteEpoch,journal,generation,savedTick,(int)timestamp,periodicQueues);
+                            regionWriteEpoch,journal,generation,savedTick,(int)timestamp,periodicQueues,queueCut);
                     stagedStockRegions.put(key,staged);publishRegionReceiptCut();
                     return Optional.of(staged);
                 }
@@ -5116,11 +5142,12 @@ public final class SavedWorldStart implements AutoCloseable {
                 private final long epoch,generation,savedTick;
                 private final StockWorldRescue journal;
                 private final boolean periodicQueues;
+                private final StockWorldRescue.OrdinarySpatialCapture queueCut;
                 private boolean retired;
                 private OrdinaryRegionStage(int rx,int rz,List<OrdinaryRow> rows,long epoch,
-                        StockWorldRescue journal,long generation,long savedTick,int timestamp,boolean periodicQueues){
+                        StockWorldRescue journal,long generation,long savedTick,int timestamp,boolean periodicQueues,StockWorldRescue.OrdinarySpatialCapture queueCut){
                     this.rx=rx;this.rz=rz;this.rows=rows;this.epoch=epoch;this.journal=journal;
-                    this.generation=generation;this.savedTick=savedTick;this.timestamp=timestamp;this.periodicQueues=periodicQueues;
+                    this.generation=generation;this.savedTick=savedTick;this.timestamp=timestamp;this.periodicQueues=periodicQueues;this.queueCut=queueCut;
                 }
                 private void permits()throws IOException{
                     for(var row:rows)if(!row.request.permit().get())throw new IOException("stock region pass permit withdrawn");
@@ -5159,15 +5186,21 @@ public final class SavedWorldStart implements AutoCloseable {
                                     localBefore=captureLocalTerrainBefore(region.resolve(rows.getFirst().request.position().regionFilename()),
                                             rows.stream().map(OrdinaryRow::request).toList());
                                 if(journal!=null){
-                                    var images=rows.stream().map(row->new StockWorldRescue.TerrainImage(
-                                            row.request.position(),row.request.updated().tag(),row.encoded.packed())).toList();
                                     if(periodicQueues&&singleFence){
-                                        // A failed exact source append may already have committed.
-                                        // Use the existing owner uncertainty barrier; never publish
-                                        // a physical queue body without its complete receipt.
+                                        var source=queueCut;
+                                        if(source==null){
+                                            var images=rows.stream().map(r->new StockWorldRescue.TerrainImage(
+                                                    r.request.position(),r.request.updated().tag(),r.encoded.packed())).toList();
+                                            source=journal.stageOrdinaryQueue(folder+"/region",images,savedTick,generation);
+                                        }
+                                        var ready=new QueueJournalReady(source);
                                         writing=true;
-                                        receipt=journal.ordinaryQueueBatch(folder+"/region",images,savedTick,generation);
-                                    }else receipt=journal.terrainBatch(folder+"/region",images,savedTick,generation);
+                                        receipt=journal.appendOrdinarySpatial(ready).terrain(ready);
+                                    }else{
+                                        var images=rows.stream().map(row->new StockWorldRescue.TerrainImage(
+                                                row.request.position(),row.request.updated().tag(),row.encoded.packed())).toList();
+                                        receipt=journal.terrainBatch(folder+"/region",images,savedTick,generation);
+                                    }
                                 }
                                 writing=true;
                                 if(singleFence)witnessOrdinaryRegionFence(OrdinaryRegionFencePhase.JOURNALED,file);
@@ -6082,6 +6115,7 @@ public final class SavedWorldStart implements AutoCloseable {
         return rescue==null?List.of():rescue.ordinaryOwedFamilies();
     }
     private IOException ordinarySavedDataPending(){
+        if(!fixedPending.isEmpty())return fixedPending.values().iterator().next().refusal;
         if(stockClockSave!=null&&stockClockSave.pendingLevel!=null)return stockClockSave.pendingLevel.refusal();
         if(ordinaryRandomSequenceOwner!=null&&ordinaryRandomSequenceOwner.pending!=null)return ordinaryRandomSequenceOwner.pending.refusal();
         if(ordinaryScheduleOwner!=null&&ordinaryScheduleOwner.retry!=null&&ordinaryScheduleOwner.retry.pending!=null)return ordinaryScheduleOwner.retry.pending.refusal();
@@ -6102,6 +6136,132 @@ public final class SavedWorldStart implements AutoCloseable {
         watches.retry=new OrdinarySavedDataRetry(WorldTimeFiles.RetrySavedKind.STOPWATCHES,SaveWriteUncertain.Part.STOPWATCHES);
     }
 
+    @FunctionalInterface private interface FixedCheck{void check()throws IOException;}
+    @FunctionalInterface private interface FixedAccept<S extends WorldTimeFiles.FixedOrdinarySource<S>>{
+        void accept(WorldTimeFiles.FixedOrdinaryReceipt<S> receipt)throws IOException;
+    }
+    private final Map<Object,FixedMixedRow<?>> fixedPending=new LinkedHashMap<>();
+    private final class FixedMixedRow<S extends WorldTimeFiles.FixedOrdinarySource<S>> implements AutoCloseable{
+        final OrdinaryFixedSave<S> cut;
+        final RescueJournalRotation.OrdinaryFile family;
+        final SaveWriteUncertain.Part part;
+        final FixedCheck owner;
+        final FixedAccept<S> accept;
+        final WorldTimeFiles.StagedWitness witness;
+        WorldTimeFiles.PreparedFixedOrdinary<S> stage;
+        RescueJournalRotation.OrdinaryDebt debt;
+        IOException refusal;
+        long retryAt;int delay;
+        FixedMixedRow(OrdinaryFixedSave<S> cut,SaveWriteUncertain.Part part,FixedCheck owner,FixedAccept<S> accept,
+                WorldTimeFiles.StagedWitness witness)throws IOException{
+            this.cut=cut;this.part=part;this.owner=owner;this.accept=accept;this.witness=witness;
+            family=RescueJournalRotation.OrdinaryFile.fixed(root.relativize(cut.target()).toString().replace('\\','/'));
+        }
+        void prepare()throws IOException{
+            owner.check();if(rescue!=cut.journal)throw new IOException("fixed mixed journal owner changed");
+            stage=cut.file.prepare();
+        }
+        void publish(long now)throws IOException{
+            owner.check();
+            WorldTimeFiles.FixedOrdinaryReceipt<S> receipt;
+            try{
+                receipt=stage.publish((intent,exact)->{
+                    if(witness!=null&&!intent.alreadyNamed())
+                        witness.staged(List.of(new WorldTimeFiles.Staged(intent.target(),intent.physical())));
+                });
+            }catch(IOException refused){
+                // Must still have exact original + exact private staged body.
+                // A move/force ambiguity is fenced, not turned into a retry.
+                stage.defer(refused);stage=null;
+                debt=rescue.retainFixedDebt(family,debt,cut.exact());
+                refusal=refused;fixedPending.put(cut.owner,this);
+                if(delay<6)delay++;
+                retryAt=now+Math.min(30L,1L<<Math.min(delay-1,5))*1_000_000_000L;
+                return;
+            }
+            if(debt!=null)rescue.acceptOrdinaryDebt(family,debt,receipt.image());
+            accept.accept(receipt);
+            fixedPending.remove(cut.owner,this);
+            debt=null;refusal=null;
+        }
+        void retry(long now,boolean force)throws IOException{
+            if(!force&&now-retryAt<0)return;
+            try{
+                owner.check();
+                if(rescue!=cut.journal||fixedPending.get(cut.owner)!=this)throw new IOException("fixed mixed debt owner changed");
+                if(!rescue.verifyFixedDebt(family,debt,cut.exact()))return;
+                prepare();
+                try{publish(now);}finally{close();}
+            }catch(IOException|RuntimeException failure){
+                var uncertain=new SaveWriteUncertain(part,failure);uncertainSave=uncertain;throw uncertain;
+            }
+        }
+        @Override public void close()throws IOException{if(stage!=null){stage.close();stage=null;}}
+    }
+
+    public synchronized void retryOrdinaryFixedDue(long now,boolean force)throws IOException{
+        if(fixedPending.isEmpty())return;
+        active();requireKnownSave();
+        for(var row:List.copyOf(fixedPending.values()))row.retry(now,force);
+        if(force&&!fixedPending.isEmpty())throw new IOException("ordinary fixed save still pending",fixedPending.values().iterator().next().refusal);
+    }
+
+    private final class FixedMixedCut implements AutoCloseable {
+        final List<FixedMixedRow<?>> rows=new ArrayList<>(6);
+        List<WorldTimeFiles.PreparedFixedOrdinary<?>> stages(){
+            var out=new ArrayList<WorldTimeFiles.PreparedFixedOrdinary<?>>();
+            for(var row:rows)out.add(row.stage);return out;
+        }
+        void prepare()throws IOException{for(var row:rows)row.prepare();}
+        void publish(SavePublication publication,long now)throws IOException{
+            for(var row:rows){publication.part=row.part;row.publish(now);}
+        }
+        @Override public void close()throws IOException{
+            IOException failure=null;
+            for(var row:rows)try{row.close();}catch(IOException next){if(failure==null)failure=next;else failure.addSuppressed(next);}
+            if(failure!=null)throw failure;
+        }
+    }
+
+    private FixedMixedCut captureFixedMixed()throws IOException{
+        var result=new FixedMixedCut();
+        // Same admitted ordinary fixed banks; world idle admission has
+        // already excluded peers, managed paths and every spatial family.
+        for(var dimension:List.of(OVERWORLD,END,NETHER)){
+            var raid=ordinaryEmptyRaidOwners.get(dimension);if(raid==null||!raid.hasCheckpointWork())continue;
+            var cut=raid.captureCheckpoint();if(cut==null)return null;
+            result.rows.add(new FixedMixedRow<>(cut,SaveWriteUncertain.Part.EMPTY_RAIDS,()->{
+                if(raid.disabled||!ordinaryEmptyRaidScope(dimension))throw new IOException("mixed raids owner changed");
+                cut.require(raid,raid.acceptedOrdinal,raid.source);
+            },receipt->raid.acceptCheckpoint(cut,receipt),raid.stagedWitness));
+        }
+        var trader=ordinaryTraderOwner;
+        if(trader!=null&&trader.hasCheckpointWork()){
+            var cut=trader.captureCheckpoint();if(cut==null)return null;
+            result.rows.add(new FixedMixedRow<>(cut,SaveWriteUncertain.Part.TRADER_DATA,()->{
+                if(trader.disabled||!ordinaryEmptyTraderScope())throw new IOException("mixed trader owner changed");
+                cut.require(trader,trader.acceptedOrdinal,trader.source);
+            },receipt->trader.acceptCheckpoint(cut,receipt),trader.stagedWitness));
+        }
+        var score=ordinaryInitialScoreOwner;
+        if(score!=null&&score.hasCheckpointWork()){
+            var cut=score.captureCheckpoint();if(cut==null)return null;
+            result.rows.add(new FixedMixedRow<>(cut,SaveWriteUncertain.Part.SCOREBOARD,()->{
+                if(!score.current())throw new IOException("mixed initial scoreboard owner changed");
+                score.board.check();cut.require(score,score.acceptedOrdinal,score.source);
+            },receipt->score.acceptCheckpoint(cut,receipt),score.stagedWitness));
+        }
+        var boss=ordinaryPlainBossOwner;
+        if(boss!=null&&boss.hasCheckpointWork()){
+            var cut=boss.captureCheckpoint();if(cut==null)return null;
+            result.rows.add(new FixedMixedRow<>(cut,SaveWriteUncertain.Part.PLAIN_BOSS_DATA,()->{
+                if(boss.disabled||!ordinaryEmptyTraderScope())throw new IOException("mixed boss owner changed");
+                cut.require(boss,boss.acceptedOrdinal,boss.source);
+            },receipt->boss.acceptCheckpoint(cut,receipt),boss.stagedWitness));
+        }
+        return result;
+    }
+
     /** A synchronous tick-owner handoff: only the named ordinary peer-free
      * stock level plus the complete current set of selected ancillary rows.
      * Other deferred families and unnamed metadata bases keep the old path. */
@@ -6112,20 +6272,22 @@ public final class SavedWorldStart implements AutoCloseable {
         if(clock!=stockClockSave||!ordinaryAncillaryReadyScope(schedule,sequences,watches)||!clock.levelRetryEnabled
                 ||!ordinaryTerrainSidecarsIdle()||stockRegionInbox.diagnostic().total()!=0||
                 !rescue.ordinaryOwedFamilies().isEmpty())return false;
-        var ancillary=captureOrdinaryAncillaryReady(schedule,sequences,watches);
+        var fixed=captureFixedMixed();if(fixed==null)return false;
+        var ancillary=captureOrdinaryAncillaryReady(schedule,sequences,watches,fixed.rows.isEmpty()?2:0);
         if(ancillary==null)return false;
         clock.requireStage(clocks,weather,borders,false);
         var metadata=clock.captureMetadata(gameTime,clocks,lastPlayed,difficulty,weather,borders,false);
         var publication=new SavePublication();
-        try(var ready=new OrdinaryAncillaryReadyCut();var plan=metadata.bytes.prepare()){
+        try(fixed;var ready=new OrdinaryAncillaryReadyCut();var plan=metadata.bytes.prepare()){
             if(!plan.levelRetryEligible()&&!plan.pendingClockRulesEligible())return false;
             for(var file:ancillary.files)
                 if(!ready.add(WorldTimeFiles.OrdinaryReadySavedData.prepare(file.candidate())))return false;
-            var images=plan.journalImages();
-            if(!rescue.ordinaryMixedFits(images,ready.rows,metadata.savedTick))return false;
+            fixed.prepare();
+            var images=plan.journalImages();var fixedStages=fixed.stages();
+            if(!rescue.ordinaryMixedFits(images,ready.rows,fixedStages,metadata.savedTick))return false;
             plan.seal(ignored->{
                 publication.part=SaveWriteUncertain.Part.WORLD_TIME;
-                rescue.ordinaryMixedImages(images,ready.rows,metadata.savedTick);
+                rescue.ordinaryMixedImages(images,ready.rows,fixedStages,metadata.savedTick);
             });
             var snapshot=metadata.snapshot;
             var receipt=clock.new Checkpoint(gameTime,plan,snapshot.clocks,snapshot.weather,snapshot.borders,snapshot.rules,
@@ -6135,6 +6297,7 @@ public final class SavedWorldStart implements AutoCloseable {
             // Any known deferred level now has named custody; siblings
             // still use exactly the previous independent typed receipts.
             ancillary.acceptRows(ready,publication,now);
+            fixed.publish(publication,now);
             return true;
         }catch(IOException|RuntimeException failure){
             if(publication.part==null)throw failure;
@@ -6181,12 +6344,16 @@ public final class SavedWorldStart implements AutoCloseable {
      * in the existing admitted scope and must pass it again at publication. */
     synchronized OrdinaryAncillaryCapture captureOrdinaryAncillaryReady(StockFunctionSchedule schedule,
             StockRandomSequenceSave sequences,StockStopwatchSave watches)throws IOException{
+        return captureOrdinaryAncillaryReady(schedule,sequences,watches,2);
+    }
+    private OrdinaryAncillaryCapture captureOrdinaryAncillaryReady(StockFunctionSchedule schedule,
+            StockRandomSequenceSave sequences,StockStopwatchSave watches,int minimum)throws IOException{
         active();requireKnownSave();requireNoStockSavedDataCheckpoint();
         if(schedule==null||sequences==null||watches==null||ordinaryScheduleOwner!=schedule||
                 ordinaryRandomSequenceOwner!=sequences||ordinaryStopwatchOwner!=watches)return null;
         boolean scheduleDirty=schedule.events.dirty(),sequenceDirty=sequences.accessed&&sequences.values.dirty(),
                 watchDirty=watches.watches.needsSave();
-        if((scheduleDirty?1:0)+(sequenceDirty?1:0)+(watchDirty?1:0)<2||
+        if((scheduleDirty?1:0)+(sequenceDirty?1:0)+(watchDirty?1:0)<minimum||
                 !ordinaryAncillaryReadyScope(schedule,sequences,watches))return null;
         var journal=rescue;
         // Complete candidate selection before creating a private stage.
@@ -6767,6 +6934,7 @@ public final class SavedWorldStart implements AutoCloseable {
         public boolean hasCheckpointWork(){synchronized(SavedWorldStart.this){return !disabled&&data.dirty();}}
         public void checkpoint()throws IOException{
             synchronized(SavedWorldStart.this){
+                if(fixedPending.containsKey(this)){active();requireKnownSave();return;}
                 active();requireKnownSave();
                 if(disabled||!ordinaryEmptyTraderScope()){disabled=true;return;}
                 var cut=captureCheckpoint();if(cut==null)return;
@@ -6864,6 +7032,7 @@ public final class SavedWorldStart implements AutoCloseable {
         public boolean hasCheckpointWork(){synchronized(SavedWorldStart.this){return !disabled&&data.dirty();}}
         public void checkpoint()throws IOException{
             synchronized(SavedWorldStart.this){
+                if(fixedPending.containsKey(this)){active();requireKnownSave();return;}
                 active();requireKnownSave();
                 if(disabled||!ordinaryEmptyRaidScope(dimension)){disabled=true;return;}
                 var cut=captureCheckpoint();if(cut==null)return;
@@ -6939,6 +7108,7 @@ public final class SavedWorldStart implements AutoCloseable {
         public boolean hasCheckpointWork(){synchronized(SavedWorldStart.this){return !disabled&&data.dirty();}}
         public void checkpoint()throws IOException{
             synchronized(SavedWorldStart.this){
+                if(fixedPending.containsKey(this)){active();requireKnownSave();return;}
                 active();requireKnownSave();
                 if(disabled||!ordinaryEmptyTraderScope()){disabled=true;return;}
                 var cut=captureCheckpoint();if(cut==null)return;

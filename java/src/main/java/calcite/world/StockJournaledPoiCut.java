@@ -18,6 +18,11 @@ final class StockJournaledPoiCut {
     private static final int MAX_ROWS=128,MAX_REGION_ROWS=32,MAX_REGIONS=16;
     private static final long MAX_BYTES=16L<<20,MAX_REGION_BYTES=4L<<20;
     private StockJournaledPoiCut(){}
+    static final class Ready implements StockWorldRescue.OrdinarySpatialReady {
+        private final StockWorldRescue.OrdinarySpatialCapture source;
+        private Ready(StockWorldRescue.OrdinarySpatialCapture source){this.source=source;}
+        public StockWorldRescue.OrdinarySpatialCapture source(){return source;}
+    }
     private record Source(StockPoiUpdates.Plan plan,AnvilRegionFile.EncodedChunk body){}
     private static final class Region {
         final Path path;
@@ -109,12 +114,14 @@ final class StockJournaledPoiCut {
                 encoded.add(body);region.rows.add(new Source(plan,body));region.bytes+=size;bytes+=size;
             }
             if(encoded.isEmpty())return 0;
+            var cut=journal.captureOrdinaryPoi(folder,encoded);
             held.verifyParents();
             for(var region:held.regions)if(!region.rows.isEmpty())region.verifySources();
             // An append or later write failure may have published an exact
             // source. The existing POI uncertainty fence must retain it.
             beginWrite.run();held.published=true;
-            journal.ordinaryPoiBatch(folder,encoded);
+            var ready=new Ready(cut);
+            journal.appendOrdinarySpatial(ready).require(ready);
             for(var region:held.regions){
                 if(region.rows.isEmpty())continue;
                 held.verifyParents();region.verifySources();

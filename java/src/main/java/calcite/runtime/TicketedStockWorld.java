@@ -3058,17 +3058,13 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         }
 
         /** All unselected periodic owners must be demonstrably idle at the
-         * same peer-free owner tick. Dirty/unsupported spatial or fixed data
-         * continues through the ordinary independent checkpoint path. */
+         * same peer-free owner tick. Fixed data is captured by the mixed
+         * saved-data owner; dirty spatial work keeps the independent path. */
         public boolean ordinaryMixedMetadataIdle()throws IOException{
             check();
             if(!emptyPregenRoster()||!managed.isEmpty()||pregen!=null&&pregen.pending()||
                     queuedEntityWorld!=null||!queuedTerrainWorlds.isEmpty()||hasOrdinaryEntityCheckpointWork()||
-                    !save.ordinaryTerrainSidecarsIdle()||
-                    ordinaryTrader!=null&&ordinaryTrader.hasCheckpointWork()||
-                    ordinaryInitialScoreboard!=null&&ordinaryInitialScoreboard.hasCheckpointWork()||
-                    ordinaryPlainBoss!=null&&ordinaryPlainBoss.hasCheckpointWork())return false;
-            for(var raid:ordinaryEmptyRaids.values())if(raid.hasCheckpointWork())return false;
+                    !save.ordinaryTerrainSidecarsIdle())return false;
             for(var world:dimensions.values())
                 if(world.portalSave!=null&&world.portalSave.pending(world.level.portalTicketTimers())||
                         world.simulation.periodicTerrainWork(timeline.gameTime))return false;

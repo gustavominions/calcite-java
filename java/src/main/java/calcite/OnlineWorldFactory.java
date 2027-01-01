@@ -894,7 +894,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             @Override public boolean completedTick(int nextAutosaveInterval,PreparedCohortService.StockAutosaveCut beforeAutosave)throws IOException {
                 pollStockCheckpoint();
                 long nowNanos=deferredSequences?System.nanoTime():0;
-                if(deferredSequences){scheduleSave.retryDue(nowNanos);sequenceSave.retryDue(nowNanos);stopwatchSave.retryDue(nowNanos);}
+                if(deferredSequences){save.retryOrdinaryFixedDue(nowNanos,false);scheduleSave.retryDue(nowNanos);sequenceSave.retryDue(nowNanos);stopwatchSave.retryDue(nowNanos);}
                 boolean due=metadataCheckpoint.due(nextAutosaveInterval);
                 if(due){
                     if(beforeAutosave!=null)beforeAutosave.beforeSave();
@@ -908,7 +908,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             @Override public void checkpointLocalWorld()throws IOException{
                 if(replaySeeds!=null)throw new IOException("local checkpoint unavailable with recording");
                 if(deferredSequences){
-                    drainStockCheckpoint();metadataCheckpoint.forceLevelRetry(clockSave,metadataLane);
+                    drainStockCheckpoint();metadataCheckpoint.forceLevelRetry(clockSave,metadataLane);save.retryOrdinaryFixedDue(System.nanoTime(),true);
                     scheduleSave.forcePending();sequenceSave.checkpoint();stopwatchSave.forcePending();
                 }
                 checkpointStock(deferredSequences?System.nanoTime():0,false,false);
@@ -958,7 +958,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 var difficulty=world.difficulty().orElseThrow().difficulty();
                 var finalWeather=weather.snapshot();
                 var finalBorders=save.borderSettings();
-                try(world){drainStockCheckpoint();if(deferredSequences)metadataCheckpoint.forceLevelRetry(clockSave,metadataLane);
+                try(world){drainStockCheckpoint();if(deferredSequences){metadataCheckpoint.forceLevelRetry(clockSave,metadataLane);save.retryOrdinaryFixedDue(System.nanoTime(),true);}
                     world.checkpointOrdinaryWanderingTrader();world.checkpointOrdinaryInitialScoreboard();world.checkpointOrdinaryPlainBossData();world.checkpointOrdinaryEmptyRaids();save.checkpointStockPois();save.checkpointStockMapFrames();}
                 // A previously admitted halo read can discover a repair while the
                 // generator is draining. Fence the remaining POI plans only after

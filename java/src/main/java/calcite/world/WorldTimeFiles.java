@@ -922,7 +922,7 @@ final class WorldTimeFiles {
         private final S source;
         private final byte[] exact;
         private final boolean changed,journalUnchanged;
-        private boolean prepared,acknowledged;
+        private boolean prepared,acknowledged,deferred;
         private FixedOrdinaryCapture(S source,CompoundTag data,boolean freshEnvelope,boolean journalUnchanged)throws IOException {
             this.source=source;this.journalUnchanged=journalUnchanged;
             var before=source.image();
@@ -939,8 +939,8 @@ final class WorldTimeFiles {
          * existing saver can stage all its captured images before lending
          * any of their journal intents; this path still owns its old CAS. */
         PreparedFixedOrdinary<S> prepare()throws IOException{
-            if(prepared)throw new IOException("ordinary fixed saved data capture already prepared");
-            prepared=true;
+            if(acknowledged||prepared&&!deferred)throw new IOException("ordinary fixed saved data capture already prepared");
+            prepared=true;deferred=false;
             if(!changed())return new PreparedFixedOrdinary<>(this,null,null);
             source.verify();
             var stage=Stage.copyExisting(target(),exact);
@@ -971,6 +971,7 @@ final class WorldTimeFiles {
         private final FixedOrdinaryCapture<S> capture;
         private final S saved;
         private FixedOrdinaryReceipt(FixedOrdinaryCapture<S> capture,S saved){this.capture=capture;this.saved=saved;}
+        Image image(){return saved.image();}
     }
     static final class PreparedFixedOrdinary<S extends FixedOrdinarySource<S>> implements AutoCloseable {
         private final FixedOrdinaryCapture<S> capture;
@@ -983,6 +984,16 @@ final class WorldTimeFiles {
         private void verify()throws IOException{
             capture.source.verify();
             if(stage!=null)identity.verify(stage.temporary(),capture.exact);
+        }
+        S source(){return capture.source;}
+        byte[] exact(){return capture.exact();}
+        /** Only an unchanged, still privately held stage after a known
+         * transient write refusal may become a typed durable debt. */
+        void defer(IOException refused)throws IOException{
+            if(!used||closed||stage==null||!RescueJournalFile.transientRefusal(refused))throw refused;
+            verify();
+            if(StockMapCheckpointCut.Identity.file(stage.temporary())==null)throw refused;
+            close();capture.deferred=true;
         }
         OrdinaryPlainBossWitness intent()throws IOException{
             if(used||closed)throw new IOException("ordinary fixed saved data stage already used");

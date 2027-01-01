@@ -111,6 +111,44 @@ public final class StockJournaledQueueRegionGateTest {
             check(owner.checkpointDrainedRescue()&&!Files.exists(f.logs.resolve(LOG)),"healthy exact queue checkpoint not retired");
         }
     }
+    /** The actual synchronous entry point stages the region on the holder,
+     * then waits on its worker. Advance the real owner while a disjoint
+     * prior inbox job holds that worker and verify the three clocks/cut. */
+    private static void staged(Fixture f,boolean withdraw)throws Exception{
+        try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.logs,"world",16L<<20);
+            var pool=java.util.concurrent.Executors.newSingleThreadExecutor()){
+            check(owner.coalesceJournaledOrdinaryRegionSync(),"actual queue policy");
+            var disk=storage(owner,f);var rows=requests(disk);owner.rescueTick(20);
+            var entered=new java.util.concurrent.CountDownLatch(1);var release=new java.util.concurrent.CountDownLatch(1);
+            var prior=owner.stockRegionInbox.submit(new StockRegionInbox.Region(DIM,123,123),0,new Storage.RegionWrite(){
+                public void publish()throws IOException{
+                    entered.countDown();
+                    try{if(!release.await(15,TimeUnit.SECONDS))throw new IOException("fixture timed out");}
+                    catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException(e);}
+                }
+                public void close(){}
+            });
+            check(entered.await(5,TimeUnit.SECONDS),"prior worker job");
+            var write=pool.submit(()->disk.savePeriodicQueueRegion(rows));
+            try{
+                long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+                while(owner.regionWaitCounts().queuedWrites()==0&&System.nanoTime()<until)Thread.sleep(1);
+                check(owner.regionWaitCounts().queuedWrites()==1&&!write.isDone()&&!journaled(f),"source not held independently of journal");
+                owner.rescueTick(41);
+                if(withdraw)rows.getLast().permit().set(false);
+            }finally{release.countDown();}
+            prior.await();
+            if(withdraw){
+                try{write.get(5,TimeUnit.SECONDS);throw new AssertionError("withdrawn cut accepted");}
+                catch(java.util.concurrent.ExecutionException e){check(e.getCause() instanceof IOException,"wrong withdrawal failure");}
+                check(!journaled(f)&&Arrays.equals(f.original,Files.readAllBytes(f.folder.resolve(A.regionFilename()))),"withdrawn cut published");
+            }else{
+                check(write.get(5,TimeUnit.SECONDS),"staged queue failed after tick changed");
+                var exact=journal(f,rows);verify(f,exact);
+                check(owner.checkpointDrainedRescue(),"accepted queue retained debt");
+            }
+        }
+    }
     private static void cut(Fixture f,String cut)throws Exception{
         var owner=SavedWorldStart.openWithRescueJournal(f.world,f.logs,"world",16L<<20);
         try{
@@ -151,10 +189,11 @@ public final class StockJournaledQueueRegionGateTest {
         Path root=Files.createTempDirectory("journaled-queue-region");
         try{
             controls(prepare(root.resolve("controls")));
+            staged(prepare(root.resolve("held")),false);staged(prepare(root.resolve("withdrawn")),true);
             for(var phase:List.of("journaled","written"))killed(prepare(root.resolve(phase)),phase);
             var failure=prepare(root.resolve("failure"));cut(failure,"failed");
             var exact=source(failure);Files.write(failure.folder.resolve(A.regionFilename()),failure.original);cold(failure,exact);
-            System.out.println("journaled canonical queue gates: exact synchronous complete source, no async/nonperiodic/unknown/root admission, 2 actual halted cuts, failed force and cold replay");
+            System.out.println("journaled canonical queue gates: held source tick 20 across tick 41, withdrawn before physical CAS, no async/nonperiodic/unknown/root admission, 2 actual halted cuts, failed force and cold replay");
         }finally{try(var files=Files.walk(root)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
     }
 }

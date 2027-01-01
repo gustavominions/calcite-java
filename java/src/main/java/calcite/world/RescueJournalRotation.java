@@ -63,9 +63,19 @@ final class RescueJournalRotation implements AutoCloseable {
      * does not acknowledge these debts; only their exact physical owner can. */
     enum OrdinaryFile {
         LEVEL("level.dat"), SCHEDULE("data/minecraft/scheduled_events.dat"),
-        RANDOM_SEQUENCES("data/minecraft/random_sequences.dat"), STOPWATCHES("data/minecraft/stopwatches.dat");
+        RANDOM_SEQUENCES("data/minecraft/random_sequences.dat"), STOPWATCHES("data/minecraft/stopwatches.dat"),
+        TRADER("data/minecraft/wandering_trader.dat"), SCOREBOARD("data/minecraft/scoreboard.dat"),
+        BOSS("data/minecraft/custom_boss_events.dat"),
+        OVERWORLD_RAIDS("dimensions/minecraft/overworld/data/minecraft/raids.dat"),
+        END_RAIDS("dimensions/minecraft/the_end/data/minecraft/raids.dat"),
+        NETHER_RAIDS("dimensions/minecraft/the_nether/data/minecraft/raids.dat");
         final String key;
         OrdinaryFile(String key){this.key=key;}
+        boolean fixed(){return ordinal()>=TRADER.ordinal();}
+        static OrdinaryFile fixed(String key)throws IOException{
+            for(var file:values())if(file.fixed()&&file.key.equals(key))return file;
+            throw new IOException("unknown fixed ordinary saved-data key");
+        }
         static OrdinaryFile ancillary(WorldTimeFiles.RetrySavedKind kind){
             return switch(kind){case SCHEDULE->SCHEDULE;case RANDOM_SEQUENCES->RANDOM_SEQUENCES;case STOPWATCHES->STOPWATCHES;};
         }
@@ -116,6 +126,16 @@ final class RescueJournalRotation implements AutoCloseable {
         var family=OrdinaryFile.ancillary(kind);requireDebt(family,prior);
         if(!verifyPendingSavedData(kind,intended))throw new IOException("pending saved-data receipt cannot cross held base");
         return adoptDebt(family,prior,intended);
+    }
+    synchronized OrdinaryDebt retainFixedDebt(OrdinaryFile family,OrdinaryDebt prior,byte[] intended)throws IOException{
+        if(!family.fixed())throw new IOException("not an ordinary fixed debt");
+        requireDebt(family,prior);
+        if(!verifyPendingOrdinaryRecord(family.key,intended))throw new IOException("fixed saved-data receipt cannot cross held base");
+        return adoptDebt(family,prior,intended);
+    }
+    synchronized boolean verifyFixedDebt(OrdinaryFile family,OrdinaryDebt debt,byte[] intended)throws IOException{
+        if(!family.fixed())throw new IOException("not an ordinary fixed debt");
+        requireDebtBytes(family,debt,intended);return verifyPendingOrdinaryRecord(family.key,intended);
     }
     synchronized boolean verifyLevelDebt(OrdinaryDebt debt,MetadataBase base,byte[] intended)throws IOException{
         requireDebtBytes(OrdinaryFile.LEVEL,debt,intended);return verifyPendingLevel(base,intended);
