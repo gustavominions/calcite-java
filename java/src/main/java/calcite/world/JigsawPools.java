@@ -73,6 +73,22 @@ public final class JigsawPools {
             return front==candidate.front.opposite() && (rollable || top==candidate.top)
                     && (candidate.name==null || target.equals(candidate.name));
         }
+        /** Native can_attach_turned: test the raw target's direction
+         * without constructing its translated/rotated connector. */
+        boolean attachesTurned(Connector candidate,int turn) {
+            return front==turned(candidate.front,turn).opposite()&&(rollable||top==turned(candidate.top,turn))
+                    &&(candidate.name==null||target.equals(candidate.name));
+        }
+        private static Direction turned(Direction d,int turn){
+            if(turn<0||turn>3)throw new IllegalArgumentException("invalid jigsaw rotation");
+            if(d.vertical()||turn==0)return d;
+            return switch(turn){
+                case 1->switch(d){case NORTH->Direction.EAST;case EAST->Direction.SOUTH;case SOUTH->Direction.WEST;case WEST->Direction.NORTH;default->throw new AssertionError();};
+                case 2->d.opposite();
+                case 3->switch(d){case NORTH->Direction.WEST;case WEST->Direction.SOUTH;case SOUTH->Direction.EAST;case EAST->Direction.NORTH;default->throw new AssertionError();};
+                default->throw new AssertionError();
+            };
+        }
     }
     enum Kind { EMPTY,SINGLE,LEGACY,FEATURE,LIST }
     record Element(Kind kind,String location,Tag processors,boolean rigid,String liquid,List<Element> children) {
@@ -231,6 +247,39 @@ public final class JigsawPools {
                 yield placedConnectors(t.palettes.get(index),origin,turn,random);
             }
         };
+    }
+
+    /** Native template_jigsaws_order_into's private reusable index
+     * prefix. The selected palette is already immutable stock data.
+     * Reset each attempted turn; never retain a shuffled result or
+     * a transformed coordinate from an earlier turn. */
+    static final class SingleOrder {
+        private List<Connector> palette=List.of();
+        private int[] order=new int[0];
+        void prepare(List<Connector> raw,WorldgenRandom random){
+            palette=raw;int n=raw.size();
+            if(order.length<n)order=new int[n];
+            for(int i=0;i<n;i++)order[i]=i;
+            for(int i=n;i>1;i--){
+                int k=random.nextInt(i),tmp=order[i-1];order[i-1]=order[k];order[k]=tmp;
+            }
+            for(int i=1;i<n;i++){
+                int index=order[i],priority=raw.get(index).selection(),at=i;
+                while(at>0&&raw.get(order[at-1]).selection()<priority){
+                    order[at]=order[at-1];at--;
+                }
+                order[at]=index;
+            }
+        }
+        int size(){return palette.size();}
+        Connector get(int i){return palette.get(order[java.util.Objects.checkIndex(i,palette.size())]);}
+    }
+    void singleOrder(Element e,Point origin,WorldgenRandom random,SingleOrder order){
+        if(e.kind!=Kind.SINGLE&&e.kind!=Kind.LEGACY)throw new IllegalArgumentException("expected authored single pool element");
+        var t=template(e.location);
+        if(t.palettes.isEmpty()){order.prepare(List.of(),random);return;}
+        int selected=WorldgenRandom.legacy(WorldgenRandom.positionSeed(origin.x,origin.y,origin.z)).nextInt(t.palettes.size());
+        order.prepare(t.palettes.get(selected),random);
     }
 
     static List<Connector> placedConnectors(List<Connector> palette,Point origin,int turn,WorldgenRandom random) {

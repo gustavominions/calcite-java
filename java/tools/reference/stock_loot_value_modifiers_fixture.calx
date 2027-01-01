@@ -1,0 +1,45 @@
+module stock_loot_value_modifiers_fixture
+import nbt.tag.{Tag}
+import nbt.snbt.{parse}
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import stock_loot_empty_level.{EmptyLevel}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import world.loot.{Loot,LootParams,modify_stack_or_throw}
+import random.legacy.{LegacyRandom}
+import std.env.{args}
+import std.fs.{read_text}
+import std.bytes.{hex}
+import protocol.wire.{Writer}
+fn contains_modifier(node:Tag,md:Tag)->bool{
+    if node.java_equals(md){return true}
+    if let Tag.Compound(m)=node{for (_,v) in m{if contains_modifier(v,md){return true}}}
+    if let Tag.List(xs)=node{for v in xs{if contains_modifier(v,md){return true}}}
+    return false
+}
+pub fn main(){
+    let argv=args()
+    let jar=vanilla_jar(argv[0].copy())!
+    var logs=List<Entry>()
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)!
+    let facts=Facts.new(regs.builtin[regs.find_builtin(String("block"))!].copy(),regs.builtin[regs.find_builtin(String("fluid"))!].copy(),BlockStates.new([1],[1],1))!
+    let loot=Loot.new(Shared(regs.copy()))
+    let input=read_text(argv[1].copy())!!
+    for line in input.split("\n"){
+        if line=="" or line.starts_with("#"){continue}
+        let f=line.split("\t")
+        let md=parse(f[4].copy())!
+        let table=loot.table(f[1].copy())!
+        assert(contains_modifier(table,md),"modifier not in actual source table: {f[1]}")
+        let given=parse(f[5].copy())!
+        var random=LegacyRandom.new(i64.parse(f[3])!)
+        var missing=List<String>()
+        let out=modify_stack_or_throw(loot,facts,EmptyLevel{},mut random,LootParams(),md,some(given),mut missing)!!
+        assert(missing.is_empty(),"unexpected source miss: {f[0]}")
+        var writer=Writer.new();writer.nbt(out);assert(writer.problem()==none)
+        println("{f[0]}\t{random.raw_seed()}\t{hex(writer.into_bytes())}")
+    }
+}

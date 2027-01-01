@@ -1276,6 +1276,39 @@ public final class LivePlayWorld {
         flush();return true;
     }
 
+    /** Dry sulfur's bounded local source and both possible native growth
+     * plans have been checked before its real level RNG is drawn. */
+    boolean canCommitStockSulfurSpike(LiveSulfurSpike.Growth plan)throws IOException{
+        check();
+        if(!LiveSulfurSpike.valid(plan)||!stablePassiveSupport())return false;
+        var root=plan.root();var at=new ChunkPos(root.x()>>4,root.z()>>4);
+        var held=level.editable(at);if(held.isEmpty())return false;
+        for(int i=0;i<plan.before().size();i++)
+            if(level.block(root.offset(0,1-i,0)).orElse(-1)!=plan.before().get(i))return false;
+        var projected=new java.util.HashMap<BlockPos,Integer>();
+        for(var change:plan.changes()){
+            if(projected.getOrDefault(change.pos(),level.block(change.pos()).orElse(-1))!=change.before()
+                    ||held.get().entityPositions().contains(position(change.pos()))
+                    ||!LiveChunkEditor.canReplace(held.get(),position(change.pos()),change.after()))return false;
+            projected.put(change.pos(),change.after());
+        }
+        return true;
+    }
+    boolean commitStockSulfurSpike(LiveSulfurSpike.Growth plan)throws IOException{
+        check();flush();if(!canCommitStockSulfurSpike(plan))return false;
+        var lighting=level.lighting();
+        for(var change:plan.changes())
+            if(lighting.editBlock(position(change.pos()),change.after())!=change.before())
+                throw new IllegalStateException("sulfur spike source changed after preflight");
+        var step=lighting.finishStep();boolean first=true;
+        for(var change:plan.changes()){
+            var edit=new LiveChunkEditor.Edit(new calcite.wire.PlayBlockActionPackets.Update(change.pos().pack(),change.after()),
+                    first?step.changes():List.of(),first?step.lights():List.of());
+            queueReplacement(edit,change.before(),change.flags());first=false;
+        }
+        flush();return true;
+    }
+
     /** A stock bulb receiver's rising feedback precedes the flags-3
      * outward block publication, once that exact edit is durable. */
     boolean replaceCopperBulbPower(BlockPos pos,int expected,int state,Runnable sound)throws IOException{

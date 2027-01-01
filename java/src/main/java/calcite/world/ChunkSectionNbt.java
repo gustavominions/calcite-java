@@ -104,11 +104,16 @@ public final class ChunkSectionNbt {
     }
 
     public ChunkSectionNbt withPalette(RuntimePalette.Kind kind, Registry registry, RuntimePalette value) {
+        return withPalette(kind,registry,value,false);
+    }
+
+    /** Same ordinary named-palette writer for the local word-stream A/B. */
+    ChunkSectionNbt withPalette(RuntimePalette.Kind kind, Registry registry, RuntimePalette value,boolean nativeLocalWords) {
         Objects.requireNonNull(registry, "registry");
         if (value == null) return with(name(kind), null);
         if (value.kind() != kind || value.registrySize() != registry.size())
             throw new IllegalArgumentException("section palette and registry do not match");
-        var packed = value.pack();
+        var packed = value.pack(nativeLocalWords);
         int[] ids=packed.palette();
         ListTag palette=StockPaletteSaveTables.palette(kind,registry,ids);
         if(palette==null){

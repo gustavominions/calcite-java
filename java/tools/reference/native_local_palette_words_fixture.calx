@@ -1,0 +1,84 @@
+/// Actual pinned std.palette and native block container local word packing.
+module test.native_local_palette_words_fixture
+import std.palette.{PalettedContainer,Packed,Strategy}
+import std.env.{args}
+import std.fs.{write}
+import std.hash.{sha256}
+import std.bytes.{hex}
+import world.blocks.{STATE_COUNT}
+import world.block_palette.{BlockContainer}
+
+const COUNTS:[usize;13]=[2,9,16,17,31,32,33,65,127,128,129,255,256]
+fn u32be(out:mut List<u8>,v:u32){
+    for shift in [24u32,16u32,8u32,0u32]{out.push(u8.wrap(v>>shift))}
+}
+fn i64be(out:mut List<u8>,v:i64){
+    for shift in [56u32,48u32,40u32,32u32,24u32,16u32,8u32,0u32]{out.push(u8.wrap(u64.wrap(v)>>shift))}
+}
+fn blob(out:mut List<u8>,bytes:List<u8>){u32be(mut out,u32.wrap(bytes.len()));out.extend(bytes)}
+fn width(n:usize)->usize{
+    var b=4usize
+    while (1usize<<b)<n{b+=1}
+    return b
+}
+fn fixture(n:usize,style:usize)->PalettedContainer{
+    let bits=width(n);let each=64usize/bits
+    var keys=List<u32>()
+    for i in 0usize..n{keys.push(u32.wrap(1usize+i*137usize))}
+    if style==3{keys[n-1]=keys[0];keys[n/2]=keys[1]}
+    var data:List<i64>=[0i64;(4096usize+each-1usize)/each]
+    for i in 0usize..4096usize{
+        let idx=if style==1{if i<n{n-1usize-i}else{(i/(each*4usize))%n}}
+            else if style==2{(i*7usize+(i>>5usize))%(n/3usize).max(1usize)}
+            else if style==3{n-1usize-(i%n)}
+            else if style==5{n-1usize}
+            else{i%n}
+        let word=i/each
+        data[word]=i64.wrap(u64.wrap(data[word])|(u64(idx)<<((i-word*each)*bits)))
+    }
+    if style==3 or style==4{
+        for w in 0usize..data.len(){
+            let used=((4096usize-w*each).min(each))*bits
+            if used<64usize{data[w]=i64.wrap(u64.wrap(data[w])|(u64.MAX<<used))}
+        }
+    }
+    var c=PalettedContainer.unpack(Strategy.block_states(STATE_COUNT),Packed{palette:keys.copy(),data:some(data)})!
+    if style==6{
+        for at in [0usize,1usize,15usize,16usize,63usize,64usize,2047usize,4095usize]{
+            _=c.get_and_set_at(at,keys[n-1usize-(at%n)])
+        }
+    }
+    return c
+}
+fn disk(out:mut List<u8>,p:Packed){
+    u32be(mut out,u32.wrap(p.palette.len()))
+    for state in p.palette{u32be(mut out,state)}
+    if let words=p.data{
+        u32be(mut out,u32.wrap(words.len()))
+        for v in words{i64be(mut out,v)}
+    }else{u32be(mut out,0u32)}
+}
+pub fn main(){
+    assert(args().len()==1,"native local palette witness output path")
+    var out=List<u8>();u32be(mut out,u32.wrap(COUNTS.len()*7usize))
+    for n in COUNTS{
+        for style in 0usize..7usize{
+            let c=fixture(n,style)
+            u32be(mut out,u32.wrap(n));u32be(mut out,u32.wrap(style))
+            var wire=List<u8>();c.write(mut wire)
+            blob(mut out,wire)
+            let packed=c.pack()
+            if n>=9usize{
+                let via=BlockContainer.full(c.copy()).pack_direct()
+                assert(via.palette==packed.palette and via.data==packed.data,"full block wrapper differs")
+            }
+            disk(mut out,packed)
+            var after=List<u8>();c.write(mut after)
+            assert(after==wire,"native pack mutated live wire")
+            for i in 0usize..4096usize{u32be(mut out,c.get_at(i))}
+        }
+    }
+    let len=out.len();let hash=hex(sha256(out.copy()))
+    write(args()[0].copy(),out)!
+    println("native local block pack: 91 profiles, 372736 cells, {len} bytes, SHA-256 {hash}")
+}

@@ -5,9 +5,16 @@ import calcite.game.Vec3;
 
 /** Chicken's source living movement emissions and late aiStep wings. The
  * transient counters belong to the actual loaded body, never its NBT. */
-record StockChickenTravel(StockPigStroll.State stroll,float flight,float nextFlap,float speed) {
+record StockChickenTravel(StockPigStroll.State stroll,float flight,float nextFlap,float speed,
+                          boolean young) {
+    StockChickenTravel(StockPigStroll.State stroll,float flight,float nextFlap,float speed){
+        this(stroll,flight,nextFlap,speed,false);
+    }
     static StockChickenTravel initial(WorldgenRandom.Legacy.State random){
-        return new StockChickenTravel(StockPigStroll.State.initial(random),0F,1F,0F);
+        return initial(random,false);
+    }
+    static StockChickenTravel initial(WorldgenRandom.Legacy.State random,boolean young){
+        return new StockChickenTravel(StockPigStroll.State.initial(random),0F,1F,0F,young);
     }
     record Emission(float distance,float nextFlap,boolean flap){}
     Emission emit(Vec3 resolved,boolean standingAir){

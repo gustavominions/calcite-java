@@ -1,6 +1,7 @@
 package calcite.world;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -203,7 +204,10 @@ public final class RuntimePalette {
         else if(values!=null)for(int i=0,n=storageWords();i<n;i++)out.i64(values.wordAt(i));
     }
 
-    public DiskData pack() {
+    public DiskData pack() {return pack(false);}
+
+    /** Explicit comparison of native local packing; public default stays scalar. */
+    DiskData pack(boolean nativeLocalWords){
         if (values == null) return new DiskData(new int[]{palette.getFirst()}, null);
         if (generatedCompact) {
             // Native pack_direct: the words already encode the disk palette.
@@ -211,7 +215,7 @@ public final class RuntimePalette {
             for (int i = 0; i < keys.length; i++) keys[i] = palette.get(i);
             return new DiskData(keys,packedWords());
         }
-        if(!global)return packLocal();
+        if(!global)return nativeLocalWords&&kind==Kind.BLOCK_STATES&&registry==37840&&!sub4()?packLocalWords():packLocalScalar();
         Map<Integer, Integer> firstSeen = new LinkedHashMap<>();
         int[] remapped = new int[entries];
         for (int i = 0; i < entries; i++) {
@@ -222,7 +226,8 @@ public final class RuntimePalette {
         return packedRemapped(keys,remapped);
     }
 
-    private DiskData packLocal(){
+    // Retained explicit scalar comparison and non-stock/biome fallback.
+    private DiskData packLocalScalar(){
         int[] oldToNew=new int[palette.size()], keys=new int[palette.size()];
         java.util.Arrays.fill(oldToNew,-1);
         int[] remapped=new int[entries];
@@ -242,6 +247,81 @@ public final class RuntimePalette {
             remapped[i]=mapped;
         }
         return packedRemapped(java.util.Arrays.copyOf(keys,count),remapped);
+    }
+
+    /** Native std.palette.PalettedContainer.pack, local noncompact block
+     * owner. Find the first-cell palette by reading packed words, then
+     * write the remapped values directly without a 4096-int staging array.
+     * Existing generated compact, global and biome paths are separate. */
+    private DiskData packLocalWords(){
+        int n=palette.size(),width=values.bits(),each=64/width,words=storageWords();
+        int[] remap=new int[n],byValue=new int[n],keys=new int[n];
+        Arrays.fill(remap,-1);Arrays.fill(byValue,-1);
+        long mask=values.mask(),previous=0;
+        boolean havePrevious=false,identity=true;
+        int count=0,left=n,at=0;
+        for(int w=0;w<words&&left!=0;w++){
+            long x=values.wordAt(w);
+            int end=Math.min(entries,at+each);
+            boolean full=end-at==each;
+            if(havePrevious&&full&&x==previous){at=end;continue;}
+            if(full){havePrevious=true;previous=x;}
+            for(;at<end;at++,x>>>=width){
+                int old=(int)(x&mask);
+                if(remap[old]>=0)continue;
+                int value=palette.get(old),canonical=reverse.get(value),mapped=byValue[canonical];
+                if(mapped<0){mapped=count;keys[count++]=value;byValue[canonical]=mapped;}
+                remap[old]=mapped;
+                identity&=mapped==old;left--;
+            }
+        }
+        int[] resultKeys=Arrays.copyOf(keys,count);
+        int stored=diskBits(kind,count);
+        if(stored==0)return new DiskData(resultKeys,null);
+        // Native identity reuse must not preserve dirty unused bits from a
+        // disk-loaded source: every complete word and the final partial
+        // word are checked, including widths that don't divide 64.
+        if(identity&&stored==width&&cleanLocalPadding(width,each,words))
+            return new DiskData(resultKeys,values.words());
+        int per=64/stored;
+        long[] result=new long[(entries+per-1)/per];
+        if(width==4&&stored==4&&(entries&15)==0){
+            boolean haveLast=false;long lastIn=0,lastOut=0;
+            for(int w=0;w<words;w++){
+                long x=values.wordAt(w),original=x;
+                if(haveLast&&x==lastIn){result[w]=lastOut;continue;}
+                long packed=0;
+                for(int j=0;j<16;j++,x>>>=4)packed|=(long)remap[(int)(x&15)]<<(j<<2);
+                result[w]=packed;haveLast=true;lastIn=original;lastOut=packed;
+            }
+        }else{
+            at=0;int out=0,put=0,shift=0;long packed=0;
+            for(int w=0;w<words;w++){
+                long x=values.wordAt(w);
+                int end=Math.min(entries,at+each);
+                for(;at<end;at++,x>>>=width){
+                    packed|=(long)remap[(int)(x&mask)]<<shift;
+                    shift+=stored;
+                    if(++put==per){result[out++]=packed;put=shift=0;packed=0;}
+                }
+            }
+            if(put!=0)result[out]=packed;
+        }
+        return new DiskData(resultKeys,result);
+    }
+
+    private boolean cleanLocalPadding(int width,int each,int words){
+        int full=entries/each,bits=each*width;
+        if(bits<64){
+            long high=-1L<<bits,dirty=0;
+            for(int w=0;w<full;w++)dirty|=values.wordAt(w)&high;
+            if(dirty!=0)return false;
+        }
+        if(full<words){
+            long tailMask=-1L<<((entries-full*each)*width);
+            if((values.wordAt(full)&tailMask)!=0)return false;
+        }
+        return true;
     }
 
     private DiskData packedRemapped(int[] keys,int[] remapped){

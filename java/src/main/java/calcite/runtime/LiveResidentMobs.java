@@ -1037,7 +1037,7 @@ final class LiveResidentMobs {
         mob.death=EntityNumbers.shortOr(f.get("DeathTime"),0);
         // Only an actual precise stock saved constructor can supply
         // the continuous voice/body stream; no resumed active AI is guessed.
-        if(ambientSounds!=null&&canonicalChickenTravel(mob)&&(world.simpleDryAir(mob.pos,mob.width(),mob.height(),SavedBodyMotion.REST)!=null
+        if(ambientSounds!=null&&canonicalChickenTravel(mob)&&(!mob.baby()||!mob.ground)&&(world.simpleDryAir(mob.pos,mob.width(),mob.height(),SavedBodyMotion.REST)!=null
                 ||world.simpleDryFloor(mob.pos,mob.width(),mob.height(),SavedBodyMotion.REST,mob.ground)!=null)){
             if(birth==null&&savedAmbientSeeds!=null){
                 var seed=savedAmbientSeeds.apply(id);
@@ -1045,7 +1045,7 @@ final class LiveResidentMobs {
             }
             if(birth!=null){
                 if(!f.containsKey("EggLayTime"))mob.eggTime=birth.eggTime();
-                mob.chickenTravel=StockChickenTravel.initial(birth.state());
+                mob.chickenTravel=StockChickenTravel.initial(birth.state(),mob.baby());
                 add(mob);return true;
             }
         }
@@ -1254,8 +1254,10 @@ final class LiveResidentMobs {
         return m.name.equals("minecraft:chicken")&&m.appearance!=null&&m.appearance.sound().equals("minecraft:classic")
                 &&(!fields.containsKey("sound_variant")||fields.get("sound_variant") instanceof StringTag
                 &&m.appearance.sound().equals(Appearance.key(fields.get("sound_variant"),"")))
-                &&stockEggVariant(m)&&m.persistent()&&!m.noAi()&&!m.baby()&&!m.jockey&&m.eggTime>1
-                &&m.growth!=null&&ordinaryFarmAdultClock(m)&&!m.growth.locked()&&m.growth.inLove()==0
+                &&stockEggVariant(m)&&m.persistent()&&!m.noAi()&&!m.jockey&&m.eggTime>1
+                &&m.growth!=null&&(m.baby()?m.growth.age()<-1&&m.followRange==16&&m.growth.saved().forcedAge()==0
+                        &&m.growth.saved().loveCause()==null&&!fields.containsKey("LoveCause"):ordinaryFarmAdultClock(m))
+                &&!m.growth.locked()&&m.growth.inLove()==0
                 &&m.growth.forcedAgeTimer()==0&&m.growth.lockParticleTicks()==0
                 &&m.health==m.type.health()&&m.hurtTime==0&&m.damageCooldown==0&&m.death==0&&m.fireTicks==0
                 &&m.air==300&&m.frozenTicks==0&&m.impulse==null&&m.lastLivingAttacker==null&&m.lastPlayer==null
@@ -1331,11 +1333,12 @@ final class LiveResidentMobs {
                 &&Double.doubleToRawLongBits(m.fallDistance)==0&&world.headlessFrameAudienceFree()
                 &&!world.residentInWater(m.box())&&!world.residentInLava(m.box());
     }
-    private boolean ordinaryStillParent(Mob child,Mob adult){
+    private boolean ordinaryStillParent(Mob child,Mob adult){return ordinaryStillParent(child,adult,true);}
+    private boolean ordinaryStillParent(Mob child,Mob adult,boolean sameHeight){
         return adult.name.equals(child.name)&&adult.growth!=null&&adult.growth.age()>=0
                 &&(!adult.name.equals("minecraft:chicken")||stockEggVariant(adult)&&!adult.jockey&&adult.eggTime>1)
                 &&adult.growth.inLove()==0&&adult.health==adult.type.health()&&adult.noAi()&&adult.noGravity&&adult.persistent()
-                &&adult.velocity.equals(SavedBodyMotion.REST)&&adult.pos.y()==child.pos.y()
+                &&adult.velocity.equals(SavedBodyMotion.REST)&&(!sameHeight||adult.pos.y()==child.pos.y())
                 &&adult.column().equals(child.column())&&world.residentSearchAccessible(adult.column())
                 &&adult.fireTicks==0&&adult.air==300&&adult.frozenTicks==0&&adult.fallDistance==0
                 &&adult.hurtTime==0&&adult.damageCooldown==0&&adult.death==0&&adult.impulse==null
@@ -1935,10 +1938,10 @@ final class LiveResidentMobs {
             }
             if(m.chickenTravel!=null){
                 if(tickNativeChickenTravel(m,from,owner,gameTime)){
-                    // Its existing movement owner already decrements the
-                    // ordinary egg clock; run only the independent late
-                    // cooldown age owner, never a second chicken egg tick.
-                    if(m.growth.age()>0)tickAnimalGrowth(m,activate);
+                    // Adult movement already decrements its egg clock;
+                    // a young body's egg clock stays frozen. Run the
+                    // independent late age owner, never a second chicken tick.
+                    if(m.baby()||m.growth.age()>0)tickAnimalGrowth(m,activate);
                     world.finishNativeHitGround();m.endTurn();m.age++;dirty.add(from);continue;
                 }
                 m.chickenTravel=null;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
@@ -3275,7 +3278,7 @@ final class LiveResidentMobs {
     private StockPigStroll.State passiveFarmPath(Mob m){
         if(m.pigStroll!=null&&!m.farmTempt&&canonicalFarmStroll(m))return m.pigStroll;
         if(m.sheepTravel!=null&&!world.mobGriefing()&&canonicalSheepTravel(m))return m.sheepTravel.stroll();
-        if(m.chickenTravel!=null&&canonicalChickenTravel(m))return m.chickenTravel.stroll();
+        if(m.chickenTravel!=null&&!m.chickenTravel.young()&&canonicalChickenTravel(m))return m.chickenTravel.stroll();
         if(m.nativeParent!=null&&m.nativeParent.parent()==null&&m.nativeParent.requests()==0&&canonicalParentBody(m)
                 &&(!m.name.equals("minecraft:sheep")||!world.mobGriefing()))return m.nativeParent.stroll();
         return null;
@@ -3445,17 +3448,39 @@ final class LiveResidentMobs {
         return true;
     }
     private boolean tickNativeChickenTravel(Mob m,ChunkPos from,LiveItemEntities owner,long gameTime)throws IOException{
-        if(owner==null||ambientSounds==null||m.look==null||!canonicalChickenTravel(m)||!ordinaryFarmCohort(m,from,owner)
+        var before=m.chickenTravel;boolean young=before.young();
+        if(owner==null||ambientSounds==null||m.look==null||!canonicalChickenTravel(m)||young!=m.baby()
+                ||!young&&!ordinaryFarmCohort(m,from,owner)
                 ||!nearbyPlayers.isEmpty()||!players.isEmpty()||!naturalPlayers.isEmpty()||m.panicTicks!=0
-                ||m.target!=null||m.parent!=null||m.mate!=null||m.tempt.player()!=null||m.wanderTarget!=null
+                ||m.target!=null||!young&&m.parent!=null||m.mate!=null||m.tempt.player()!=null||m.wanderTarget!=null
                 ||inRain(m)||m.movementEmissionLost||!owner.simpleVerticalResidents(from))return false;
-        var before=m.chickenTravel;var prior=before.stroll();
+        // Airborne young bodies retain only a closed same-column still-kin
+        // roster (or no kin). Ground-only cohorts and active peers continue
+        // through the existing independent owners.
+        if(young){
+            if(mobs.size()>3)return false;
+            for(var other:mobs.values())if(other!=m&&!ordinaryStillParent(m,other,false))return false;
+        }
+        var prior=before.stroll();
         if(prior.fence()!=null&&!world.nativeGroundFollowCurrent(prior.fence()))return false;
+        var parent=m.parent;int recalc=m.parentRecalc;long requests=m.parentRequests;boolean due=false;
+        var adult=mobs.get(parent);
+        if(young&&runsOrdinaryGoals(m)){
+            double range=adult==null?Double.POSITIVE_INFINITY:distanceSquared(m.pos,adult.pos);
+            if(adult==null||adult.health<=0||range<9||range>256){parent=null;adult=null;}
+            if(parent==null){
+                adult=nearestKin(m,false);
+                if(adult!=null&&distanceSquared(m.pos,adult.pos)>=9){parent=adult.uuid;recalc=0;}
+                else adult=null;
+            }
+            if(parent!=null&&--recalc<=0){recalc=5;requests++;due=true;}
+        }
         var voice=ResidentIdleAmbient.stock(m.name,"minecraft:classic");
+        if(young)voice=new ResidentIdleAmbient.Kind("minecraft:entity.baby_chicken.ambient",voice.source(),voice.volume(),voice.interval());
         world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,m.ground,true);
         try{
             var turn=StockPigStroll.step(prior,m.id,m.age+1,m.noAction+1,voice,m.pos,m.presentation.silent(),
-                    nativeFarmSearch(m));
+                    young?1.5F:1F,nativeFarmSearch(m));
             if(turn==null)return false;
             var nav=turn.nav();var fence=turn.fence();
             if(turn.started()&&m.ground){
@@ -3464,6 +3489,22 @@ final class LiveResidentMobs {
                 if(path==null||path.nodes().stream().anyMatch(n->n.pos().y()!=m.pos.y()))return false;
                 fence=world.nativePassiveFarmFollowFence(m.pos);if(fence==null)return false;
                 nav.request(path,m.pos,1);
+            }
+            // FollowParent has no flags, so its request follows the
+            // Stroll START. Native create_path normalizes the adult's
+            // actual target even when canUpdatePath then rejects flight.
+            if(due){
+                var goal=world.nativeParentTarget(adult.pos,(float)m.height());
+                if(goal==null)return false;
+                if(m.ground){
+                    if(goal.y()!=m.pos.y())return false;
+                    if(nav.needsSearch(goal)){
+                        var path=world.nativeGroundAnimalPath(m.pos,goal,(float)m.width(),(float)m.height());
+                        if(path==null||path.nodes().stream().anyMatch(n->n.pos().y()!=m.pos.y()))return false;
+                        fence=world.nativePassiveFarmFollowFence(m.pos);if(fence==null)return false;
+                        nav.request(path,m.pos,1.1);
+                    }else nav.request(null,m.pos,1.1);
+                }else if(!nav.done())return false;
             }
             // The actual airborne selected target normalization has been
             // checked by searchDryStroll; canUpdatePath is false in dry flight.
@@ -3496,6 +3537,8 @@ final class LiveResidentMobs {
             float distance=m.moveEmissionDistance+(float)(Math.sqrt(wanted.x()*wanted.x()+wanted.z()*wanted.z())*(double).6F);
             boolean step=move.onGround()&&!air&&distance>m.nextEmissionStep;
             var sound=step?neutralAdultStep(m,at):null;
+            if(sound!=null&&young)sound=new ResidentIdleAmbient.Sound(new ResidentIdleAmbient.Kind(
+                    "minecraft:entity.baby_chicken.step",sound.kind().source(),sound.kind().volume(),sound.kind().interval()),at,sound.pitch());
             if(step&&sound==null||!world.acceptNativeChickenMovement(m.uuid,move,m.pos,(float)m.width(),(float)m.height(),
                     wanted,step,fall.landedDistance().isPresent(),emission.flap()))return false;
             if(turn.ambient()!=null)ambientSounds.accept(turn.ambient());
@@ -3509,10 +3552,11 @@ final class LiveResidentMobs {
             // Chicken late aiStep dampens negative airborne delta only
             // after ordinary travel gravity/drag and movement emission.
             if(!move.onGround()&&velocity.y()<0)velocity=new Vec3(velocity.x(),velocity.y()*.6,velocity.z());
-            m.velocity=velocity;m.fallDistance=fall.pendingDistance();m.eggTime--;
+            m.velocity=velocity;m.fallDistance=fall.pendingDistance();if(!young)m.eggTime--;
             m.chickenTravel=null;relocate(m,at);m.ground=move.onGround();
             m.chickenTravel=new StockChickenTravel(new StockPigStroll.State(turn.voice(),look,turn.running(),turn.target(),nav,fence),
-                    emission.distance(),emission.nextFlap(),before.lateSpeed(m.ground));
+                    emission.distance(),emission.nextFlap(),before.lateSpeed(m.ground),young);
+            if(young){m.parent=parent;m.parentRecalc=recalc;m.parentRequests=requests;}
             if(m.nativeBodyRandom)m.aiRandom.restore(turn.voice().random());
             finishOrdinaryBodyRain(m,true);return true;
         }finally{world.discardNativeResidentReads();}

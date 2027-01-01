@@ -20,6 +20,7 @@ final class JigsawPlacement {
     private static final List<Integer> TURNS=List.of(0,1,2,3);
     private static final List<String> ROTATIONS=List.of("NONE","CLOCKWISE_90","CLOCKWISE_180","COUNTERCLOCKWISE_90");
     private static final int MAX_PIECES=4096;
+    private static final boolean NATIVE_SINGLE_ORDER=Boolean.getBoolean("calcite.referenceNativeJigsawSingleOrder");
 
     interface Context {
         int bottom();
@@ -139,6 +140,7 @@ final class JigsawPlacement {
     private final List<Placed> placed=new ArrayList<>();
     private final List<Waiting> waiting=new ArrayList<>();
     private final Map<String,Integer> poolMax=new HashMap<>();
+    private final boolean nativeSingleOrder;
     private Map<String,String> aliases=Map.of();
 
     private JigsawPlacement(JigsawPools assets,Context world,Config config,WorldgenRandom random) {
@@ -146,6 +148,7 @@ final class JigsawPlacement {
         this.world=world;
         this.config=config;
         this.random=random;
+        nativeSingleOrder=NATIVE_SINGLE_ORDER&&assets.completeStock();
     }
     static List<Piece> generate(JigsawPools assets,Context world,Config config,int x,int z,long seed,
                                 CarverProviders.Bounds generator,WorldgenRandom rng) {
@@ -231,15 +234,33 @@ final class JigsawPlacement {
             target:
             for (Element element:elements) {
                 if (element.kind()==Kind.EMPTY) break;
+                SingleOrder single=nativeSingleOrder&&(element.kind()==Kind.SINGLE||element.kind()==Kind.LEGACY)?new SingleOrder():null;
+                int expandCached=-1;
                 for (int rot:shuffled(TURNS,random)) {
-                    var joints=assets.at(element,ORIGIN,rot,random);
+                    List<Connector> joints;
+                    if(single!=null){
+                        assets.singleOrder(element,ORIGIN,random,single);joints=null;
+                    }else joints=assets.at(element,ORIGIN,rot,random);
                     Box unshifted=assets.bounds(element,ORIGIN,rot);
-                    int span=expansion(unshifted,joints);
-                    for (Connector joint:joints) {
-                        if (!connector.attaches(joint)) continue;
-                        Point origin=adjacent.minus(joint.pos());
+                    int span;
+                    if(single!=null){
+                        // Native expansion examines the identical raw
+                        // interior links at rotation zero, once per
+                        // target element. Shuffle order is still
+                        // regenerated for EVERY attempted turn.
+                        if(expandCached<0)expandCached=expansionRaw(rot==0?unshifted:assets.bounds(element,ORIGIN,0),single);
+                        span=expandCached;
+                    }else span=expansion(unshifted,joints);
+                    int candidates=single==null?joints.size():single.size();
+                    for(int index=0;index<candidates;index++){
+                        Connector joint=single==null?joints.get(index):single.get(index);
+                        if(single==null?!connector.attaches(joint):!connector.attachesTurned(joint,rot)) continue;
+                        // The raw target position is rotated only
+                        // after can_attach_turned succeeds.
+                        Point localJoint=single==null?joint.pos():joint.pos().rotate(rot);
+                        Point origin=adjacent.minus(localJoint);
                         Box raw=assets.bounds(element,origin,rot);
-                        int targetYLocal=joint.pos().y();
+                        int targetYLocal=localJoint.y();
                         int delta=relativeY-targetYLocal+connector.front().step.y();
                         int newY;
                         if (source.element.rigid() && element.rigid()) newY=sourceY+delta;
@@ -279,6 +300,20 @@ final class JigsawPlacement {
             span=Math.max(span,maxSize(pool));
             Pool fallback=assets.optionalPool(pool.fallback());
             if (fallback!=null) span=Math.max(span,maxSize(fallback));
+        }
+        return span;
+    }
+    private int expansionRaw(Box prospective,SingleOrder joints){
+        if(!config.expansion||prospective.maxY()-prospective.minY()+1>16)return 0;
+        int span=0;
+        for(int i=0;i<joints.size();i++){
+            Connector joint=joints.get(i);
+            if(!inside(prospective,joint.pos().plus(joint.front().step)))continue;
+            Pool pool=assets.optionalPool(alias(joint.pool()));
+            if(pool==null)continue;
+            span=Math.max(span,maxSize(pool));
+            Pool fallback=assets.optionalPool(pool.fallback());
+            if(fallback!=null)span=Math.max(span,maxSize(fallback));
         }
         return span;
     }
