@@ -11,6 +11,7 @@ final class LocalDirectoryListingRules {
     private static final String AT="plugin.toml: directory";
     private static final List<String> KEYS=List.of("summary","category","tags","homepage","source","issues","license","notes","description_file","translations_file","commands","trailer","compatibility","port"),
         PORT=List.of("upstream","project_page","authors","maintainers","license_or_permission"),
+        MOD=List.of("mod","mod_version","loader","loader_version","dependencies"),
         CATEGORIES=List.of("admin","chat","economy","gameplay","library","minigames","protection","utility","world","other");
     private static final String NO_CLIENT="no_client_install";
     private static String shown(String value){
@@ -172,8 +173,38 @@ final class LocalDirectoryListingRules {
             if(text(s,member,problems)&&!seen.add(s))problems.add(member+": `"+s+"` is there twice");
         }
     }
+    private static String kind(Object value){
+        if(value instanceof String)return "a string";if(value instanceof Long)return "an integer";
+        if(value instanceof Boolean)return "a bool";if(value instanceof List<?>)return "an array";
+        return "a table";
+    }
+    private static boolean checkedText(Object value,String at,List<String> problems){
+        if(value==null){problems.add(at+": it's missing");return false;}
+        if(!(value instanceof String s)){problems.add(at+": it's "+kind(value)+", not text");return false;}
+        return text(s,at,problems);
+    }
+    private static boolean clientMod(Object value,String at,List<String> problems){
+        if(!(value instanceof Map<?,?> mod)){problems.add(at+": it's "+kind(value)+", not a table");return false;}
+        var names=new LinkedHashSet<String>();for(var key:mod.keySet())names.add((String)key);
+        keys(names,MOD,at,problems);
+        boolean valid=true;
+        for(var field:List.of("mod","mod_version","loader","loader_version"))
+            if(!checkedText(mod.get(field),at+"."+field,problems))valid=false;
+        if(mod.containsKey("dependencies")){
+            Object dependencies=mod.get("dependencies");String here=at+".dependencies";
+            if(!(dependencies instanceof Map<?,?> deps)){
+                problems.add(here+": it's "+kind(dependencies)+", not a table of mods and versions");valid=false;
+            }else for(var entry:deps.entrySet()){
+                String name=(String)entry.getKey();
+                try{LocalDirectoryPageContent.shortText(name);}
+                catch(IOException invalid){problems.add(here+": a mod's name: "+invalid.getMessage());valid=false;continue;}
+                if(!checkedText(entry.getValue(),here+"."+name,problems))valid=false;
+            }
+        }
+        return valid;
+    }
     static List<String> check(LocalAssetManifest.Metadata manifest,boolean directory,boolean nonTable,
-            Set<String> pageKeys,boolean portTable,Set<String> portKeys){
+            Set<String> pageKeys,boolean portTable,Set<String> portKeys,List<Map<String,Object>> rawRows){
         var problems=new ArrayList<String>();
         text(manifest.name(),"plugin.toml: name",problems);
         for(var dep:manifest.dependencies())if(!dep.soft())
@@ -222,12 +253,17 @@ final class LocalDirectoryListingRules {
             var row=rows.get(i);String at=AT+".compatibility["+i+"]";
             boolean mc=text(row.mcVersion(),at+".mc_version",problems);
             boolean calcite=text(row.calciteVersion(),at+".calcite_version",problems);
-            boolean told=!port||row.players().isPresent();
-            if(!told)problems.add(at+".players: it's missing, and a port says what players install: "+NO_CLIENT+" or a table naming the mod");
+            Object raw=rawRows.get(i).get("players");boolean told=true;Object client=NO_CLIENT;
+            if(raw instanceof String label){
+                if(!label.equals(NO_CLIENT)){problems.add(at+".players: `"+shown(label)+"` isn't "+NO_CLIENT+" or a table naming the mod");told=false;}
+            }else if(raw!=null){
+                told=clientMod(raw,at+".players",problems);
+                if(told)client=row.clientMod().orElseThrow();
+            }else if(port){
+                problems.add(at+".players: it's missing, and a port says what players install: "+NO_CLIENT+" or a table naming the mod");told=false;
+            }
             if(!mc||!calcite||!told)continue;
-            // Only absent/no_client_install is admitted by the existing
-            // typed reader; both map to the same native listing row.
-            var key=List.<Object>of(row.mcVersion(),row.protocol(),row.calciteVersion(),NO_CLIENT);
+            var key=List.<Object>of(row.mcVersion(),row.protocol(),row.calciteVersion(),client);
             int prior=seen.indexOf(key);
             if(prior>=0)problems.add(at+": it's the same as row "+prior);else seen.add(key);
         }

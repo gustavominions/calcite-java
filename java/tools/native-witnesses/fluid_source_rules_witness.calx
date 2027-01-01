@@ -1,0 +1,108 @@
+/// Actual native Level rule-driven scheduled fluid tick owner, using
+/// stock fluids, slow/fast dimension flags and closed held chambers.
+/// No placement permissions, fire or custom fluid authority.
+module fluid_source_rules_witness
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import registry.registries.{Registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import server.chunk_jobs.{ChunkContext,Loaded}
+import server.level.{Level,SPAWN_RADIUS}
+import storage.chunk.{ChunkFormat}
+import world.chunk.{BlockStates}
+import world.flat.{FlatWorld}
+import world.level_writer.{UPDATE_KNOWN_SHAPE,UPDATE_SKIP_ON_PLACE}
+import world.pos.{ChunkPos}
+import worldgen.facts.{Facts,WATER_FLUID,LAVA_FLUID}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env}
+
+fn named(f:Facts,name:str)->u32 {return f.default_state(f.named_block(String(name))!)}
+fn make_level(f:Facts,reg:Registries,table:BlockStates,dim:i32)->Level {
+    let min_y=if dim==0 {-64}else{0}
+    let depth=if dim==0 {384}else{256}
+    let sky=dim!=1
+    var level=Level.new(10,10)
+    var ground=FlatWorld.layered([named(f,"bedrock"),named(f,"stone")],0u32,table,min_y,depth/16)
+    level.ground(ground.take_chunk()!)
+    let ctx=ChunkContext {format:ChunkFormat.new(reg.copy())!,table:table.copy(),min_section:min_y/16,sections:depth/16,sky_light:sky}
+    level.open(none,ctx,none)
+    let spawn=ChunkPos {x:0,z:0}
+    level.load_spawn(spawn)
+    let reach=SPAWN_RADIUS+1
+    for x in -reach..reach+1 {
+        for z in -reach..reach+1 {assert(level.read_chunk(ChunkPos {x:x,z:z},[],Loaded.Generate,[]))}
+    }
+    assert(level.full_around(spawn,SPAWN_RADIUS))
+    level.add_player(spawn,1);level.pump()
+    level.set_env(Env {facts:f.copy(),ctx:GenContext {min_y:min_y,depth:depth,sea:63},sky_light:sky,gen_depth:depth})
+    level.fast_lava=dim==1
+    level.lava_delay=if dim==1 {10}else{30}
+    var r=level.lend_random()
+    r.set_seed(15327+i64(dim)*1111)
+    level.give_back_random(r)
+    return level
+}
+fn raw(level:mut Level)->i64{
+    let r=level.lend_random();let seed=r.raw_seed_if_untaped()!
+    level.give_back_random(r);return seed
+}
+fn test_phase(f:Facts,level:mut Level,dim:i32,phase:i32,water_rule:bool,lava_rule:bool){
+    level.water_source_conversion=water_rule
+    level.lava_source_conversion=lava_rule
+    let quiet=UPDATE_KNOWN_SHAPE|UPDATE_SKIP_ON_PLACE
+    for fluid in [WATER_FLUID,LAVA_FLUID] {
+        let lava=fluid==LAVA_FLUID
+        let source=named(f,if lava {"lava"} else {"water"})
+        let old=f.with_int(source,String("level"),4)!
+        let stone=named(f,"stone")
+        for two in [true,false] {
+            let x=if lava {-4}else{-12}
+            let z=if two {-12}else{-4}
+            let y=64+phase*16
+            for (dx,dy,dz,st) in [(0,-1,0,stone),(-1,0,0,source),(1,0,0,if two {source}else{stone}),(0,0,-1,stone),(0,0,1,stone),(0,0,0,old)] {
+                assert(level.set_block(x+dx,y+dy,z+dz,st,quiet),"native chamber setup")
+                level.clear_fluid_ticks(x+dx,y+dy,z+dz)
+            }
+            let prior=raw(mut level)
+            level.schedule_fluid_tick(fluid,x,y,z,1,0)
+            level.game_time+=1
+            level.handling=true;level.run_fluid_ticks();level.handling=false
+            let after=level.spawn_state(x,y,z)
+            let convert=two and (if lava {lava_rule}else{water_rule})
+            let want=if convert {source}else{f.with_int(source,String("level"),if lava and dim!=1 {2}else{1})!}
+            assert(after==want,"actual fluid source decision")
+            let terminal=raw(mut level)
+            // Drain the native newly scheduled receipts without executing
+            // later fluid ticks; normalize to this completed tick's time.
+            let now=level.game_time;level.game_time+=121
+            let pending=level.take_fluid_ticks()
+            var queue=String()
+            for t in pending {queue.push_str("{t.kind}:{t.x}:{t.y}:{t.z}:{t.trigger-now}:{t.priority},")}
+            assert(not pending.is_empty(),"actual pending fluid tick")
+            println("{dim}\t{phase}\t{fluid}\t{two}\t{x}\t{y}\t{z}\t{water_rule}\t{lava_rule}\t{old}\t{after}\t{prior}\t{terminal}\t{queue}")
+        }
+    }
+}
+pub fn main(){
+    var logs=List<Entry>()
+    let jar=vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!
+    let reg=load_registries(vanilla_only(jar.copy()),none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let fluids=reg.builtin[reg.find_builtin(String("fluid"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,leaves,u32.wrap(biomes.entries.len()))
+    let f=Facts.new(blocks,fluids,table.copy())!
+    for dim in 0..3 {
+        var live=make_level(f,reg,table,dim)
+        test_phase(f,mut live,dim,0,true,false)
+        // Same level after an ordinary authorized rule change.
+        test_phase(f,mut live,dim,1,false,true)
+        var cold=make_level(f,reg,table,dim)
+        // The flags restored from the saved owner (same as changed live).
+        test_phase(f,mut cold,dim,2,false,true)
+    }
+}

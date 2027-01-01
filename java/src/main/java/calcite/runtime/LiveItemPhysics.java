@@ -322,7 +322,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     }
     @Override public LiveItemEntities.NativeFloatTravel nativeFloatGoalTravel(Vec3 feet,float width,float height,float eyes,
             Vec3 velocity,boolean noGravity,float movedDistance,java.util.function.Predicate<Vec3> isolated,
-            java.util.function.DoubleFunction<StockFloatGoal.Turn> goals){
+            java.util.function.BiFunction<Double,StockFloatGoal.Search,StockFloatGoal.Turn> goals){
         var selected=new StockFloatGoal.Turn[1];
         var water=nativeStockWaterTravel(feet,width,height,eyes,velocity,noGravity,false,false,movedDistance,isolated,goals,selected);
         return water==null?null:new LiveItemEntities.NativeFloatTravel(water,selected[0]);
@@ -453,7 +453,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     }
     private LiveItemEntities.NativeLivingWater nativeStockWaterTravel(Vec3 feet,float width,float height,float eyes,
             Vec3 velocity,boolean noGravity,boolean corpse,boolean still,float movedDistance,java.util.function.Predicate<Vec3> isolated,
-            java.util.function.DoubleFunction<StockFloatGoal.Turn> goals,StockFloatGoal.Turn[] selected){
+            java.util.function.BiFunction<Double,StockFloatGoal.Search,StockFloatGoal.Turn> goals,StockFloatGoal.Turn[] selected){
         if(!headlessFrameAudienceFree()||!(residentFluids instanceof LiveFluidCurrents delegate)||eyes<.4F
                 ||!LiveItemEntities.boundedDryCarry(velocity)||!Float.isFinite(movedDistance)||movedDistance<0||movedDistance>1)return null;
         var body=new Aabb(feet.x()-width/2F,feet.y(),feet.z()-width/2F,feet.x()+width/2F,feet.y()+height,feet.z()+width/2F);
@@ -476,7 +476,8 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             // JumpControl now requests Living.jump_in_liquid, a promoted
             // f32 .04 (not the old Java double .04 or a gravity-before move).
             if(snapped.x()!=0||snapped.z()!=0)return null; // no unproved swim yaw/step or horizontal current
-            var turn=goals.apply(fluid.waterDepth());if(turn==null)return null;
+            var turn=goals.apply(fluid.waterDepth(),(attempts,land)->wetStrollRejected(attempts,land,plan));
+            if(turn==null)return null;
             if(turn.jump())snapped=new Vec3(snapped.x()+0.0,snapped.y()+(double).04F,snapped.z()+0.0);
             // Continuously immersed feet, dry eyes: no unproved splash,
             // breathing, fluid exit/return or first-tick transition.
@@ -521,6 +522,46 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(gravity!=0)y=wanted.y()<=0&&Math.abs(y-.005)>=.003&&Math.abs(y-gravity/16)<.003?-.003:y-gravity/16;
         var carried=new Vec3(wanted.x()*(double).8F,y,wanted.z()*(double).8F);
         return new LiveItemEntities.NativeLivingWater(move,wanted,carried,distance);
+    }
+    /** Source stable_within then land_place/default_tries on pinned
+     * stone, ordinary source water and air. Each obligatory block
+     * read is recorded in its actual choice order. Default raw path
+     * types BLOCKED and WATER have nonzero ordinary malus; their
+     * cached/uncached probe is already a same-column load after the
+     * compulsory support read. A dry possible destination, unknown
+     * state or unheld column refuses the entire candidate. */
+    private boolean wetStrollRejected(java.util.function.Supplier<BlockPos> next,boolean land,NativeResidentChunkReads.Plan plan){
+        if(next==null||plan==null)return false;
+        try(var reads=new HeldCollisionReads(level)){
+            // Native draws then inspects each choice, not all 10 first.
+            for(int i=0;i<10;i++){
+                var p=next.get();
+                if(p.y()<=minY||p.y()>=maxY-1)return false;
+                var below=p.offset(0,-1,0);int floor=reads.state(below).orElse(-1);
+                if(floor<0)return false;plan.load(below);
+                if(floor==0||floor==SOURCE_WATER)continue; // not solid-render support
+                if(floor!=EMBEDDED_STONE)return false;
+                int y=p.y();var at=p;int state=reads.state(at).orElse(-1);
+                if(state<0)return false;
+                if(land){
+                    plan.load(at);
+                    while(state==EMBEDDED_STONE){
+                        if(++y>=maxY)return false;
+                        at=new BlockPos(p.x(),y,p.z());state=reads.state(at).orElse(-1);
+                        if(state<0)return false;plan.load(at);
+                    }
+                    // LandRandomPos rejects water before PathTypeCache.
+                    if(state!=SOURCE_WATER)return false;
+                }else{
+                    // The obligatory support lookup established the
+                    // positive FULL key. PATH_BLOCKED/PATH_WATER return
+                    // their raw type before neighbors, so cache hits
+                    // and misses cannot change the read-slot sequence.
+                    if(state!=EMBEDDED_STONE&&state!=SOURCE_WATER)return false;
+                }
+            }
+        }
+        return true;
     }
     private boolean shallowWaterCell(int state,int y,double bottom){return state==0||state==SOURCE_WATER||inertEscapeCube(state)&&y+1.0<=bottom;}
     private static double cutLivingTiny(double n){return Math.abs(n)<.003?0:n;}

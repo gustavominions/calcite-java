@@ -155,8 +155,8 @@ public final class StockFloatGoalOwnerTest {
     }
     private static void refused(Path path,TicketedStockLevel level,List<ChunkPos> all,String kind)throws Exception{
         var disk=new ItemEntityAnvil(path);disk.initializeIfAbsent(C,List.of(row(kind.equals("sheep")?"sheep":kind.equals("eyes")?"pig":"cow",1,true,kind)),0,()->{});
-        var o=open(level,disk,all,kind.equals("stroll")?13:155);
-        if(kind.equals("stroll")||kind.equals("eyes")){
+        var o=open(level,disk,all,155);
+        if(kind.equals("eyes")){
             if(state(o)==null)throw new AssertionError("actual physical candidate must retire on its first "+kind+" turn");
             o.tick(List.of(C),1,2);eq(state(o),null,"native unsupported branch retires before candidate acceptance");
         }else eq(state(o),null,"ineligible saved source not selected");
@@ -167,7 +167,7 @@ public final class StockFloatGoalOwnerTest {
             for(String line:new String(in.readAllBytes(),java.nio.charset.StandardCharsets.US_ASCII).lines().toList()){
                 var row=line.split(":");
                 if(row[0].equals("look")){NATIVE_LOOK.put(String.join(":",Arrays.copyOfRange(row,1,4)),row);continue;}
-                if(row[0].equals("refused")){eq(line,"refused:13:true","native real stroll start");continue;}
+                if(row[0].equals("refused")){eq(line,"refused:13:true","native Stroll chance prefix");continue;}
                 NATIVE.put(String.join(":",Arrays.copyOf(row,4)),row);
             }
         }
@@ -209,10 +209,10 @@ public final class StockFloatGoalOwnerTest {
                     eq(looks[0],5,"actual look starts, including cold resets");eq(looks[1],2,"actual look stops");
                     eq(looks[2],2,"negative-time partial passes keep looking");eq(looks[3],2,"Float and LookAround run simultaneously");
                     eq(looks[4],102,"actual native look turns");
-                    for(String kind:List.of("stroll","eyes","sheep","noai","horizontal"))refused(tmp.resolve("negative-"+kind),level,all,kind);
+                    for(String kind:List.of("eyes","sheep","noai","horizontal"))refused(tmp.resolve("negative-"+kind),level,all,kind);
                     for(var before:physical.entrySet())eq(Arrays.equals(before.getValue(),raw(folder,before.getKey())),true,"unchanged physical terrain");
                     System.out.println("3 actual physical RandomLookAround routes / "+looks[4]+" native exact head/body/timer/RNG turns, "+looks[0]+" starts, "+looks[1]+" stops, "+looks[2]+" negative-time partial ticks, "+looks[3]+" simultaneous float jumps, 3 cold resets");
-                    System.out.println(routes+" actual routes / "+routes*6+" native exact body/goal/RNG turns, "+partial+" positive shallow partial jumps, "+routes+" physical cold resets, five refusals");
+                    System.out.println(routes+" actual routes / "+routes*6+" native exact body/goal/RNG turns, "+partial+" positive shallow partial jumps, "+routes+" physical cold resets, four refusals (positive Stroll destination separately tested by StockFloatWetStrollOwnerTest)");
                 }
             }
         }finally{try(var files=Files.walk(tmp)){for(var f:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}

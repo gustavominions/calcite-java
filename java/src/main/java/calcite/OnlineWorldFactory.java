@@ -311,6 +311,9 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 live.bindStations(crafting.stations());
                 if(replaySeeds==null&&save.dataPacks().enabled().equals(List.of("vanilla"))&&!save.dataPacks().hasWorldChanges()){
                     live.bindCrafterRecipes(crafting);live.bindOrdinaryHopperRows();
+                    if(realm.type().equals(dimension)&&(dimension.equals("minecraft:overworld")||
+                            dimension.equals("minecraft:the_nether")||dimension.equals("minecraft:the_end")))
+                        live.enableStockFluidSourceRules();
                     live.bindStockTrialSpawners(publications,dimension,owner::stockTrialSpawning);
                     if(fluidFacts.stockBeaconFactsReady()&&realm.type().equals(dimension)
                             &&(dimension.equals("minecraft:overworld")||dimension.equals("minecraft:the_nether")||dimension.equals("minecraft:the_end")))

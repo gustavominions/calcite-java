@@ -2704,8 +2704,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         }
         public void bindRules(calcite.world.StockGameRules rules){
             check();timeline.rules=java.util.Objects.requireNonNull(rules);
-            for(var world:dimensions.values())if(world.hooks instanceof LiveSimulationHooks live)
+            for(var world:dimensions.values())if(world.hooks instanceof LiveSimulationHooks live){
                 live.vineSpread(()->timeline.rules.flag("spread_vines"));
+                live.bindStockFluidSourceRules(rules);
+            }
         }
         public void bindRandomTicks(Map<String,java.util.random.RandomGenerator> randoms) {
             check();

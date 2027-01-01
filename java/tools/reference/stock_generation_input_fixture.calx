@@ -1,0 +1,37 @@
+/// Native physical decoded-root source and native old-chunk classification.
+/// Input is the existing ordinary Java test's region folder.
+module stock_generation_input_fixture
+
+import nbt.tag.{Tag}
+import server.log.{Entry}
+import std.env.{args}
+import std.io.{write,flush}
+import storage.regions.{RegionStorage,is_old_chunk}
+import world.pos.{ChunkPos}
+
+fn word(out:mut List<u8>,v:u32){
+    for i in 0..4u32{out.push(u8.wrap(v>>(i*8)))}
+}
+
+pub fn main(){
+    assert(args().len()==1,"physical generation input folder")
+    var region=RegionStorage.new(args()[0].copy(),false)
+    let positions=[ChunkPos{x:-33,z:-33},ChunkPos{x:-33,z:-32},
+        ChunkPos{x:-32,z:-33},ChunkPos{x:-32,z:-32},ChunkPos{x:-34,z:-34}]
+    var lines=List<Entry>()
+    var out=List<u8>()
+    for at in positions{
+        let tag=region.read(at,mut lines)! ?? panic("missing physical root")
+        let Tag.Compound(fields)=tag.copy() else panic("not chunk root")
+        word(mut out,u32.wrap(at.x));word(mut out,u32.wrap(at.z))
+        out.push(if is_old_chunk(fields){1u8}else{0u8})
+        var raw=List<u8>()
+        tag.write_unnamed(mut raw)
+        word(mut out,u32.wrap(raw.len()))
+        for byte in raw{out.push(byte)}
+    }
+    region.close()!
+    assert(lines.is_empty(),"nonhealthy physical generation input")
+    write(out)
+    flush()
+}

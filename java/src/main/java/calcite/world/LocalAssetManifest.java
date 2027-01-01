@@ -10,7 +10,7 @@ import java.util.*;
 /** Bounded read-only ordinary manifest family: bare keys or their native
  * quoted spellings, basic/literal strings including native escapes and
  * multiline syntax, decimal i64, bool, flat arrays, dependency tables,
- * directory table, ordinary compatibility rows and port credit table.
+ * directory table, ordinary compatibility/client-mod metadata and port credit table.
  * Other TOML grammar is refused, never heuristically scanned. */
 public final class LocalAssetManifest {
     private LocalAssetManifest(){}
@@ -21,7 +21,17 @@ public final class LocalAssetManifest {
     private static final Set<String> PORT_ARRAYS=Set.of("authors","maintainers");
     private static final Set<String> ROW_KEYS=Set.of("mc_version","protocol","calcite_version","players");
     public record Dependency(String id,String requirement,boolean soft){}
-    public record Row(String mcVersion,long protocol,String calciteVersion,Optional<String> players){}
+    /** Descriptive directory metadata, never a client install/negotiation request. */
+    public record ClientMod(String name,String version,String loader,String loaderVersion,Map<String,String> dependencies){
+        public ClientMod{dependencies=Collections.unmodifiableMap(new LinkedHashMap<>(dependencies));}
+    }
+    public record Row(String mcVersion,long protocol,String calciteVersion,Optional<String> players,Optional<ClientMod> clientMod){
+        public Row{Objects.requireNonNull(players);Objects.requireNonNull(clientMod);
+            if(players.isPresent()&&clientMod.isPresent())throw new IllegalArgumentException("conflicting client metadata");}
+        public Row(String mcVersion,long protocol,String calciteVersion,Optional<String> players){
+            this(mcVersion,protocol,calciteVersion,players,Optional.empty());
+        }
+    }
     public record Port(String upstream,String projectPage,List<String> authors,List<String> maintainers,String licenseOrPermission){
         public Port{authors=List.copyOf(authors);maintainers=List.copyOf(maintainers);}
     }
@@ -51,10 +61,12 @@ public final class LocalAssetManifest {
         final List<Map<String,Object>> rows=new ArrayList<>();
     }
 
-    /** Flat TOML value reader with explicit tables. O(n) cursors, bounded entries and no recursion. */
+    /** Bounded TOML subset; the sole nested value family is client display metadata
+     * with at most one inline dependency table. No generic recursive parser. */
     private static final class Parser{
         final String text;final Document doc=new Document();final Set<String> tables=new HashSet<>();
-        int at,values;String table="";Map<String,Object> fields=doc.root;
+        int at,values;String table="";Map<String,Object> fields=doc.root,currentRow,currentPlayers;
+        private static final String PLAYERS="directory.compatibility.players", MOD_DEPS=PLAYERS+".dependencies";
         Parser(String text)throws IOException{
             Objects.requireNonNull(text);
             if(text.length()>MAX_BYTES||text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>MAX_BYTES)throw denied("size");
@@ -81,12 +93,13 @@ public final class LocalAssetManifest {
         void whitespace(){for(;;){horizontal();comment();if(!newline())return;}}
         void lineEnd()throws IOException{horizontal();comment();if(!end()&&!newline())throw denied("trailing declaration at "+at);}
         static boolean word(char c){return c>='a'&&c<='z'||c>='A'&&c<='Z'||c>='0'&&c<='9'||c=='_'||c=='-';}
-        String key()throws IOException{
+        String key()throws IOException{return key(false);}
+        String key(boolean modName)throws IOException{
             if(next()=='"'||next()=='\''){
                 String decoded=string(false);
                 // Only quoted spellings of the pre-existing bare key
                 // namespace. A quoted dot is not a table separator.
-                if(decoded.isEmpty()||!decoded.chars().allMatch(c->word((char)c)))throw denied("quoted key");
+                if(!modName&&(decoded.isEmpty()||!decoded.chars().allMatch(c->word((char)c))))throw denied("quoted key");
                 return decoded;
             }
             int start=at;while(word(next()))at++;if(at==start)throw denied("bare key at "+at);return text.substring(start,at);
@@ -156,7 +169,7 @@ public final class LocalAssetManifest {
             if(++values>MAX_VALUES)throw denied("value count");
             if(next()=='"'||next()=='\'')return string(true);
             int start=at;
-            while(!end()&&!space()&&next()!='\r'&&next()!='\n'&&next()!='#'&&next()!=','&&next()!=']')at++;
+            while(!end()&&!space()&&next()!='\r'&&next()!='\n'&&next()!='#'&&next()!=','&&next()!=']'&&next()!='}')at++;
             String v=text.substring(start,at);
             if(v.equals("true"))return Boolean.TRUE;if(v.equals("false"))return Boolean.FALSE;
             if(!v.matches("[+-]?(0|[1-9][0-9]*)"))throw denied("typed value at "+start);
@@ -171,15 +184,40 @@ public final class LocalAssetManifest {
             }
             return List.copyOf(list);
         }
+        // The only inline table family admitted is the descriptive players
+        // table and its single optional dependency table. No dotted keys,
+        // arbitrary recursion or authority-bearing tables are introduced.
+        Map<String,Object> clientTable(boolean dependencies)throws IOException{
+            if(++values>MAX_VALUES)throw denied("value count");
+            need('{');horizontal();var result=new LinkedHashMap<String,Object>();
+            if(take('}'))return result;
+            for(;;){
+                if(result.size()>=MAX_LIST)throw denied("client metadata table count");
+                String name=key(dependencies);horizontal();need('=');horizontal();
+                Object v=!dependencies&&name.equals("dependencies")&&next()=='{'?clientTable(true):value();
+                if(result.putIfAbsent(name,v)!=null)throw denied("duplicate client metadata key "+name);
+                horizontal();if(take('}'))return result;need(',');horizontal();
+            }
+        }
         void table()throws IOException{
             need('[');boolean array=take('[');horizontal();
-            String name=key();horizontal();if(take('.')){horizontal();name+="."+key();}horizontal();need(']');if(array)need(']');
+            String name=key();int parts=1;horizontal();
+            while(take('.')){if(++parts>4)throw denied("table depth");horizontal();name+="."+key();horizontal();}
+            need(']');if(array)need(']');
             lineEnd();
             if(array){
                 if(!name.equals("directory.compatibility")||!tables.contains("directory")||doc.page.containsKey("compatibility"))
                     throw denied("array table "+name);
                 if(doc.rows.size()>=MAX_LIST)throw denied("compatibility row count");
-                fields=new LinkedHashMap<>();doc.rows.add(fields);table=name;return;
+                fields=new LinkedHashMap<>();currentRow=fields;currentPlayers=null;doc.rows.add(fields);table=name;return;
+            }
+            if(name.equals(PLAYERS)){
+                if(currentRow==null||currentRow.containsKey("players"))throw denied("client metadata row/table collision");
+                fields=new LinkedHashMap<>();currentPlayers=fields;currentRow.put("players",fields);table=name;return;
+            }
+            if(name.equals(MOD_DEPS)){
+                if(currentPlayers==null||currentPlayers.containsKey("dependencies"))throw denied("client metadata dependency table collision");
+                fields=new LinkedHashMap<>();currentPlayers.put("dependencies",fields);table=name;return;
             }
             if(!Set.of("dependencies","soft-dependencies","directory","directory.port").contains(name)||
                     !tables.add(name))throw denied("table "+name);
@@ -196,18 +234,22 @@ public final class LocalAssetManifest {
             while(true){
                 whitespace();if(end())return doc;
                 if(next()=='['){table();continue;}
-                String name=key();horizontal();need('=');horizontal();Object v=value();lineEnd();
+                String name=key(table.equals(MOD_DEPS));horizontal();need('=');horizontal();
+                Object v=next()=='{'&&(table.equals("directory.compatibility")&&name.equals("players")||table.equals(PLAYERS)&&name.equals("dependencies"))
+                        ?clientTable(table.equals(PLAYERS)):value();lineEnd();
                 // Unknown text declarations were admitted by the original literal family;
                 // unfamiliar typed declarations and alternate table semantics remain refused.
                 boolean typed=switch(table){
                     case ""->ROOT_ARRAYS.contains(name)||name.equals("reloadable");
                     case "directory"->DIRECTORY_ARRAYS.contains(name);
                     case "directory.port"->PORT_ARRAYS.contains(name);
-                    case "directory.compatibility"->name.equals("protocol");
+                    case "directory.compatibility"->name.equals("protocol")||name.equals("players");
+                    case PLAYERS,MOD_DEPS->true; // typed values are diagnosed by the listing reader only
                     default->false;
                 };
                 if(!(v instanceof String)&&!typed)throw denied("typed declaration "+name);
                 if(table.equals("directory.compatibility")&&!ROW_KEYS.contains(name))throw denied("compatibility key "+name);
+                if((table.equals(PLAYERS)||table.equals(MOD_DEPS))&&fields.size()>=MAX_LIST)throw denied("client metadata table count");
                 if(fields.putIfAbsent(name,v)!=null)throw new IOException("duplicate local asset manifest key: "+name);
             }
         }
@@ -230,10 +272,10 @@ public final class LocalAssetManifest {
      * local bundle packaging do not depend on directory eligibility. */
     static DirectoryCheck inspectDirectory(String text)throws IOException{
         try{
-            var parser=new Parser(text);var doc=parser.parse();var metadata=inspect(doc);
+            var parser=new Parser(text);var doc=parser.parse();var metadata=inspect(doc,true);
             return new DirectoryCheck(metadata,LocalDirectoryListingRules.check(metadata,
                     parser.tables.contains("directory"),doc.root.containsKey("directory"),
-                    doc.page.keySet(),parser.tables.contains("directory.port"),doc.port.keySet()));
+                    doc.page.keySet(),parser.tables.contains("directory.port"),doc.port.keySet(),doc.rows));
         }catch(IllegalArgumentException invalid){throw new IOException("local asset manifest: "+invalid.getMessage(),invalid);}
     }
 
@@ -280,7 +322,22 @@ public final class LocalAssetManifest {
         try{Version.parse(version);int plus=version.indexOf('+');return Optional.of(plus<0?version:version.substring(0,plus));}
         catch(IllegalArgumentException invalid){return Optional.empty();}
     }
-    private static Metadata inspect(Document doc)throws IOException{
+    private static Optional<ClientMod> clientMod(Object raw){
+        if(!(raw instanceof Map<?,?> mod)||!(mod.get("mod") instanceof String name)
+                ||!(mod.get("mod_version") instanceof String version)||!(mod.get("loader") instanceof String loader)
+                ||!(mod.get("loader_version") instanceof String loaderVersion))return Optional.empty();
+        var dependencies=new LinkedHashMap<String,String>();
+        if(mod.containsKey("dependencies")){
+            if(!(mod.get("dependencies") instanceof Map<?,?> given))return Optional.empty();
+            for(var entry:given.entrySet()){
+                if(!(entry.getKey() instanceof String key)||!(entry.getValue() instanceof String value))return Optional.empty();
+                dependencies.put(key,value);
+            }
+        }
+        return Optional.of(new ClientMod(name,version,loader,loaderVersion,dependencies));
+    }
+    private static Metadata inspect(Document doc)throws IOException{return inspect(doc,false);}
+    private static Metadata inspect(Document doc,boolean directoryDiagnostics)throws IOException{
         var root=doc.root;String id=required(root,"id"),versionText=required(root,"version"),apiText=required(root,"api_version");
         if(!id(id)||reserved(id)||versionText.isBlank()||apiText.isBlank())
             throw new IOException("local asset manifest requires matching literal id, version and api_version");
@@ -311,9 +368,14 @@ public final class LocalAssetManifest {
         for(var row:doc.rows){
             String rowMc=required(row,"mc_version"),calcite=required(row,"calcite_version");
             if(!(row.get("protocol") instanceof Long proto)||proto<0||proto>Integer.MAX_VALUE)throw denied("directory compatibility protocol");
-            var players=optional(row,"players");
-            if(players.isPresent()&&!players.get().equals("no_client_install"))throw denied("directory player metadata family");
-            rows.add(new Row(rowMc,proto,calcite,players));
+            Object raw=row.get("players");var players=raw instanceof String plain?Optional.of(plain):Optional.<String>empty();
+            var mod=clientMod(raw);
+            // Client-mod schema expansion is only for the explicit
+            // read-only listing inspector. Keep the prior selected-asset,
+            // detached data-pack and non-first-ID packing family unchanged.
+            if(!directoryDiagnostics&&raw!=null&&players.filter("no_client_install"::equals).isEmpty())
+                throw denied("directory player metadata family");
+            rows.add(new Row(rowMc,proto,calcite,players,mod));
         }
         Optional<Port> port=doc.port.isEmpty()?Optional.empty():Optional.of(new Port(required(doc.port,"upstream"),
                 required(doc.port,"project_page"),strings(doc.port,"authors",false),strings(doc.port,"maintainers",false),

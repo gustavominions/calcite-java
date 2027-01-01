@@ -389,7 +389,7 @@ public final class LiveItemEntities {
                 boolean noGravity,float movedDistance,java.util.function.Predicate<Vec3> isolated){return null;}
         default NativeFloatTravel nativeFloatGoalTravel(Vec3 feet,float width,float height,float eyes,Vec3 velocity,
                 boolean noGravity,float movedDistance,java.util.function.Predicate<Vec3> isolated,
-                java.util.function.DoubleFunction<StockFloatGoal.Turn> goals){return null;}
+                java.util.function.BiFunction<Double,StockFloatGoal.Search,StockFloatGoal.Turn> goals){return null;}
         /** Exact ordinary stock GroundPathNavigation target projection, where owned.
          * Detached or unproved terrain adapters retain their previous navigation lane. */
         default boolean stockGroundNavigation(){return false;}

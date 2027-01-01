@@ -3835,7 +3835,7 @@ final class LiveResidentMobs {
         var voice=ResidentIdleAmbient.stock(m.name,m.appearance==null?"minecraft:classic":m.appearance.sound());
         var turn=world.nativeFloatGoalTravel(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),m.velocity,m.noGravity,
                 m.shallowWaterDistance,wanted->isolatedDryCarry(m,wanted)&&owner.simpleCarryResidents(m.box(),wanted),
-                depth->StockFloatGoal.step(m.floatGoal,m.id,m.age+1,m.noAction+1,depth,voice,m.pos,m.presentation.silent()));
+                (depth,search)->StockFloatGoal.step(m.floatGoal,m.id,m.age+1,m.noAction+1,depth,voice,m.pos,m.presentation.silent(),search));
         if(turn==null)return false;
         // The actual physical cut is one held column, no peer or outside
         // chunk admission. Publish body stream once, in body tick order.

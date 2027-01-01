@@ -1,6 +1,8 @@
 package calcite.runtime;
 
 import calcite.game.Vec3;
+import calcite.game.BlockPos;
+import java.util.function.Supplier;
 import calcite.world.WorldgenRandom;
 
 /** Ordinary cow/mooshroom/pig's priority-zero native FloatGoal. This is a
@@ -16,9 +18,18 @@ final class StockFloatGoal {
     record State(WorldgenRandom.Legacy.State random,boolean running,int ambientTime,Look look){
         State(WorldgenRandom.Legacy.State random,boolean running,int ambientTime){this(random,running,ambientTime,null);}
     }
+    @FunctionalInterface interface Search {
+        // A positive or unproved destination never belongs to this
+        // still-water owner's no-path source receipt.
+        boolean allRejected(Supplier<BlockPos> next,boolean land);
+    }
+    private static BlockPos choice(WorldgenRandom.Legacy random,Vec3 at,int across){
+        int x=random.nextInt(across*2+1)-across,y=random.nextInt(15)-7,z=random.nextInt(across*2+1)-across;
+        return new BlockPos((int)Math.floor(at.x()+x),(int)Math.floor(at.y()+y),(int)Math.floor(at.z()+z));
+    }
     record Turn(State next,boolean jump,ResidentIdleAmbient.Sound ambient){}
     static Turn step(State before,int entity,int tick,int noAction,double waterDepth,
-                     ResidentIdleAmbient.Kind ambient,Vec3 at,boolean silent){
+                     ResidentIdleAmbient.Kind ambient,Vec3 at,boolean silent,Search search){
         if(before==null||ambient==null||tick<1||!(waterDepth>0)||!Double.isFinite(waterDepth))return null;
         var random=WorldgenRandom.Legacy.fromState(before.random());
         // Mob.base_tick_end, before the goals. Even a Silent mob draws its
@@ -39,9 +50,13 @@ final class StockFloatGoal {
             // unhurt, adult scope without players or competing kin.
             running=waterDepth>.4;
             if(look!=null&&look.time()<0)look=null;
-            // Stroll may request actual random terrain; absent path is
-            // not proof of a failed search. Refuse that entire turn.
-            if(noAction<100&&random.nextInt(60)==0)return null;
+            if(noAction<100&&random.nextInt(60)==0){
+                // WaterAvoidingRandomStrollGoal in WATER has no
+                // probability draw. Try LandRandomPos(15,7), then,
+                // ONLY when all fail, DefaultRandomPos(10,7).
+                if(search==null||!search.allRejected(()->choice(random,at,15),true)
+                        ||!search.allRejected(()->choice(random,at,10),false))return null;
+            }
             // Stroll and LookAtPlayer precede LookAround, so they
             // still have the right to replace it and must draw canUse.
             random.nextFloat(); // LookAtPlayer canUse, even with no players

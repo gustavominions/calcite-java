@@ -1,0 +1,27 @@
+/// Actual native directory listing and canonical compatibility members, no loading.
+module local_client_mod_metadata_fixture
+
+import plugin.manifest.{Manifest}
+import plugin.directory_listing.{listing_of, listed_members}
+import std.env.{args}
+import std.fs.{read}
+import std.bytes.{hex}
+import std.json.{json_write_value}
+
+pub fn main(){
+    for (i, source) in args().enumerate(){
+        let text = String.from_utf8(read(source.copy())!)!
+        match Manifest.parse(text.copy()) {
+            err(_) => println("{i}\tparse\t\t"),
+            ok(manifest) => {
+                let (listing, problems) = listing_of(text, manifest)
+                var compatibility = String()
+                if let l = listing {
+                    let members = listed_members(l, manifest, none)
+                    json_write_value(mut compatibility, members[String("compatibility")])
+                }
+                println("{i}\t{listing != none}\t{hex(problems.join("\n").to_bytes())}\t{hex(compatibility.to_bytes())}")
+            },
+        }
+    }
+}

@@ -63,6 +63,14 @@ public final class LiveFluidWorld implements FlowingFluid.World {
     }
     private final int water, lava;
     private final boolean fastLava, waterSources, lavaSources;
+    private boolean ordinaryStockSourceRules;
+    private calcite.world.StockGameRules stockSourceRules;
+    /** Explicit existing stock factory lane; replay/custom/private adapters
+     * keep their original settings. */
+    void enableStockSourceRules(){ordinaryStockSourceRules=true;}
+    void bindStockSourceRules(calcite.world.StockGameRules rules){
+        if(ordinaryStockSourceRules)stockSourceRules=Objects.requireNonNull(rules);
+    }
     private final Map<Integer,State> states = new HashMap<>();
     private final VanillaWorldRegistries registry = VanillaWorldRegistries.v26_4_1();
     private final int airState = id("air"), stone = id("stone");
@@ -236,7 +244,13 @@ public final class LiveFluidWorld implements FlowingFluid.World {
     }
     @Override public boolean waterType(int fluid) { return fluid == water; }
     @Override public boolean fastLava() { return fastLava; }
-    @Override public boolean convertsToSource(boolean lava) { return lava ? lavaSources : waterSources; }
+    /** Native Level.converts_to_source reads the current rule on its own
+     * dimension. FlowingFluid.tick takes this once as part of Flow settings. */
+    @Override public boolean convertsToSource(boolean lava) {
+        var rules=stockSourceRules;
+        return rules==null?(lava?lavaSources:waterSources):
+                rules.flag(lava?"lava_source_conversion":"water_source_conversion");
+    }
     @Override public int nextInt(int bound) { return random.nextInt(bound); }
     RandomGenerator random() { return random; }
     boolean evaporates() { return fastLava; }

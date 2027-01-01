@@ -3598,8 +3598,13 @@ public final class SavedWorldStart implements AutoCloseable {
                     return size()>128;
                 }
             };
-            private ChunkNbtDocument generationInput(byte[] bytes,ChunkPos at)throws IOException {
-                var doc=normalizedInput(bytes,at);
+            /** Native saved_of owns one decoded current physical root. The
+             * caller has just parsed these bytes for its actual saved look.
+             * Keep older/future version normalization on the original path;
+             * neither this document nor its raw source is cached across reads. */
+            private ChunkNbtDocument generationInput(byte[] bytes,ChunkNbtDocument decoded,ChunkPos at)throws IOException {
+                var doc=integer(decoded.tag().children().get("DataVersion"),-1)==ChunkNbtDocument.DATA_VERSION_26_4_1
+                        ?decoded:normalizedInput(bytes,at);
                 if(!doc.position().equals(at))throw new IOException("generation input position differs from its slot: "+at);
                 return doc;
             }
@@ -3949,7 +3954,7 @@ public final class SavedWorldStart implements AutoCloseable {
                                     if(fresh!=null&&(old||at.equals(center)||!terrain.contains(at)
                                             ||!LegacyProtoCompletion.ordinaryStructuredFullDependency(doc,realm.bounds())
                                             ||!LegacyProtoCompletion.emptyStructures(fields.get("structures"))))fresh[0]=false;
-                                    found.put(at,generationInput(raw.orElseThrow(),at));
+                                    found.put(at,generationInput(raw.orElseThrow(),doc,at));
                                 }
                             }
                             if(discovered!=null)oldAreas.put(regionKey,java.util.Set.copyOf(discovered));
@@ -4439,7 +4444,10 @@ public final class SavedWorldStart implements AutoCloseable {
                     // Older nested Level layouts need a separate region migration.
                     int version=integer(original.tag().children().get("DataVersion"),-1);
                     if(version<2844)return new SavedRead.Loaded(load(at,permitted));
-                    var input=(early!=null||unchanged)&&version==ChunkNbtDocument.DATA_VERSION_26_4_1?original:generationInput(bytes.orElseThrow(),at);
+                    // This current proto is the immutable result of the actual
+                    // second locked physical read above (or its exact existing
+                    // before-image receipt). No second NBT parse of that cut.
+                    var input=version==ChunkNbtDocument.DATA_VERSION_26_4_1?original:generationInput(bytes.orElseThrow(),original,at);
                     normalized=version==ChunkNbtDocument.DATA_VERSION_26_4_1?canonicalExistingProtoMarks(input):input;
                     var named=version==MinecraftProtocol.DATA_VERSION?named(normalized):List.<CompoundTag>of();
                     // A complete, ordinary stock Saved.Decorated body is a

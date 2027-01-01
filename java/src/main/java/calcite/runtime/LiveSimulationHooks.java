@@ -267,6 +267,8 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         return Objects.requireNonNull(stations,"station recipes are not bound");
     }
     /** Bound only by the authenticated ordinary stock-only world factory. */
+    public void enableStockFluidSourceRules(){fluids.enableStockSourceRules();}
+    void bindStockFluidSourceRules(calcite.world.StockGameRules rules){fluids.bindStockSourceRules(rules);}
     public void bindStockSaplingGrowth(){randomBlocks.bindStockSaplingGrowth();}
     public void bindStockMatureSaplings(calcite.world.StockLiveTreePlan planner){
         var owner=new LiveMatureSapling(world,blocks,planner);randomBlocks.bindStockMatureSaplings(owner);blocks.bindStockTreeMeal(owner);
