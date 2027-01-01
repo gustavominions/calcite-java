@@ -544,27 +544,43 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private final java.util.ArrayDeque<LiveChunkEditor.Edit> lightPublications=new java.util.ArrayDeque<>();
     private final Map<ChunkPos,Work> work=new HashMap<>();
     private final Map<ChunkPos,StockWorldGeneration.DetachedRetained> retainedSetsWaiting=new LinkedHashMap<>();
-    /** Actual intermediate source lifetime. A live worker can have only one
-     * outstanding event. Accepted pending effects survive its terminal
-     * result/withdrawal until the matching body arrives or the level closes. */
+    /** One global decoration acknowledgment owns at most two independent
+     * retained bodies. Each accepted pending prefix has its own original
+     * source/holder lifetime; one sibling never substitutes for another. */
+    private static final class RetainedTarget{
+        final StockWorldGeneration.RetainedInput input;
+        final java.util.ArrayList<StockWorldGeneration.RetainedDecorationCompletion> waiting=new java.util.ArrayList<>();
+        int waitingSets;
+        Work held;
+        ChunkNbtDocument document;
+        long version;
+        boolean refused;
+        RetainedTarget(StockWorldGeneration.RetainedInput input){this.input=input;}
+    }
     private static final class RetainedRun{
         LiveDecorationJobs.RetainedJob job;
         final StockWorldGeneration.RetainedStream stream;
         final ChunkDistanceManager.Demand demand;
         final AtomicBoolean permit;
-        final java.util.ArrayList<StockWorldGeneration.RetainedDecorationCompletion> waiting=new java.util.ArrayList<>();
-        int accepted,sets,waitingSets;
-        Work held,centerOwner;
-        ChunkNbtDocument document;
-        long version;
+        final LinkedHashMap<ChunkPos,RetainedTarget> targets;
+        int accepted,sets;
+        Work centerOwner;
         boolean terminal;
-        RetainedRun(LiveDecorationJobs.RetainedJob job,ChunkDistanceManager.Demand demand,AtomicBoolean permit,Work centerOwner){
-            this.job=job;this.stream=job.stream();this.demand=demand;this.permit=permit;this.centerOwner=centerOwner;
+        RetainedRun(LiveDecorationJobs.RetainedJob job,ChunkDistanceManager.Demand demand,AtomicBoolean permit,
+                    Work centerOwner,LinkedHashMap<ChunkPos,RetainedTarget> targets){
+            this.job=job;this.stream=job.stream();this.demand=demand;this.permit=permit;this.centerOwner=centerOwner;this.targets=targets;
         }
+        boolean hasWaiting(){for(var target:targets.values())if(!target.waiting.isEmpty())return true;return false;}
     }
+    // Key by the actual requested center; each physical retained input is
+    // independently located within the bounded active/pending receiver set.
     private final Map<ChunkPos,RetainedRun> retainedRuns=new LinkedHashMap<>();
     private final Map<ChunkPos,ChunkDistanceManager.Demand> retainedDeclined=new HashMap<>();
-    private record StreamArrival(RetainedRun run,LiveChunkLighting.GeneratedSectionPlan plan){}
+    private record StreamArrival(RetainedRun run,RetainedTarget target,LiveChunkLighting.GeneratedSectionPlan plan){}
+    private RetainedRun retainedRunAt(ChunkPos at){
+        for(var run:retainedRuns.values())if(run.targets.containsKey(at))return run;
+        return null;
+    }
 
     /** Explicit intermediate-only diagnostic entry. Normal requested FULL
      * uses startRetainedRun with its already existing Work and permit. */
@@ -575,32 +591,38 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     }
     private Optional<LiveDecorationJobs.RetainedJob> startRetainedRun(StockWorldGeneration.RetainedWorker worker,
             ChunkDistanceManager.Demand demand,AtomicBoolean permit,Work centerOwner)throws IOException{
-        var stream=worker.stream();var center=stream.center();var at=stream.retainedPosition();
+        var stream=worker.stream();var center=stream.center();var positions=stream.retainedPositions();
         if(stopping||stockReadyTape!=null||tickets.hasActivePregen()||!permit.get()||
                 !tickets.fullDemand(center.pack()).filter(demand::equals).isPresent()||
                 !(generate instanceof StockWorldGeneration stock)||!stream.belongsTo(stock)||
                 !dimension.equals(new SavedChunkFeed.Dimension(-64,24,true))||
                 work.get(center)!=centerOwner||centerOwner!=null&&(centerOwner.permitted!=permit||!centerOwner.demand.equals(demand))||
-                borders.containsKey(center)||retainedSetsWaiting.containsKey(at)||retainedRuns.containsKey(at)||retainedRuns.size()>=8||
-                retainedRuns.values().stream().anyMatch(run->run.stream.center().equals(center)))return Optional.empty();
+                borders.containsKey(center)||retainedRuns.containsKey(center)||retainedRuns.size()>=8)return Optional.empty();
+        for(var at:positions)if(retainedSetsWaiting.containsKey(at)||retainedRunAt(at)!=null)return Optional.empty();
         if(!retainedColdAreaClear(stream,centerOwner)||!storage.proveRetainedStreamCut(stock,stream)||!retainedBarrierSettled())return Optional.empty();
-        var current=work.get(at);
-        if(current!=null&&current.editable!=null&&(!retainedHeld(current,at)||
-                current.retainedSectionBefore!=null||
-                LiveChunkLighting.prepareGeneratedSections(current.editable,stream,List.of(),current.editable.originalDocument(),0).isEmpty()))
-            return Optional.empty();
+        var targets=new LinkedHashMap<ChunkPos,RetainedTarget>();
+        // Prepare every held identity before issuing the shared generator;
+        // an unsupported sibling cannot launch a partial source owner.
+        for(var at:positions){
+            var target=new RetainedTarget(stream.input(at));var current=work.get(at);
+            if(current!=null&&current.editable!=null){
+                if(!retainedHeld(current,at)||current.retainedSectionBefore!=null||
+                        LiveChunkLighting.prepareGeneratedSections(current.editable,stream,List.of(),current.editable.originalDocument(),0).isEmpty())
+                    return Optional.empty();
+                bindRetained(target,current);
+            }
+            targets.put(at,target);
+        }
         var job=decorations.startRetained(worker,permit);
-        var run=new RetainedRun(job,demand,permit,centerOwner);
-        if(current!=null&&current.editable!=null)bindRetained(run,current);
-        retainedRuns.put(at,run);return Optional.of(job);
+        retainedRuns.put(center,new RetainedRun(job,demand,permit,centerOwner,targets));return Optional.of(job);
     }
     private static boolean retainedArea(ChunkPos center,ChunkPos other){
         return Math.abs((long)center.x()-other.x())<=16&&Math.abs((long)center.z()-other.z())<=16;
     }
     private boolean retainedColdAreaClear(StockWorldGeneration.RetainedStream stream,Work centerOwner){
-        var center=stream.center();var retained=stream.retainedPosition();
+        var center=stream.center();var retained=stream.retainedPositions();
         if(work.get(center)!=centerOwner)return false;
-        for(var at:work.keySet())if(!at.equals(retained)&&!(at.equals(center)&&centerOwner!=null)&&retainedArea(center,at))return false;
+        for(var at:work.keySet())if(!retained.contains(at)&&!(at.equals(center)&&centerOwner!=null)&&retainedArea(center,at))return false;
         for(var at:borders.keySet())if(retainedArea(center,at))return false;
         for(var at:startsWork.keySet())if(retainedArea(center,at))return false;
         for(var at:withdrawing.keySet())if(retainedArea(center,at))return false;
@@ -616,42 +638,75 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 current.generated==Boolean.FALSE&&current.full.document()==current.editable.originalDocument()&&
                 current.passiveTimers.isEmpty()&&current.blending==null&&!lighting.isAwaitingLight(at);
     }
-    private static void bindRetained(RetainedRun run,Work current){
-        run.held=current;run.document=current.editable.originalDocument();run.version=current.editable.world().blockVersion();
+    private static void bindRetained(RetainedTarget target,Work current){
+        target.held=current;target.document=current.editable.originalDocument();target.version=current.editable.world().blockVersion();
+    }
+    private boolean retainedCurrent(RetainedTarget target,Work current,ChunkPos at){
+        return !target.refused&&target.held==current&&retainedHeld(current,at)&&
+                current.editable.originalDocument()==target.document&&current.editable.world().blockVersion()==target.version;
+    }
+    private boolean retainedTargetsCurrent(RetainedRun run){
+        for(var row:run.targets.entrySet()){
+            var target=row.getValue();var current=work.get(row.getKey());
+            if(target.refused||target.held!=null&&!retainedCurrent(target,current,row.getKey()))return false;
+        }
+        return true;
     }
     private boolean acceptRetainedCompletion(RetainedRun run,StockWorldGeneration.RetainedDecorationCompletion event)throws IOException{
-        var stream=run.stream;var at=stream.retainedPosition();var current=work.get(at);
+        var stream=run.stream;
         if(stopping||stockReadyTape!=null||!run.permit.get()||tickets.hasActivePregen()||
                 !(generate instanceof StockWorldGeneration stock)||event.stream()!=stream||event.ordinal()!=run.accepted+1||
-                !retainedBarrierSettled()||!storage.proveRetainedSectionSource(stock,stream)||
-                !tickets.fullDemand(stream.center().pack()).filter(run.demand::equals).isPresent())return false;
-        int writes=event.decoration().sets().size();
-        if(writes>65536-run.sets||!retainedColdAreaClear(stream,run.centerOwner)||
-                writes!=0&&!storage.proveRetainedStreamCut(stock,stream))return false;
-        if(current==null||current.editable==null){
-            // An earlier owner cannot be silently replaced by a pending input.
-            if(run.held!=null||!event.claimFor(stock))return false;
-            if(writes!=0){run.waiting.add(event);run.waitingSets+=writes;}
-        }else{
-            if(!retainedHeld(current,at)||!run.waiting.isEmpty())return false;
-            if(run.held==null){
-                if(current.retainedSectionBefore!=null)return false;
-                if(LiveChunkLighting.prepareGeneratedSections(current.editable,stream,List.of(),current.editable.originalDocument(),0).isEmpty())return false;
-                bindRetained(run,current);
-            }
-            if(run.held!=current||current.editable.originalDocument()!=run.document||
-                    current.editable.world().blockVersion()!=run.version)return false;
-            if(writes==0){
-                // The source/order receipt still crosses the barrier, but
-                // an empty native decoration does not allocate a section plan.
-                if(!event.claimFor(stock))return false;
+                !retainedBarrierSettled()||!tickets.fullDemand(stream.center().pack()).filter(run.demand::equals).isPresent())return false;
+        var writes=event.decoration().sets();
+        if(writes.size()>65536-run.sets||!retainedColdAreaClear(stream,run.centerOwner)||
+                !writes.isEmpty()&&!storage.proveRetainedStreamCut(stock,stream))return false;
+        // First prove complete input identities, including an untouched
+        // sibling, before accepting a single effect of this native turn.
+        for(var target:run.targets.values())
+            if(target.refused||!storage.proveRetainedSectionSource(stock,target.input))return false;
+        var counts=new HashMap<ChunkPos,Integer>();
+        for(var set:writes){
+            var at=new ChunkPos(set.x()>>4,set.z()>>4);
+            if(!run.targets.containsKey(at))return false;
+            counts.merge(at,1,Integer::sum);
+        }
+        var plans=new java.util.ArrayList<LiveChunkLighting.GeneratedSectionPlan>(2);
+        var pending=new LinkedHashSet<ChunkPos>();
+        for(var row:run.targets.entrySet()){
+            var at=row.getKey();var target=row.getValue();var current=work.get(at);int count=counts.getOrDefault(at,0);
+            if(current==null||current.editable==null){
+                if(target.held!=null)return false;
+                if(count!=0)pending.add(at);
             }else{
-                var plan=LiveChunkLighting.prepareGeneratedSections(current.editable,stream,List.of(event),run.document,run.version).orElse(null);
-                if(plan==null||!event.claimFor(stock))return false;
-                applyRetainedSectionSets(at,current,plan);bindRetained(run,current);
+                if(!retainedHeld(current,at)||!target.waiting.isEmpty())return false;
+                if(target.held==null){
+                    if(current.retainedSectionBefore!=null||
+                            LiveChunkLighting.prepareGeneratedSections(current.editable,stream,List.of(),current.editable.originalDocument(),0).isEmpty())return false;
+                    bindRetained(target,current);
+                }
+                if(!retainedCurrent(target,current,at))return false;
+                if(count!=0){
+                    var plan=LiveChunkLighting.prepareGeneratedSections(current.editable,stream,List.of(event),target.document,target.version).orElse(null);
+                    if(plan==null)return false;plans.add(plan);
+                }
             }
         }
-        run.accepted++;run.sets+=writes;return true;
+        // Exactly one claim for the entire event, after both per-source
+        // preflights. No earlier sibling mutation can survive a later refusal.
+        if(!event.claimFor(stock))return false;
+        if(!plans.isEmpty()){
+            var applied=lighting.generatedSections(plans,writes,pending);
+            for(var row:applied.entrySet()){
+                var at=row.getKey();var holder=work.get(at);
+                installRetainedSectionView(at,holder,row.getValue());bindRetained(run.targets.get(at),holder);
+            }
+        }
+        // Absent bodies keep only their own subsequences, in native event
+        // order. The global event is immutable; neither source can claim it twice.
+        for(var at:pending){
+            var target=run.targets.get(at);target.waiting.add(event);target.waitingSets+=counts.get(at);
+        }
+        run.accepted++;run.sets+=writes.size();return true;
     }
 
     /** Observe at most one actual completion per active worker at this owner
@@ -688,10 +743,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                             if(!(generate instanceof StockWorldGeneration stock)||!run.permit.get()||
                                     !tickets.fullDemand(stream.center().pack()).filter(run.demand::equals).isPresent()||
                                     !retainedColdAreaClear(stream,run.centerOwner)||!storage.proveRetainedStreamCut(stock,stream)||
-                                    run.held!=null&&(work.get(stream.retainedPosition())!=run.held||
-                                            !retainedHeld(run.held,stream.retainedPosition())||
-                                            run.held.editable.originalDocument()!=run.document||
-                                            run.held.editable.world().blockVersion()!=run.version))
+                                    !retainedTargetsCurrent(run))
                                 throw new IOException("retained FINISH lost the accepted READ/holder");
                         }
                         job.finishOnOwner(result);
@@ -710,48 +762,56 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             }
             if(run.terminal&&run.centerOwner!=null&&!run.centerOwner.permitted.get()&&run.centerOwner.job.isDone())
                 run.centerOwner=null;
-            if(run.terminal&&run.centerOwner==null&&run.waiting.isEmpty())retainedRuns.remove(slot.getKey(),run);
+            if(run.terminal&&run.centerOwner==null&&!run.hasWaiting())retainedRuns.remove(slot.getKey(),run);
             if(refusal!=null)throw refusal;
         }
     }
     int retainedWaitingSets(LiveDecorationJobs.RetainedJob job){
-        check();var run=retainedRuns.get(job.stream().retainedPosition());return run!=null&&run.stream==job.stream()?run.waitingSets:0;
+        check();var run=retainedRuns.get(job.stream().center());if(run==null||run.stream!=job.stream())return 0;
+        int total=0;for(var target:run.targets.values())total+=target.waitingSets;return total;
+    }
+    private void retireWaitingTarget(RetainedRun run,RetainedTarget target){
+        target.refused=true;target.waiting.clear();target.waitingSets=0;
+        if(run.job!=null)run.job.cancel();
+        if(run.centerOwner!=null)run.centerOwner.permitted.set(false);
+        if(run.terminal&&run.centerOwner==null&&!run.hasWaiting())retainedRuns.remove(run.stream.center(),run);
     }
     private StreamArrival prepareStreamArrival(ChunkPos at,Work current,SavedChunkFeed.LoadedChunk body)throws IOException{
-        var run=retainedRuns.get(at);
-        if(run==null||run.held!=null)return null;
-        var stream=run.stream;
+        var run=retainedRunAt(at);
+        if(run==null)return null;
+        var target=run.targets.get(at);
+        if(target.refused||target.held!=null)return null;
         if(stopping||stockReadyTape!=null||!(generate instanceof StockWorldGeneration stock)||
-                !current.permitted.get()||current.generated!=Boolean.FALSE||!storage.proveRetainedSectionSource(stock,stream)){
-            if(run.job!=null)run.job.cancel();retainedRuns.remove(at,run);
+                !current.permitted.get()||current.generated!=Boolean.FALSE||!storage.proveRetainedSectionSource(stock,target.input)){
+            retireWaitingTarget(run,target);
             throw new IOException("retained waiting decoration stream lost physical source at "+at);
         }
-        var plan=LiveChunkLighting.prepareGeneratedSections(body,stream,run.waiting,body.originalDocument(),0).orElse(null);
+        var plan=LiveChunkLighting.prepareGeneratedSections(body,run.stream,target.waiting,body.originalDocument(),0).orElse(null);
         if(plan==null){
-            if(run.job!=null)run.job.cancel();retainedRuns.remove(at,run);
+            retireWaitingTarget(run,target);
             throw new IOException("retained waiting decoration stream lost its body at "+at);
         }
-        return new StreamArrival(run,plan);
+        return new StreamArrival(run,target,plan);
     }
     private void applyStreamArrival(ChunkPos at,Work holder,StreamArrival arrival){
-        var run=arrival.run();applyRetainedSectionSets(at,holder,arrival.plan());
-        bindRetained(run,holder);run.waiting.clear();run.waitingSets=0;
-        if(run.terminal&&run.centerOwner==null)retainedRuns.remove(at,run);
+        var run=arrival.run();var target=arrival.target();applyRetainedSectionSets(at,holder,arrival.plan());
+        bindRetained(target,holder);target.waiting.clear();target.waitingSets=0;
+        if(run.terminal&&run.centerOwner==null&&!run.hasWaiting())retainedRuns.remove(run.stream.center(),run);
     }
     private boolean retainedReserved(ChunkPos at,boolean full){
         if(retainedRuns.isEmpty())return false;
         for(var run:retainedRuns.values())if(run.centerOwner!=null&&retainedArea(run.stream.center(),at)){
-            if(full&&(at.equals(run.stream.center())||at.equals(run.stream.retainedPosition())))continue;
+            if(full&&(at.equals(run.stream.center())||run.stream.retainedPositions().contains(at)))continue;
             return true;
         }
         return false;
     }
     private void releaseRetainedCenter(Work owner){
         if(owner.retainedJob==null)return;
-        var at=owner.retainedJob.stream().retainedPosition();var run=retainedRuns.get(at);
+        var at=owner.retainedJob.stream().center();var run=retainedRuns.get(at);
         if(run!=null&&run.centerOwner==owner){
             run.centerOwner=null;
-            if(run.terminal&&run.waiting.isEmpty())retainedRuns.remove(at,run);
+            if(run.terminal&&!run.hasWaiting())retainedRuns.remove(at,run);
         }
         owner.retainedJob=null;
     }
@@ -769,15 +829,15 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
 
     /** The owner-side Done.Decorated effects, in the worker's order. An absent
      * body receives an immutable waiting receipt; no new ticket is asked.
-     * No default worker is routed here until the source issues these effects
-     * at its actual production decoration barriers. */
+     * This legacy detached diagnostic stays separate from the actual
+     * production intermediate decoration barriers above. */
     boolean acceptRetainedSectionSets(StockWorldGeneration.DetachedRetained receipt)throws IOException{
         check();
         if(stopping||stockReadyTape!=null||tickets.hasActivePregen()||
                 !(generate instanceof StockWorldGeneration stock)||!receipt.availableFor(stock)||
                 !dimension.equals(new SavedChunkFeed.Dimension(-64,24,true)))return false;
         var at=receipt.retainedPosition();var current=work.get(at);
-        if(retainedSetsWaiting.containsKey(at)||retainedRuns.containsKey(at)||retainedSetsWaiting.size()>=8)return false;
+        if(retainedSetsWaiting.containsKey(at)||retainedRunAt(at)!=null||retainedSetsWaiting.size()>=8)return false;
         // A handed save must be acknowledged before capturing a new mutable
         // body. Refuse unrelated unsettled work rather than forcing its I/O.
         if(pendingTerrain!=null||pendingInhabited!=null||!lightWrites.isEmpty()||!lightPublications.isEmpty()||
@@ -811,8 +871,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         return plan;
     }
     private void applyRetainedSectionSets(ChunkPos at,Work current,LiveChunkLighting.GeneratedSectionPlan plan){
-        var prior=current.editable;var live=lighting.generatedSections(plan);
-        if(live==prior)return;
+        installRetainedSectionView(at,current,lighting.generatedSections(plan));
+    }
+    private void installRetainedSectionView(ChunkPos at,Work current,SavedChunkFeed.LoadedChunk live){
+        if(live==current.editable)return;
         var previous=current.full;
         if(current.retainedSectionBefore==null)current.retainedSectionBefore=previous.document();
         // A future send uses the new section palette with the previously
@@ -1203,7 +1265,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 if(existing.isPresent())return CompletableFuture.completedFuture(prepareHalo(position,existing,demand,created.permitted,created.permitted,mayAwaitHalo));
                 var neighbors=storage.neighbors(position);
                 if(!created.permitted.get())return CompletableFuture.completedFuture(Optional.empty());
-                if(tryRetained&&neighbors.size()==1){
+                if(tryRetained&&!neighbors.isEmpty()&&neighbors.size()<=2){
                     var retained=storage.prepareRetainedForTicket(position,(StockWorldGeneration)generate,neighbors,created.permitted);
                     if(retained.isPresent()&&created.permitted.get())
                         return CompletableFuture.completedFuture(Optional.of(new HaloRead(demand,null,0,Map.of(),Set.of(),

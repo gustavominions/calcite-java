@@ -794,7 +794,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     public record RetainedDecorationSets(ChunkPos decoration,List<RetainedSectionSet> sets){
         public RetainedDecorationSets{sets=List.copyOf(sets);}
     }
-    public sealed interface RetainedSource permits DetachedRetained,RetainedStream{
+    public sealed interface RetainedSource permits DetachedRetained,RetainedStream,RetainedInput{
         ChunkPos retainedPosition();
         boolean matchesSource(ChunkNbtDocument now)throws IOException;
         boolean matchesPhysical(byte[] raw)throws IOException;
@@ -827,26 +827,47 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
             return raw!=null&&java.util.Arrays.equals(source.bytes(),raw);
         }
     }
-    /** The exact original READ, shared immutably by all intermediate
-     * completions. The source owner itself is never transferred to a worker
-     * or caller by a packet or an arbitrary row list. */
+    /** Exact physical identity of one actual saved READ. Separate from
+     * the shared generation cursor so a body never accepts another input. */
+    public static final class RetainedInput implements RetainedSource{
+        private final ChunkPos position;
+        private final byte[] physical;
+        private RetainedInput(ChunkNbtDocument source)throws IOException{position=source.position();physical=source.bytes();}
+        public ChunkPos retainedPosition(){return position;}
+        public boolean matchesSource(ChunkNbtDocument now)throws IOException{
+            return now!=null&&position.equals(now.position())&&matchesPhysical(now.bytes());
+        }
+        public boolean matchesPhysical(byte[] raw){return raw!=null&&java.util.Arrays.equals(physical,raw);}
+    }
+    /** One exact bounded original READ set, shared by the global native
+     * decoration cursor. Its per-input identities remain independent. */
     public static final class RetainedStream implements RetainedSource{
         private final StockWorldGeneration owner;
-        private final byte[] physicalSource;
-        private final ChunkPos center,retained;
-        private RetainedStream(StockWorldGeneration owner,ChunkPos center,ChunkNbtDocument source)throws IOException{
-            this.owner=owner;this.center=center;retained=source.position();
-            // A waiting receiver retains one exact immutable raw input,
-            // not the decoded terrain/worker nor another serialization per event.
-            physicalSource=source.bytes();
+        private final ChunkPos center;
+        private final Map<ChunkPos,RetainedInput> inputs;
+        private RetainedStream(StockWorldGeneration owner,ChunkPos center,List<ChunkNbtDocument> sources)throws IOException{
+            this.owner=owner;this.center=center;
+            var rows=new java.util.LinkedHashMap<ChunkPos,RetainedInput>();
+            for(var source:sources){
+                var input=new RetainedInput(source);
+                if(rows.putIfAbsent(input.retainedPosition(),input)!=null)throw new IllegalArgumentException("duplicate retained READ");
+            }
+            inputs=java.util.Collections.unmodifiableMap(rows);
         }
         public ChunkPos center(){return center;}
-        public ChunkPos retainedPosition(){return retained;}
+        public java.util.Set<ChunkPos> retainedPositions(){return inputs.keySet();}
+        public RetainedInput input(ChunkPos at){return inputs.get(at);}
         public boolean belongsTo(StockWorldGeneration stock){return owner==stock;}
-        public boolean matchesSource(ChunkNbtDocument now)throws IOException{
-            return now!=null&&retained.equals(now.position())&&matchesPhysical(now.bytes());
+        public boolean matchesPhysical(ChunkPos at,byte[] raw){var input=inputs.get(at);return input!=null&&input.matchesPhysical(raw);}
+        // The original diagnostic single-input source interface remains
+        // exact. A multi-read cannot be mistaken for that single source.
+        private RetainedInput only(){
+            if(inputs.size()!=1)throw new IllegalStateException("retained source has two physical identities");
+            return inputs.values().iterator().next();
         }
-        public boolean matchesPhysical(byte[] raw){return raw!=null&&java.util.Arrays.equals(physicalSource,raw);}
+        public ChunkPos retainedPosition(){return only().retainedPosition();}
+        public boolean matchesSource(ChunkNbtDocument now)throws IOException{return only().matchesSource(now);}
+        public boolean matchesPhysical(byte[] raw){return only().matchesPhysical(raw);}
     }
     /** Immutable one-shot Done.Decorated event. A successful level claim
      * and the subsequent worker acknowledgement are distinct barriers. */
@@ -921,21 +942,28 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
      * Returning the columns alone is disallowed; ticketed publication stays on
      * its existing path until the level owns these section changes. */
     public RetainedWorker beginDetachedRetained(ChunkPos pos,ChunkNbtDocument saved)throws IOException{
-        return retainedWorker(pos,saved,false);
+        return retainedWorker(pos,List.of(Objects.requireNonNull(saved)),false);
     }
     /** Same exact source admission, emitting each actual native decoration
      * at its intermediate level barrier rather than returning an edit bag. */
     public RetainedWorker beginRetainedStream(ChunkPos pos,ChunkNbtDocument saved)throws IOException{
-        return retainedWorker(pos,saved,true);
+        return beginRetainedStream(pos,List.of(Objects.requireNonNull(saved)));
     }
-    private RetainedWorker retainedWorker(ChunkPos pos,ChunkNbtDocument saved,boolean streamed)throws IOException{
-        var neighbors=List.of(Objects.requireNonNull(saved));
+    /** At most two actual READ inputs, with no duplicate source or final
+     * publication-halo input. The native plan itself proves the closure. */
+    public RetainedWorker beginRetainedStream(ChunkPos pos,List<ChunkNbtDocument> sources)throws IOException{
+        return retainedWorker(pos,List.copyOf(sources),true);
+    }
+    private RetainedWorker retainedWorker(ChunkPos pos,List<ChunkNbtDocument> neighbors,boolean streamed)throws IOException{
+        if(neighbors.isEmpty()||neighbors.size()>2||!streamed&&neighbors.size()!=1||
+                neighbors.stream().map(ChunkNbtDocument::position).distinct().count()!=neighbors.size())
+            throw new UnsupportedOperationException("invalid retained READ set");
         if(!guardedPreTerrainOwner()||!source.stockNearestSource(noise))
             throw new UnsupportedOperationException("ordinary retained stock source required");
         var result=begin(pos,neighbors);
         if(!(result instanceof FreshStockDecoration fresh)||!fresh.scheduleRetainedWholes())
             throw new UnsupportedOperationException("retained source requires unsupported materialization");
-        var stream=streamed?new RetainedStream(this,pos,saved):null;
+        var stream=streamed?new RetainedStream(this,pos,neighbors):null;
         if(streamed)fresh.streamRetainedDecorations();
         return new RetainedWorker(fresh.ordinarySource(this),stream);
     }

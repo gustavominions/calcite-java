@@ -3057,6 +3057,18 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             return false;
         }
 
+        /** Current settled ordinary active-player save can join only the
+         * level bank when every other actual world save owner is idle. */
+        public boolean ordinaryPlayerMixedIdle()throws IOException{
+            check();
+            if(!managed.isEmpty()||pregen!=null&&pregen.pending()||queuedEntityWorld!=null||!queuedTerrainWorlds.isEmpty()||
+                    !save.ordinaryTerrainSidecarsIdle())return false;
+            for(var world:dimensions.values())if(world.portalSave!=null&&world.portalSave.pending(world.level.portalTicketTimers())||
+                    world.simulation.periodicTerrainWork(timeline.gameTime)||world.items!=null&&
+                    (!world.items.mixedEntityAvailable()||world.items.hasEntityCheckpointWork()))return false;
+            return true;
+        }
+
         /** All unselected periodic owners must be demonstrably idle at the
          * same peer-free owner tick. Fixed data and ordinary POI repairs
          * are selected by the saved-data owner; terrain and entity work

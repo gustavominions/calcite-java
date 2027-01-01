@@ -311,12 +311,20 @@ public final class LiveChunkLighting {
     public static Optional<GeneratedSectionPlan> prepareGeneratedSections(LoadedChunk held,
             StockWorldGeneration.RetainedStream stream,List<StockWorldGeneration.RetainedDecorationCompletion> completions,
             ChunkNbtDocument expected,long version)throws java.io.IOException{
-        if(held==null||!held.position().equals(stream.retainedPosition())||expected==null||version<0||
-                version==0&&!stream.matchesSource(expected))return Optional.empty();
+        if(held==null||expected==null||version<0)return Optional.empty();
+        var input=stream.input(held.position());
+        if(input==null||version==0&&!input.matchesSource(expected))return Optional.empty();
         var turns=new ArrayList<StockWorldGeneration.RetainedDecorationSets>(completions.size());int previous=0;
         for(var event:completions){
             if(event.stream()!=stream||event.ordinal()<=previous)return Optional.empty();
-            previous=event.ordinal();turns.add(event.decoration());
+            previous=event.ordinal();
+            var local=new ArrayList<StockWorldGeneration.RetainedSectionSet>();
+            for(var set:event.decoration().sets()){
+                var target=new ChunkPos(set.x()>>4,set.z()>>4);
+                if(stream.input(target)==null)return Optional.empty();
+                if(target.equals(held.position()))local.add(set);
+            }
+            if(!local.isEmpty())turns.add(new StockWorldGeneration.RetainedDecorationSets(event.decoration().decoration(),local));
         }
         return prepareGeneratedSections(held,turns,expected,version);
     }
@@ -351,18 +359,47 @@ public final class LiveChunkLighting {
      * and light readers, so its block/palette/group/tick cache version advances.
      * Preserve the old light sources and the installed layers. */
     public LoadedChunk generatedSections(GeneratedSectionPlan plan){
-        check();var held=plan.held;var at=held.position();
-        if(columns.get(at)!=held||held.world().blockVersion()!=plan.version
-                ||lightSections.containsKey(at)||blockSections.containsKey(at)||relit.contains(at))
-            throw new IllegalStateException("retained section owner changed");
-        var changed=new TreeSet<Integer>();var world=held.world();
-        for(var set:plan.sets){
-            if(world.setBlock(set.x()&15,set.y(),set.z()&15,set.state())>=0)changed.add(set.y()>>4);
+        return generatedSections(List.of(plan),plan.sets,Set.of()).get(plan.held.position());
+    }
+    /** An actual decoration may cross two imposter sections. Validate every
+     * held plan and the global subsequence before changing any, then perform
+     * those live writes in the exact supplied native order. Absent targets
+     * have already been independently accepted for the level waiting queue. */
+    public Map<ChunkPos,LoadedChunk> generatedSections(List<GeneratedSectionPlan> plans,
+            List<StockWorldGeneration.RetainedSectionSet> ordered,Set<ChunkPos> waiting){
+        check();
+        var byPosition=new java.util.LinkedHashMap<ChunkPos,GeneratedSectionPlan>();
+        var offsets=new HashMap<ChunkPos,Integer>();
+        for(var plan:plans){
+            var held=plan.held;var at=held.position();
+            if(waiting.contains(at)||byPosition.putIfAbsent(at,plan)!=null||columns.get(at)!=held||
+                    held.world().blockVersion()!=plan.version||lightSections.containsKey(at)||blockSections.containsKey(at)||relit.contains(at))
+                throw new IllegalStateException("retained section owner changed");
+            offsets.put(at,0);
         }
-        if(changed.isEmpty())return held;
-        var document=SavedWorldWritePlan.project(held,held.originalDocument(),Set.of(),changed,lighting,dimension.hasSky());
-        var live=withDocument(held,document);columns.put(at,live);flatRowsMatch.remove(at);
-        return live;
+        for(var set:ordered){
+            var at=new ChunkPos(set.x()>>4,set.z()>>4);var plan=byPosition.get(at);
+            if(plan==null){if(!waiting.contains(at))throw new IllegalStateException("unowned retained target");continue;}
+            int index=offsets.get(at);
+            if(index>=plan.sets.size()||!plan.sets.get(index).equals(set))throw new IllegalStateException("retained source order changed");
+            offsets.put(at,index+1);
+        }
+        for(var row:byPosition.entrySet())if(offsets.get(row.getKey())!=row.getValue().sets.size())
+            throw new IllegalStateException("omitted retained section writes");
+        var changed=new HashMap<ChunkPos,Set<Integer>>();
+        for(var set:ordered){
+            var at=new ChunkPos(set.x()>>4,set.z()>>4);var plan=byPosition.get(at);
+            if(plan!=null&&plan.held.world().setBlock(set.x()&15,set.y(),set.z()&15,set.state())>=0)
+                changed.computeIfAbsent(at,unused->new TreeSet<>()).add(set.y()>>4);
+        }
+        var result=new java.util.LinkedHashMap<ChunkPos,LoadedChunk>();
+        for(var row:byPosition.entrySet()){
+            var at=row.getKey();var held=row.getValue().held;var sections=changed.get(at);
+            if(sections==null){result.put(at,held);continue;}
+            var document=SavedWorldWritePlan.project(held,held.originalDocument(),Set.of(),sections,lighting,dimension.hasSky());
+            var live=withDocument(held,document);columns.put(at,live);flatRowsMatch.remove(at);result.put(at,live);
+        }
+        return java.util.Collections.unmodifiableMap(result);
     }
 
     /** Queue an ordinary block edit. Call finishStep to collect all resulting publications. */

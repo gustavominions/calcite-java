@@ -1,0 +1,97 @@
+/// The actual native per-position generated_sets receiver over two saved FULLs.
+/// Apply the one global ordered stream both to held bodies and to a mixed
+/// held/waiting pair; independently encode later saved and cold packet bodies.
+module native_stock_retained_multi_receiver
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.chunk.{BlockStates,Chunk}
+import world.pos.{ChunkPos,BlockPos}
+import storage.chunk.{ChunkFormat}
+import storage.region.{Compression,encode}
+import storage.regions.{ChunkRead}
+import server.chunk_jobs.{ChunkContext,prepare,pending_read,Loaded,SavedChunk,saved_bytes}
+import server.level.{Level}
+import server.sending.{encode_chunk_packet}
+import world.light.{LightStates}
+import world.block_entity_updates.{ordered_block_entity_map,block_entity_ids,block_entity_infos}
+import std.env.{args}
+import std.fs.{write,read}
+import std.hash.{sha256}
+
+fn hex(b:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var s=String();for v in b{s.push(digits[usize(v/16)]);s.push(digits[usize(v%16)])};return s
+}
+fn packet_of(pos:ChunkPos,chunk:Chunk,saved:SavedChunk)->List<u8>{
+    let rest=saved.rest!.unpack()
+    let sent=block_entity_infos(ordered_block_entity_map(rest.block_entities.copy(),saved.map_order.copy()),Set<i64>(),Map<i64,i32>(),block_entity_ids(),none,none)
+    return encode_chunk_packet(pos,chunk,saved.saved_light(),sent,none)
+}
+pub fn main(){
+    let a=args()
+    assert(a.len()==7,"official jar, two positive saved FULLs, native E rows, first/second output prefixes, center FULL")
+    var logs=List<Entry>()
+    let regs=load_registries(vanilla_only(vanilla_jar(a[0].copy())!),none,mut logs)!
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let biomes=regs.synced[regs.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let leaves=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,leaves,u32.wrap(biomes.entries.len()))
+    let ctx=ChunkContext{format:ChunkFormat.new(regs)!,table:table.copy(),min_section:-4,sections:24,sky_light:true,compression:Compression.Stored}
+    let light=LightStates.with_table(some(table.copy()))
+    let positions=[ChunkPos{x:3,z:1},ChunkPos{x:4,z:1}]
+    var saved=List<SavedChunk>()
+    for i in 0usize..2usize{
+        let pos=positions[i]
+        let Loaded.Saved(body)=prepare(pos,ChunkRead.Stored(pending_read(encode(read(a[i+1].copy())!,Compression.Stored))),ctx,light,mut logs) else panic("actual native retained FULL")
+        assert(body.lighted and body.whole and logs.is_empty(),"canonical source")
+        saved.push(body)
+    }
+    var batches=List<List<(BlockPos,u32)>>()
+    var last=(0,0)
+    let text=String.from_utf8(read(a[3].copy())!)!
+    var count=0usize
+    for line in text.split("\n"){
+        if line.is_empty(){continue}
+        let row=line.split("|")
+        assert(row.len()==7 and row[0]=="E")
+        let turn=(i32.parse(row[1])!,i32.parse(row[2])!)
+        if batches.is_empty() or turn!=last{batches.push(List<(BlockPos,u32)>());last=turn}
+        batches[batches.len()-1].push((BlockPos{x:i32.parse(row[3])!,y:i32.parse(row[4])!,z:i32.parse(row[5])!},u32.parse(row[6])!))
+        count+=1usize
+    }
+    assert(batches.len()==6 and count==1690)
+    var expect=List<List<u8>>()
+    var packets=List<List<u8>>()
+    for pending in [false,true]{
+        var level=Level.new(2,2)
+        level.open(none,ctx.copy(),none)
+        level.load_spawn(positions[0])
+        assert(level.read_chunk(positions[0],[],Loaded.Saved(saved[0].copy()),[]))
+        if not pending{assert(level.read_chunk(positions[1],[],Loaded.Saved(saved[1].copy()),[]))}
+        for batch in batches{level.generated_sets(batch.copy())}
+        if pending{assert(level.read_chunk(positions[1],[],Loaded.Saved(saved[1].copy()),[]))}
+        assert(level.unsaved_count()==0,"native section-only effects do not mark unsaved")
+        for i in 0usize..2usize{
+            let pos=positions[i]
+            let body=saved[i].copy()
+            let chunk=level.chunk_with_tick_bits(pos) ?? panic("retained body absent")
+            let pkt=packet_of(pos,chunk.copy(),body.copy())
+            let encoded=saved_bytes(ctx.copy(),pos,chunk,body.rest!.unpack(),some(body.saved_light()),true,42,body.inhabited+1,false,none)!
+            let full=encoded[5..encoded.len()].copy()
+            if pending{assert(expect[i]==full and packets[i]==pkt,"native held and waiting exact")}else{expect.push(full.copy());packets.push(pkt.copy())}
+            let Loaded.Saved(cold)=prepare(pos,ChunkRead.Stored(pending_read(encode(full.copy(),Compression.Stored))),ctx,light,mut logs) else panic("native cold read")
+            let cold_pkt=packet_of(pos,cold.chunk.value,cold.copy())
+            println("OWNER|{pending}|{pos.x}|{pos.z}|{full.len()}|{hex(sha256(full.copy()))}|{pkt.len()}|{hex(sha256(pkt.copy()))}|{cold_pkt.len()}|{hex(sha256(cold_pkt.copy()))}")
+            write("{a[i+4]}.nbt",full)!
+            write("{a[i+4]}.live.pkt",pkt)!
+            write("{a[i+4]}.cold.pkt",cold_pkt)!
+        }
+    }
+    let center=ChunkPos{x:6,z:1}
+    let Loaded.Saved(middle)=prepare(center,ChunkRead.Stored(pending_read(encode(read(a[6].copy())!,Compression.Stored))),ctx,light,mut logs) else panic("native cold center")
+    let cold=packet_of(center,middle.chunk.value,middle.copy())
+    println("CENTER_COLD|{cold.len()}|{hex(sha256(cold))}")
+}

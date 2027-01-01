@@ -436,6 +436,41 @@ final class StockWorldRescue implements AutoCloseable {
         return new OrdinaryPlayerReceipt(ready,at);
     }
 
+    /** Current already-reserved ordinary players and selected ordinary
+     * level files. In this separate active-roster cut no peer-free owner
+     * is borrowed. Each family lends its actual held physical stage. */
+    synchronized List<OrdinaryPlayerReceipt> ordinaryMixedPlayers(List<OrdinaryPlayerSaveCut.JournalReady> players,
+            Map<Path,byte[]> metadata,long savedTick,Runnable beforeAppend)throws IOException{
+        if(players.isEmpty()||players.size()>16||savedTick!=tick)return null;
+        var rows=new ArrayList<RescueJournalFrames.Record>();var seen=new java.util.HashSet<String>();
+        long bytes=0;
+        for(var player:players){
+            final List<RescueJournalFrames.Record> exact;
+            try{exact=player.previewMixed(this,world,savedTick);}catch(IOException stale){return null;}
+            for(var row:exact){
+                if(!seen.add(row.key())||(bytes+=row.payload().length)>(16L<<20))return null;
+                RescueJournalPlan.validateCheckpointRecord(1,row.key(),row.payload());rows.add(row);
+            }
+        }
+        var level=new java.util.LinkedHashMap<String,byte[]>();
+        for(var image:metadata.entrySet()){
+            if(!image.getKey().startsWith(world))return null;
+            var key=world.relativize(image.getKey()).toString().replace('\\','/');
+            if(key.equals("level.dat_old"))continue;
+            if(!List.of("level.dat","data/minecraft/world_clocks.dat","data/minecraft/game_rules.dat").contains(key))return null;
+            level.put(key,image.getValue());
+        }
+        if(!level.containsKey("level.dat"))return null;
+        for(var key:List.of("level.dat","data/minecraft/world_clocks.dat","data/minecraft/game_rules.dat"))if(level.containsKey(key)){
+            var raw=level.get(key);RescueJournalPlan.validateCheckpointRecord(1,key,raw);
+            rows.add(new RescueJournalFrames.Record(1,savedTick,key,raw));
+        }
+        if(!rotation.ordinaryMixedRoom(rows))return null;
+        beforeAppend.run();for(var player:players)player.claim(this,world);
+        rotation.appendOrdinaryMixed(savedTick,rows.stream().map(r->new RescueJournalRotation.Entry(r,generation,true)).toList());
+        return players.stream().map(player->new OrdinaryPlayerReceipt(player,generation)).toList();
+    }
+
     /** The saver keeps a player's NBT, statistics and advancements together, in this order. */
     synchronized void playerCheckpoint(UUID id,byte[] nbt,byte[] statistics,byte[] advancements,long savedTick)throws IOException{
         var records=new ArrayList<RescueJournalFrames.Record>(3);

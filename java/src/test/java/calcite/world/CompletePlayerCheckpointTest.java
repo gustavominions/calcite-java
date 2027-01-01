@@ -32,9 +32,15 @@ public final class CompletePlayerCheckpointTest {
             if(args.length==2&&args[0].equals("--local-save-witness")){
                 localLeaseDrains(Files.createDirectory(scratch.resolve("local-lease-drain")),Path.of(args[1]));return;
             }
+            if(args.length==1&&args[0].equals("--mixed")){
+                mixedPlayer(Files.createDirectory(scratch.resolve("mixed-live")),false);
+                mixedPlayer(Files.createDirectory(scratch.resolve("mixed-fault")),true);return;
+            }
             if(args.length!=0)throw new IllegalArgumentException("optional --local-save-witness <folder>");
             var success=Files.createDirectory(scratch.resolve("success"));
             completed(success);
+            mixedPlayer(Files.createDirectory(scratch.resolve("mixed-live")),false);
+            mixedPlayer(Files.createDirectory(scratch.resolve("mixed-fault")),true);
             refusal(Files.createDirectory(scratch.resolve("refusal")));
             failedDeparture(Files.createDirectory(scratch.resolve("failed-departure")));
             indexedSparseFamily(Files.createDirectory(scratch.resolve("indexed-sparse")));
@@ -53,6 +59,79 @@ public final class CompletePlayerCheckpointTest {
                 for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.delete(p);
             }
         }
+    }
+
+    /** Actual current reserved player snapshot/ordered storage lane with the
+     * same ordinary named mixed owner used by the stock autosave dispatch. */
+    private static void mixedPlayer(Path folder,boolean fault)throws Exception{
+        var f=setup(folder);var olderLevel=Files.readAllBytes(f.world.resolve("level.dat"));
+        var captured=new LinkedHashMap<String,byte[]>();var attempts=new int[1];
+        byte[] desired=adv("2026-12-23 11:00:01 +0000");
+        try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.journals,"world",16<<20);
+            var storage=Executors.newSingleThreadExecutor()){
+            assert owner.coalesceJournaledOrdinaryRegionSync();
+            var clock=owner.prepareStockClockSave();var start=clock.start();
+            var schedule=owner.prepareStockFunctionSchedule();var sequences=owner.prepareStockRandomSequences();var watches=owner.prepareStockStopwatches();
+            assert sequences.enableOrdinaryPeriodicRetry();owner.enableOrdinaryAncillaryRetry(schedule,watches);assert clock.enableOrdinaryLevelRetry();
+            watches.handedMillis(1000);schedule.checkpoint();sequences.checkpoint();watches.checkpoint();
+            var rules=owner.stockGameRules();clock.bindRules(rules);rules.set("random_tick_speed",2);
+            var baselineClocks=start.clocks().tick(true,true);
+            clock.checkpoint(start.metadata().time(),baselineClocks,2999,calcite.wire.PlayJoinPackets.Difficulty.NORMAL);
+            clock.checkpoint(start.metadata().time(),baselineClocks,3000,calcite.wire.PlayJoinPackets.Difficulty.NORMAL);
+            olderLevel=Files.readAllBytes(f.world.resolve("level.dat"));
+            var oldLevel=olderLevel;
+            owner.observeMixedPlayerPrimary(()->{
+                if(++attempts[0]!=1)return;
+                var frame=RescueJournalFrames.read(Files.readAllBytes(f.journals.resolve("journal-1.bin"))).batches().stream().filter(batch->batch.tick()==71).toList();
+                assert frame.size()==1:"one mixed actual player frame";
+                var records=frame.getFirst().records();
+                assert records.stream().map(RescueJournalFrames.Record::key).toList().equals(List.of(NBT,STATS,ADV,"level.dat","data/minecraft/world_clocks.dat","data/minecraft/game_rules.dat")):
+                        records.stream().map(RescueJournalFrames.Record::key).toList();
+                for(var row:records)captured.put(row.key(),row.payload());
+                assert Arrays.equals(captured.get(NBT),Files.readAllBytes(f.world.resolve(NBT)));
+                assert Arrays.equals(f.oldNbt,Files.readAllBytes(f.world.resolve(NBT+"_old")));
+                assert Arrays.equals(f.oldStats,Files.readAllBytes(f.world.resolve(STATS)))&&Arrays.equals(f.oldAdv,Files.readAllBytes(f.world.resolve(ADV)));
+                assert Arrays.equals(oldLevel,Files.readAllBytes(f.world.resolve("level.dat")));
+                assert !owner.checkpointDrainedRescue();
+                if(fault)throw new IOException("known primary pair moved before progress witness");
+            });
+            try(var lease=owner.reservePlayer(VERIFIED)){
+                var prepared=storage.submit(lease::prepare).get();var joined=joined(prepared);var anchor=prepared.realmAnchor(VERIFIED,joined);
+                var vitals=new StockPlayVitals(joined.savedData());
+                var book=recipeBook(prepared,joined);
+                rules.set("random_tick_speed",4);
+                owner.rescueTick(71);
+                var first=lease.checkpointLiveStockSnapshot(VERIFIED,close(joined,anchor,8.625),new PlayerInventory<>(),0,
+                        vitals,book,null,stats(19).saveJson(),desired);
+                var clocks=baselineClocks.tick(true,true);
+                boolean success;
+                try{
+                    success=owner.checkpointOrdinaryPlayersAndLevel(List.of(first),storage,clock,
+                            start.metadata().time()+1,clocks,3001,calcite.wire.PlayJoinPackets.Difficulty.HARD,null,null,schedule,sequences,watches);
+                }catch(SavedWorldStart.SaveWriteUncertain fenced){
+                    if(!fault)throw fenced;assert fenced.part()==SavedWorldStart.SaveWriteUncertain.Part.PLAYER;throw fenced;
+                }
+                assert !fault&&success:"current player mixed capture must actually be selected";
+                assert attempts[0]==1&&captured.size()==6;
+                for(var row:captured.entrySet())assert Arrays.equals(row.getValue(),Files.readAllBytes(f.world.resolve(row.getKey()))):row.getKey();
+                // Younger live pose changes, progress stays exactly the same.
+                owner.rescueTick(72);
+                var second=lease.checkpointLiveStockSnapshot(VERIFIED,close(joined,anchor,8.75),new PlayerInventory<>(),0,
+                        vitals,book,null,stats(19).saveJson(),desired);
+                assert owner.checkpointOrdinaryPlayersAndLevel(List.of(second),storage,clock,start.metadata().time()+2,
+                        clocks.tick(true,true),3002,calcite.wire.PlayJoinPackets.Difficulty.HARD,null,null,schedule,sequences,watches);
+                var later=read(f).batches().stream().filter(batch->batch.tick()==72).toList();
+                assert later.size()==1;
+                assert later.getFirst().records().stream().map(RescueJournalFrames.Record::key).toList().equals(List.of(NBT,"level.dat","data/minecraft/world_clocks.dat"));
+                assert Arrays.equals(captured.get(NBT),Files.readAllBytes(f.world.resolve(NBT+"_old")));
+                for(var row:later.getFirst().records())captured.put(row.key(),row.payload());
+                lease.closeAfterPlayShutdown();
+            }
+        }catch(IOException failure){if(!fault||attempts[0]!=1||captured.isEmpty())throw failure;}
+        try(var recovered=SavedWorldStart.openWithRescueJournal(f.world,f.journals,"world",16<<20)){
+            for(var row:captured.entrySet())assert Arrays.equals(row.getValue(),Files.readAllBytes(f.world.resolve(row.getKey()))):"cold "+row.getKey();
+        }
+        System.out.println("actual reserved player mixed: "+(fault?"primary pair moved, progress refused, exact whole family cold":"older full player/level family, younger pose only, exact cold"));
     }
 
     /** Real encrypted verified connection: finish CONFIG while the serial

@@ -892,18 +892,30 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 return completedTick(nextAutosaveInterval,null);
             }
             @Override public boolean completedTick(int nextAutosaveInterval,PreparedCohortService.StockAutosaveCut beforeAutosave)throws IOException {
+                return completedStockTick(nextAutosaveInterval,beforeAutosave,null).due();
+            }
+            @Override public PreparedCohortService.StockAutosaveResult completedStockTick(int nextAutosaveInterval,
+                    PreparedCohortService.StockAutosaveCut beforeAutosave,PreparedCohortService.StockPlayerAutosaveCut players)throws IOException {
                 pollStockCheckpoint();
                 long nowNanos=deferredSequences?System.nanoTime():0;
                 if(deferredSequences){save.retryOrdinaryFixedDue(nowNanos,false);scheduleSave.retryDue(nowNanos);sequenceSave.retryDue(nowNanos);stopwatchSave.retryDue(nowNanos);}
-                boolean due=metadataCheckpoint.due(nextAutosaveInterval);
+                boolean due=metadataCheckpoint.due(nextAutosaveInterval);boolean playersSaved=false;
                 if(due){
                     if(beforeAutosave!=null)beforeAutosave.beforeSave();
                     boolean ordinary=stockSelectorOwner&&!recoverFunctionFaults&&selectedFunctionHold==null;
                     boolean deferred=ordinary&&ordinaryEntityCheckpoints;
-                    checkpointStock(nowNanos,deferred,ordinary&&(ordinaryEntityCheckpoints||save.journaledOrdinaryQueueCheckpoint()));
+                    if(players!=null&&beforeAutosave==null&&ordinary&&deferredSequences&&save.journaledOrdinaryQueueCheckpoint()&&
+                            world.ordinaryPlayerMixedIdle()){
+                        drainStockCheckpoint();
+                        var snapshots=players.capture();
+                        if(snapshots!=null&&!snapshots.isEmpty())playersSaved=save.checkpointOrdinaryPlayersAndLevel(snapshots,metadataLane,
+                                clockSave,world.gameTime(),world.clocks(),Instant.now().toEpochMilli(),world.difficulty().orElseThrow().difficulty(),
+                                weather.snapshot(),save.borderSettings(),scheduleSave,sequenceSave,stopwatchSave);
+                    }
+                    if(!playersSaved)checkpointStock(nowNanos,deferred,ordinary&&(ordinaryEntityCheckpoints||save.journaledOrdinaryQueueCheckpoint()));
                     world.checkpointNativeStockPregenAutosave();
                 }else if(deferredSequences)metadataCheckpoint.retryLevelDue(clockSave,nowNanos,metadataLane);
-                return due;
+                return new PreparedCohortService.StockAutosaveResult(due,playersSaved);
             }
             @Override public void checkpointLocalWorld()throws IOException{
                 if(replaySeeds!=null)throw new IOException("local checkpoint unavailable with recording");

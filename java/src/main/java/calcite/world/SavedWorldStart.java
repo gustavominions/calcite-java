@@ -3858,10 +3858,9 @@ requireKnownSave();
                 return new StockRegionInbox.RegionSpan(dimension,Math.max(-limit,center.x()-16)>>5,
                         Math.min(limit-1,center.x()+16)>>5,Math.max(-limit,center.z()-16)>>5,Math.min(limit-1,center.z()+16)>>5);
             }
-            /** The single-retained source must actually be the only occupied
-             * terrain in the existing cold look radius. Presence is observed
-             * under the physical region span, not inferred from the supplied
-             * detached READ or the cached legacy-neighbor index. */
+            /** The exact bounded retained READ set must be the entire
+             * occupied terrain in the existing cold look radius. Presence
+             * and each physical identity are observed under the span. */
             @Override public boolean proveRetainedStreamCut(StockWorldGeneration stock,
                     StockWorldGeneration.RetainedStream stream)throws IOException{
                 return ordinaryRegionRead(retainedStreamScope(stream),()->{
@@ -3870,14 +3869,14 @@ requireKnownSave();
             }
             private boolean retainedStreamCutLocked(StockWorldGeneration stock,
                     StockWorldGeneration.RetainedStream stream)throws IOException{
-                var center=stream.center();var retained=stream.retainedPosition();
+                var center=stream.center();var retained=stream.retainedPositions();
                 int limit=30_000_000>>4;
                 int x0=Math.max(-limit,center.x()-16),x1=Math.min(limit-1,center.x()+16);
                 int z0=Math.max(-limit,center.z()-16),z1=Math.min(limit-1,center.z()+16);
-                if(!retainedSectionScope(stock,retained)||!stream.belongsTo(stock)||
-                        retained.x()<x0||retained.x()>x1||retained.z()<z0||retained.z()>z1||
-                        center.equals(retained))return false;
-                boolean found=false;
+                if(!stream.belongsTo(stock)||retained.isEmpty()||retained.size()>2)return false;
+                for(var at:retained)if(!retainedSectionScope(stock,at)||
+                        at.x()<x0||at.x()>x1||at.z()<z0||at.z()>z1||center.equals(at))return false;
+                var found=new HashSet<ChunkPos>();
                 for(int rx=x0>>5;rx<=x1>>5;rx++)for(int rz=z0>>5;rz<=z1>>5;rz++){
                     awaitTerrainScope(new StockRegionInbox.Region(dimension,rx,rz));
                     try(var file=AnvilRegionFile.openReadOnly(region,rx,rz)){
@@ -3887,12 +3886,12 @@ requireKnownSave();
                             int slot=(word<<6)+Long.numberOfTrailingZeros(bits);
                             int x=(rx<<5)+(slot&31),z=(rz<<5)+(slot>>>5);
                             if(x<x0||x>x1||z<z0||z>z1)continue;
-                            if(found||x!=retained.x()||z!=retained.z()||!stream.matchesPhysical(file.read(retained).orElse(null)))return false;
-                            found=true;
+                            var at=new ChunkPos(x,z);
+                            if(!retained.contains(at)||!found.add(at)||!stream.matchesPhysical(at,file.read(at).orElse(null)))return false;
                         }
                     }catch(java.nio.file.NoSuchFileException absent){/* genuinely absent region */}
                 }
-                return found;
+                return found.equals(retained);
             }
             private boolean retainedCenterSidecarsAbsent(ChunkPos at)throws IOException{
                 awaitPoiRegion(dimension,at);
@@ -3906,14 +3905,14 @@ requireKnownSave();
             @Override public Optional<StockWorldGeneration.RetainedWorker> prepareRetainedForTicket(ChunkPos at,
                     StockWorldGeneration stock,List<ChunkNbtDocument> neighbors,
                     java.util.concurrent.atomic.AtomicBoolean permitted)throws IOException{
-                if(!permitted.get()||neighbors.size()!=1)return Optional.empty();
+                if(!permitted.get()||neighbors.isEmpty()||neighbors.size()>2)return Optional.empty();
                 synchronized(SavedWorldStart.this){
                     // Do not build the private retained dependency cursor
                     // for an already unsupported normal storage profile.
-                    if(!retainedSectionScope(stock,neighbors.getFirst().position()))return Optional.empty();
+                    for(var input:neighbors)if(!retainedSectionScope(stock,input.position()))return Optional.empty();
                 }
                 StockWorldGeneration.RetainedWorker worker;
-                try{worker=stock.beginRetainedStream(at,neighbors.getFirst());}
+                try{worker=stock.beginRetainedStream(at,neighbors);}
                 catch(UnsupportedOperationException unsupported){return Optional.empty();}
                 var stream=worker.stream();
                 return ordinaryRegionRead(retainedStreamScope(stream),()->{
@@ -3932,7 +3931,7 @@ requireKnownSave();
                 awaitTerrainScope(retainedStreamScope(stream));awaitPoiRegion(dimension,at);
                 synchronized(SavedWorldStart.this){
                     check();
-                    // Recompare the sole retained source and exact center
+                    // Recompare every retained source and exact center
                     // absence under the same lease as the existing publisher.
                     // Nothing is written by the admission/preflight itself.
                     if(!permitted.get()||!retainedStreamCutLocked(stock,stream)||!retainedCenterSidecarsAbsent(at)||!permitted.get())
@@ -6748,6 +6747,202 @@ requireKnownSave();
                 if(publication.part!=null&&uncertainSave==null)uncertainSave=new SaveWriteUncertain(publication.part,fatal);
                 terrain.refuse();entities.refuse(publication.part==null?null:fatal);
                 throw fatal;
+            }
+        }
+    }
+
+    /** Separate current-roster named local player cut. The peer-free
+     * fixed/POI/terrain/entity/ancillary owners keep all their original
+     * gates. This cut may be selected only with those owners idle. */
+    private boolean ordinaryMixedPlayerScope(StockClockSave clock,StockFunctionSchedule schedule,
+            StockRandomSequenceSave sequences,StockStopwatchSave watches)throws IOException{
+        active();requireKnownSave();
+        if(!coalesceOrdinaryRegionSync||rescue==null||lock.isShared()||editableContinuity||!level.initialized()||
+                managedRuntime!=null||managedPlayerSource!=null||managedProviderQueue!=null||declaredRegistryPresent||
+                declaredBlockStorage!=null||voidFrontier!=null||dataPacks.hasWorldChanges()||!dataPacks.enabled().equals(List.of("vanilla"))||
+                clock!=stockClockSave||!clock.levelRetryEnabled||clock.inFlight!=null||ordinarySavedDataPending()!=null||
+                ordinaryScheduleOwner!=schedule||ordinaryRandomSequenceOwner!=sequences||ordinaryStopwatchOwner!=watches||
+                schedule.events.dirty()||sequences.accessed&&sequences.values.dirty()||watches.watches.needsSave()||
+                stockEntityCheckpoint!=null||stockTerrainCheckpoint!=null||stockMixedTerrain!=null||stockPoiCheckpoint!=null||
+                stockSavedDataCheckpoint!=null||!stagedStockRegions.isEmpty()||!awaitingStockRegionResults.isEmpty()||
+                stockRegionInbox.diagnostic().total()!=0||!ordinaryTerrainSidecarsIdle()||portalPoiReaders!=0||
+                ordinaryTraderOwner!=null&&ordinaryTraderOwner.hasCheckpointWork()||
+                ordinaryInitialScoreOwner!=null&&ordinaryInitialScoreOwner.hasCheckpointWork()||
+                ordinaryPlainBossOwner!=null&&ordinaryPlainBossOwner.hasCheckpointWork()||
+                ordinaryEmptyRaidOwners.values().stream().anyMatch(StockEmptyRaidSave::hasCheckpointWork))return false;
+        return rescue.ordinaryReadySavedData();
+    }
+    private boolean currentMixedPlayer(PlayerSession session,PlayerCheckpoint snapshot,boolean tickOwner){
+        return snapshot.owner==session&&playerSessions.get(session.verified.profile().id())==session&&
+                session.phase.get()==PlayerSessionPhase.LIVE&&!session.editing&&!session.checkpointFailed&&
+                session.prepared!=null&&session.orbSection==null&&session.coupledGuestPrimary==null&&
+                (!tickOwner||session.prepared.coordinator.get()==Thread.currentThread())&&
+                session.prepared.original.isPresent()&&session.prepared.original.orElseThrow().from()==PlayerSaveFiles.From.CURRENT;
+    }
+    private void rollbackMixedPlayers(List<PendingPlayerSave> families)throws IOException{
+        synchronized(playerSessions){
+            boolean stale=false;
+            for(var family:families){
+                var id=family.owner.verified.profile().id();
+                var queued=pendingPlayerSaves.get(id);
+                if(queued==null||!queued.contains(family)){stale=true;continue;}
+                if(queued.size()!=1||!currentMixedPlayer(family.owner,family.checkpoint,false))stale=true;
+                retirePendingPlayer(family);family.checkpoint.handed=false;
+            }
+            if(stale)throw new IOException("mixed player reservation changed before scalar fallback");
+        }
+    }
+
+    private PlayerSaveFiles.CheckpointBegin mixedPlayerPrimaryWitness;
+    synchronized void observeMixedPlayerPrimary(PlayerSaveFiles.CheckpointBegin witness)throws IOException{
+        active();requireKnownSave();
+        if(mixedPlayerPrimaryWitness!=null)throw new IOException("mixed player witness already bound");
+        mixedPlayerPrimaryWitness=Objects.requireNonNull(witness);
+    }
+
+    public boolean checkpointOrdinaryPlayersAndLevel(List<PlayerCheckpoint> snapshots,java.util.concurrent.ExecutorService lane,
+            StockClockSave clock,long gameTime,WorldClockBanks clocks,long lastPlayed,PlayJoinPackets.Difficulty difficulty,
+            SavedWorldWeather.Banks weather,Map<String,PreparedWorldBorder.Settings> borders,StockFunctionSchedule schedule,
+            StockRandomSequenceSave sequences,StockStopwatchSave watches)throws IOException{
+        if(snapshots==null||snapshots.isEmpty()||snapshots.size()>16||lane==null)return false;
+        final StockClockSave.MetadataCapture metadata;
+        final var families=new ArrayList<PendingPlayerSave>(snapshots.size());
+        synchronized(this){
+            if(!ordinaryMixedPlayerScope(clock,schedule,sequences,watches))return false;
+            clock.requireStage(clocks,weather,borders,false);
+            metadata=clock.captureMetadata(gameTime,clocks,lastPlayed,difficulty,weather,borders,false);
+            try{metadata.bytes.bindDeferred(root);}catch(IOException unsupported){return false;}
+            synchronized(playerSessions){
+                if(closingPlayerWrites||!pendingPlayerSaves.isEmpty()||!pendingReconnects.isEmpty()||
+                        !failedPlayerSessions.isEmpty()||!failedPlayerMigrations.isEmpty()||playerSessions.size()!=snapshots.size())return false;
+                var ids=new HashSet<UUID>();
+                for(var snapshot:snapshots){
+                    var session=snapshot.owner;
+                    if(snapshot.handed||!ids.add(session.verified.profile().id())||snapshot.savedTick!=metadata.savedTick||
+                            !currentMixedPlayer(session,snapshot,true))return false;
+                }
+                try{for(var snapshot:snapshots)families.add(registerPendingPlayer(snapshot.owner,lane,snapshot,null,snapshot.statistics,snapshot.advancements));}
+                catch(IOException|RuntimeException refused){rollbackMixedPlayers(families);throw refused;}
+            }
+        }
+        // The normal serial writer, never the live player coordinator,
+        // owns all exact primary pair stages and their physical receipts.
+        var task=new java.util.concurrent.FutureTask<Boolean>(()->publishMixedPlayers(families,clock,metadata,schedule,sequences,watches));
+        try{lane.execute(task);}catch(java.util.concurrent.RejectedExecutionException refused){rollbackMixedPlayers(families);throw refused;}
+        boolean interrupted=false;
+        try{
+            for(;;)try{return task.get();}
+            catch(InterruptedException waiting){interrupted=true;}
+            catch(java.util.concurrent.ExecutionException failed){
+                var cause=failed.getCause();if(cause instanceof IOException e)throw e;if(cause instanceof RuntimeException e)throw e;
+                if(cause instanceof Error e)throw e;throw new IOException("mixed ordinary player writer failed",cause);
+            }
+        }finally{if(interrupted)Thread.currentThread().interrupt();}
+    }
+
+    private boolean publishMixedPlayers(List<PendingPlayerSave> families,StockClockSave clock,
+            StockClockSave.MetadataCapture metadata,StockFunctionSchedule schedule,
+            StockRandomSequenceSave sequences,StockStopwatchSave watches)throws IOException{
+        synchronized(this){
+            var cuts=new ArrayList<OrdinaryPlayerSaveCut>();
+            var prepared=new ArrayList<OrdinaryPlayerSaveCut.PreparedMixed>();
+            var accepted=new HashSet<PendingPlayerSave>();
+            var publication=new SavePublication();
+            try{
+                if(!ordinaryMixedPlayerScope(clock,schedule,sequences,watches)||metadata.original!=clock.sources||
+                        metadata.ordinal!=clock.captureOrdinal||metadata.journal!=rescue||metadata.savedTick!=capturedRescueTick())return false;
+                synchronized(playerSessions){
+                    if(playerSessions.size()!=families.size()||pendingPlayerSaves.size()!=families.size()||!pendingReconnects.isEmpty())return false;
+                    for(var family:families){
+                        var owner=family.owner;var queued=pendingPlayerSaves.get(owner.verified.profile().id());
+                        if(!currentMixedPlayer(owner,family.checkpoint,false)||queued==null||queued.size()!=1||
+                                queued.getFirst()!=family||family.writing||owner.prepared.coordinator.get()==Thread.currentThread())return false;
+                    }
+                    for(var family:families)beginPendingPlayer(family);
+                }
+                // Reuse exactly the existing stock checkpoint source and
+                // progress plans. No folder creation in the mixed route.
+                for(var family:families){
+                    var owner=family.owner;var snapshot=family.checkpoint;var id=owner.verified.profile().id();
+                    if(snapshot.statistics!=null&&!Files.isDirectory(root.resolve("players/stats"),NOFOLLOW_LINKS)||
+                            snapshot.advancements!=null&&!Files.isDirectory(root.resolve("players/advancements"),NOFOLLOW_LINKS))return false;
+                    final OrdinaryPlayerSaveCut cut;
+                    try{
+                        var writer=new PlayerSaveFiles(directory("players/data",true),Clock.systemUTC());
+                        var prior=owner.checkpointSource;
+                        if(prior==null){
+                            var original=writer.captureCheckpoint(id);
+                            if(!owner.prepared.original.map(PlayerSaveFiles.Loaded::data).equals(original.current()))return false;
+                            prior=original.source();
+                        }
+                        var stats=snapshot.statistics==null?null:new PlayerStatisticsFiles(root).prepareSnapshot(id,snapshot.statistics);
+                        var progress=snapshot.advancements==null?null:new PlayerProgressFiles(root).prepareAdvancementsSnapshot(id,snapshot.advancements);
+                        cut=OrdinaryPlayerSaveCut.capture(root,id,writer,prior,snapshot.data,stats,progress,metadata.savedTick,rescue,false);
+                        prepared.add(cut.prepareMixed());cuts.add(cut);
+                    }catch(IOException refused){return false;}
+                }
+                try(var plan=metadata.bytes.prepare()){
+                    if(!plan.levelRetryEligible()&&!plan.pendingClockRulesEligible())return false;
+                    var receiptBox=new ArrayList<StockWorldRescue.OrdinaryPlayerReceipt>();
+                    var nativeRows=plan.journalImages();
+                    plan.seal(ignored->{
+                        synchronized(playerSessions){
+                            if(playerSessions.size()!=families.size()||pendingPlayerSaves.size()!=families.size()||
+                                    !pendingReconnects.isEmpty()||!failedPlayerSessions.isEmpty()||!failedPlayerMigrations.isEmpty())return;
+                            for(var family:families){
+                                var queued=pendingPlayerSaves.get(family.owner.verified.profile().id());
+                                if(!currentMixedPlayer(family.owner,family.checkpoint,false)||queued==null||queued.size()!=1||
+                                        queued.getFirst()!=family||!family.writing)return;
+                            }
+                        }
+                        var receipts=rescue.ordinaryMixedPlayers(prepared.stream().map(OrdinaryPlayerSaveCut.PreparedMixed::ready).toList(),
+                                nativeRows,metadata.savedTick,()->publication.part=SaveWriteUncertain.Part.PLAYER);
+                        if(receipts!=null)receiptBox.addAll(receipts);
+                    });
+                    if(publication.part==null)return false;
+                    var snap=metadata.snapshot;
+                    var receipt=clock.new Checkpoint(metadata.gameTime,plan,snap.clocks,snap.weather,snap.borders,snap.rules,snap.difficulty,
+                            true,null,null,null,null,null,null,true);
+                    clock.inFlight=receipt;clock.captureOrdinal++;
+                    try(receipt){
+                        try{
+                            for(int i=0;i<families.size();i++){
+                                var family=families.get(i);
+                                synchronized(playerSessions){if(!currentMixedPlayer(family.owner,family.checkpoint,false))throw new IOException("mixed player current lease changed after append");}
+                                var result=prepared.get(i).publish(receiptBox.get(i),()->{if(mixedPlayerPrimaryWitness!=null)mixedPlayerPrimaryWitness.begin();});
+                                family.owner.checkpointSource=result.accept(cuts.get(i));accepted.add(family);
+                            }
+                        }catch(IOException|RuntimeException failure){
+                            uncertainSave=new SaveWriteUncertain(SaveWriteUncertain.Part.PLAYER,failure);throw uncertainSave;
+                        }catch(Error fatal){
+                            uncertainSave=new SaveWriteUncertain(SaveWriteUncertain.Part.PLAYER,fatal);throw fatal;
+                        }
+                        publication.part=SaveWriteUncertain.Part.WORLD_TIME;receipt.publish();
+                    }
+                    return true;
+                }
+            }catch(IOException|RuntimeException failure){
+                if(publication.part!=null&&uncertainSave==null)uncertainSave=new SaveWriteUncertain(publication.part,failure);
+                if(uncertainSave!=null)throw uncertainSave;throw failure;
+            }catch(Error fatal){
+                if(publication.part!=null&&uncertainSave==null)uncertainSave=new SaveWriteUncertain(publication.part,fatal);
+                throw fatal;
+            }finally{
+                IOException cleanup=null;
+                for(var stage:prepared)try{stage.close();}catch(IOException failed){if(cleanup==null)cleanup=failed;else cleanup.addSuppressed(failed);}
+                synchronized(playerSessions){
+                    if(publication.part==null)rollbackMixedPlayers(families);
+                    else for(var family:families){
+                        if(!accepted.contains(family)){
+                            family.owner.checkpointFailed=true;failedPlayerSessions.add(family.owner.verified.profile().id());
+                        }
+                        retirePendingPlayer(family);
+                    }
+                }
+                if(cleanup!=null){
+                    if(publication.part!=null)uncertainSave=new SaveWriteUncertain(SaveWriteUncertain.Part.PLAYER,cleanup);
+                    throw cleanup;
+                }
             }
         }
     }

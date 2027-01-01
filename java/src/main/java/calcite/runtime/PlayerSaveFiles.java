@@ -580,6 +580,107 @@ public final class PlayerSaveFiles {
         }
     }
 
+    /** The mixed ordinary saver may hold the exact existing primary pair
+     * on its serialized lane before the one common append. No new player
+     * file authority or publication method for detached NBT is provided. */
+    public final class HeldCheckpoint implements AutoCloseable{
+        private final PreparedCheckpoint ready;
+        private final CheckpointStage next,old;
+        private final CheckpointImage current,previousImage;
+        private final Path primary,previous;
+        private final Map<Path,Object> parents;
+        private final Object primaryKey,previousKey,nextKey,oldKey;
+        private boolean used,closed;
+        private HeldCheckpoint(PreparedCheckpoint ready,CheckpointStage next,CheckpointStage old,
+                CheckpointImage current,CheckpointImage previousImage,Path primary,Path previous,
+                Map<Path,Object> parents,Object primaryKey,Object previousKey,Object nextKey,Object oldKey){
+            this.ready=ready;this.next=next;this.old=old;this.current=current;this.previousImage=previousImage;
+            this.primary=primary;this.previous=previous;this.parents=parents;this.primaryKey=primaryKey;this.previousKey=previousKey;
+            this.nextKey=nextKey;this.oldKey=oldKey;
+        }
+        public void verify()throws IOException{
+            synchronized(PlayerSaveFiles.this){
+                if(used||closed)throw new IOException("held player checkpoint already retired");
+                verifyParents(parents);verifyImage(primary,current,primaryKey);verifyImage(previous,previousImage,previousKey);
+                verifyRaw(next.temporary,ready.bytes(),nextKey);
+                verifyRaw(old.temporary,current.bytes(),oldKey);
+            }
+        }
+        public CheckpointSource publish(CheckpointBegin begins)throws IOException{
+            synchronized(PlayerSaveFiles.this){
+                verify();used=true;begins.begin();
+                verifyParents(parents);verifyImage(primary,current,primaryKey);verifyImage(previous,previousImage,previousKey);
+                verifyRaw(next.temporary,ready.bytes(),nextKey);verifyRaw(old.temporary,current.bytes(),oldKey);
+                MetadataPublication.replacePair(old.temporary,previous,next.temporary,primary,p->{});
+                verifyParents(parents);verifyRaw(primary,ready.bytes(),nextKey);verifyRaw(previous,current.bytes(),oldKey);
+                return new CheckpointSource(folder,ready.source.player,fingerprint(ready.save.compressed),ready.source.primary,ready.rootName);
+            }
+        }
+        @Override public void close()throws IOException{
+            if(closed)return;closed=true;IOException failure=null;
+            try{cleanupStage(next,nextKey);}catch(IOException next){failure=next;}
+            try{cleanupStage(old,oldKey);}catch(IOException next){if(failure==null)failure=next;else failure.addSuppressed(next);}
+            if(failure!=null)throw failure;
+        }
+    }
+    private static Object regularIdentity(Path path)throws IOException{
+        try{
+            var a=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);
+            if(!a.isRegularFile()||a.fileKey()==null||!Integer.valueOf(1).equals(Files.getAttribute(path,"unix:nlink",NOFOLLOW_LINKS)))
+                throw new IOException("held player source lacks exclusive identity");
+            return a.fileKey();
+        }catch(NoSuchFileException absent){return null;}
+        catch(UnsupportedOperationException|IllegalArgumentException unsupported){throw new IOException("held player identity unavailable",unsupported);}
+    }
+    private static void verifyParents(Map<Path,Object> parents)throws IOException{
+        for(var row:parents.entrySet()){
+            var a=Files.readAttributes(row.getKey(),BasicFileAttributes.class,NOFOLLOW_LINKS);
+            if(!a.isDirectory()||!Objects.equals(row.getValue(),a.fileKey()))
+                throw new IOException("held player parent changed");
+        }
+    }
+    private static void verifyImage(Path path,CheckpointImage expected,Object key)throws IOException{
+        var actual=checkpointImage(path);
+        if(!Objects.equals(key,regularIdentity(path))||!Arrays.equals(expected==null?null:expected.bytes(),actual==null?null:actual.bytes())||
+                expected!=null&&!expected.modified().equals(actual.modified()))
+            throw new IOException("held player before-image changed");
+    }
+    private static void verifyRaw(Path path,byte[] bytes,Object key)throws IOException{
+        var actual=checkpointImage(path);
+        if(actual==null||key==null||!Objects.equals(key,regularIdentity(path))||!Arrays.equals(bytes,actual.bytes()))
+            throw new IOException("held player exact stage/result changed");
+    }
+    private static void cleanupStage(CheckpointStage stage,Object key)throws IOException{
+        if(stage==null)return;
+        var actual=regularIdentity(stage.temporary);
+        if(actual==null)return;
+        if(!actual.equals(key))throw new IOException("held player cleanup identity changed");
+        stage.close();
+    }
+    public synchronized HeldCheckpoint holdCheckpoint(PreparedCheckpoint ready)throws IOException{
+        ensureWritable();Objects.requireNonNull(ready);
+        if(!folder.equals(ready.source.folder))throw new IOException("foreign held player target");
+        requireCheckpointDirectory(true);
+        var parents=new LinkedHashMap<Path,Object>();
+        for(Path at=folder;at!=null;at=at.getParent()){
+            var a=Files.readAttributes(at,BasicFileAttributes.class,NOFOLLOW_LINKS);
+            if(!a.isDirectory()||a.fileKey()==null)throw new IOException("held player parent unavailable");
+            parents.put(at,a.fileKey());
+        }
+        var primary=file(ready.source.player,".dat");var previous=file(ready.source.player,".dat_old");
+        var current=checkpointImage(primary);var previousImage=checkpointImage(previous);
+        checkCheckpointSource(ready.source,current,previousImage);
+        if(current==null)throw new IOException("mixed checkpoint requires existing current player");
+        var primaryKey=regularIdentity(primary);var previousKey=regularIdentity(previous);
+        CheckpointStage next=null,old=null;Object nextKey=null,oldKey=null;boolean held=false;
+        try{
+            next=CheckpointStage.create(primary,ready.save.compressed,null);nextKey=regularIdentity(next.temporary);
+            old=CheckpointStage.create(previous,current.bytes(),current.modified());oldKey=regularIdentity(old.temporary);
+            var cut=new HeldCheckpoint(ready,next,old,current,previousImage,primary,previous,parents,primaryKey,previousKey,nextKey,oldKey);
+            cut.verify();held=true;return cut;
+        }finally{if(!held){try{cleanupStage(next,nextKey);}finally{cleanupStage(old,oldKey);}}}
+    }
+
     private void requireCheckpointDirectory(boolean existing)throws IOException{
         for(Path at=folder;at!=null;at=at.getParent()){
             try{

@@ -227,7 +227,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
      * publication halo. A READ binds saved quarts before adjacent TERRAIN;
      * the same bounded terrain uses the saved blocks and pending BE rows. */
     boolean scheduleRetainedWholes(){
-        if(saved.size()!=1||structureCheck!=null||!biomes.stockBlockEligible()||!NativeStockBiomeSchedule.blockBounds(terrainPlan))return false;
+        if(saved.isEmpty()||saved.size()>2||structureCheck!=null||!biomes.stockBlockEligible()||!NativeStockBiomeSchedule.blockBounds(terrainPlan))return false;
         var selected=new HashMap<ChunkPos,RetainedStockWhole>();
         for(var entry:saved.entrySet()){
             if(outputPositions.contains(entry.getKey())||!terrainPlan.contains(entry.getKey()))return false;
@@ -1070,7 +1070,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         return take(false,null);
     }
     Optional<StockWorldGeneration.DetachedRetained> takeRetained(){
-        if(retainedReads.isEmpty()||retainedStreaming)return Optional.empty();
+        if(retainedReads.size()!=1||retainedStreaming)return Optional.empty();
         return take(false,null).map(columns->{
             var source=retainedReads.values().iterator().next().doc;
             var result=new StockWorldGeneration.DetachedRetained(ordinarySource,source,columns,retainedChanges);

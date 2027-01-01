@@ -381,6 +381,10 @@ public final class PreparedCohortService {
     @FunctionalInterface public interface StockAutosaveCut {
         void beforeSave()throws IOException;
     }
+    @FunctionalInterface public interface StockPlayerAutosaveCut {
+        List<SavedWorldStart.PlayerCheckpoint> capture()throws IOException;
+    }
+    public record StockAutosaveResult(boolean due,boolean playersSaved){}
     @FunctionalInterface public interface AfterTick {
         boolean continuePlaying(long tick,List<Player> players)throws IOException;
         /** The owner exposes the entire currently switching roster, not one representative socket. */
@@ -792,6 +796,10 @@ public final class PreparedCohortService {
          * Other/replay owners retain their existing, unobserved route. */
         default boolean completedTick(int nextAutosaveInterval,StockAutosaveCut beforeAutosave)throws IOException {
             return completedTick(nextAutosaveInterval);
+        }
+        default StockAutosaveResult completedStockTick(int nextAutosaveInterval,StockAutosaveCut beforeAutosave,
+                StockPlayerAutosaveCut players)throws IOException{
+            return new StockAutosaveResult(completedTick(nextAutosaveInterval,beforeAutosave),false);
         }
         @Override void close() throws IOException;
     }
@@ -2258,7 +2266,9 @@ public final class PreparedCohortService {
                     if(!keepPlaying)current.requestStop();
                     else if(number>=policy.tickBudget())throw new IOException("cohort tick budget exhausted");
                     else if(worldFactory!=null){
-                        if(ticketed.getNow(null).completedTick(policy.rate().autosaveInterval(true),stockAutosave)){
+                        var autosave=ticketed.getNow(null).completedStockTick(policy.rate().autosaveInterval(true),stockAutosave,
+                                globalGameplay&&!gates.registryPending()?()->captureOrdinaryPlayerAutosave(gates.snapshot()):null);
+                        if(autosave.due()&&!autosave.playersSaved()){
                             for(var slot:gates.snapshot()){
                                 if(slot.owner==null||slot.finished||slot.closed||slot.checkpoint!=null)continue;
                                 var snapshot=slot.owner.checkpointSnapshot();
@@ -2747,6 +2757,21 @@ public final class PreparedCohortService {
         double y=Math.max(0,Math.max(b.minY()-eye,eye-b.maxY()));
         double z=Math.max(0,Math.max(b.minZ()-p.z(),p.z()-b.maxZ()));
         return x*x+y*y+z*z<36;
+    }
+
+    /** Snapshot only the actual settled roster in its existing native
+     * admission order. A partially admitted or one-flight owner keeps the
+     * previous independent player/world checkpoint dispatch. */
+    private static List<SavedWorldStart.PlayerCheckpoint> captureOrdinaryPlayerAutosave(List<Slot> slots)throws IOException{
+        var result=new ArrayList<SavedWorldStart.PlayerCheckpoint>();
+        for(var slot:slots){
+            if(slot.owner==null||slot.ownerFailed||slot.finished||slot.closed||slot.landing!=null||
+                    slot.checkpoint!=null||slot.write!=null)return null;
+            var snapshot=slot.owner.checkpointSnapshot();
+            if(snapshot.isEmpty())return null;
+            result.add(snapshot.orElseThrow());
+        }
+        return List.copyOf(result);
     }
 
     /** A settled ordinary stock roster. Capture privately before authorizing the
