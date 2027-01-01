@@ -1050,7 +1050,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         if(retainedReads.isEmpty())return Optional.empty();
         return take(false,null).map(columns->{
             var source=retainedReads.values().iterator().next().doc;
-            var result=new StockWorldGeneration.DetachedRetained(source,columns,retainedChanges);
+            var result=new StockWorldGeneration.DetachedRetained(ordinarySource,source,columns,retainedChanges);
             retainedChanges.clear();readReady.clear();return result;
         });
     }

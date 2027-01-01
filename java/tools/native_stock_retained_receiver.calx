@@ -1,0 +1,72 @@
+/// Replay the actual native worker's ordered BulkSectionAccess receipts at
+/// the Level's held-body and not-yet-delivered body barriers.
+module native_stock_retained_receiver
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import world.pos.{ChunkPos,BlockPos}
+import storage.chunk.{ChunkFormat}
+import storage.region.{Compression,encode}
+import storage.regions.{ChunkRead}
+import server.chunk_jobs.{ChunkContext,prepare,pending_read,Loaded,saved_bytes}
+import server.level.{Level}
+import server.sending.{encode_chunk_packet}
+import world.light.{LightStates}
+import world.block_entity_updates.{ordered_block_entity_map,block_entity_ids,block_entity_infos}
+import std.env.{args}
+import std.fs.{write,read}
+
+pub fn main(){
+    let a=args()
+    assert(a.len()==5,"official jar, retained NBT, exact native E rows, result NBT and packet")
+    var logs=List<Entry>()
+    let jar=vanilla_jar(a[0].copy())!
+    let regs=load_registries(vanilla_only(jar),none,mut logs)!
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let biomes=regs.synced[regs.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let leaves=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,leaves,u32.wrap(biomes.entries.len()))
+    let ctx=ChunkContext{format:ChunkFormat.new(regs)!,table:table.copy(),min_section:-4,sections:24,sky_light:true,compression:Compression.Stored}
+    let retained=ChunkPos{x:3,z:1}
+    let raw=read(a[1].copy())!
+    let stored=pending_read(encode(raw,Compression.Stored))
+    let Loaded.Saved(saved)=prepare(retained,ChunkRead.Stored(stored),ctx,LightStates.with_table(some(table.copy())),mut logs) else panic("original FULL")
+    assert(saved.lighted and saved.whole and logs.is_empty(),"canonical physical FULL")
+    var batches=List<List<(BlockPos,u32)>>()
+    var last=(0,0)
+    let text=String.from_utf8(read(a[2].copy())!)!
+    for line in text.split("\n"){
+        if line.is_empty(){continue}
+        let row=line.split("|")
+        assert(row.len()==7 and row[0]=="E")
+        let turn=(i32.parse(row[1])!,i32.parse(row[2])!)
+        if batches.is_empty() or turn!=last{batches.push(List<(BlockPos,u32)>());last=turn}
+        batches[batches.len()-1].push((BlockPos{x:i32.parse(row[3])!,y:i32.parse(row[4])!,z:i32.parse(row[5])!},u32.parse(row[6])!))
+    }
+    assert(batches.len()==6)
+    let rest=saved.rest!.unpack()
+    let sent=block_entity_infos(ordered_block_entity_map(rest.block_entities.copy(),saved.map_order.copy()),Set<i64>(),Map<i64,i32>(),block_entity_ids(),none,none)
+    var expected=List<u8>()
+    for pending in [false,true]{
+        var level=Level.new(2,2)
+        level.open(none,ctx.copy(),none)
+        level.load_spawn(retained)
+        if not pending{assert(level.read_chunk(retained,[],Loaded.Saved(saved.copy()),[]))}
+        assert(not level.is_unsaved(retained))
+        for batch in batches{level.generated_sets(batch.copy())}
+        if pending{assert(level.read_chunk(retained,[],Loaded.Saved(saved.copy()),[]))}
+        assert(not level.is_unsaved(retained),"section-only effects did not mark unsaved")
+        let chunk=level.chunk_with_tick_bits(retained) ?? panic("no body")
+        let light=saved.saved_light()
+        let packet=encode_chunk_packet(retained,chunk,light.copy(),sent.copy(),none)
+        let encoded=saved_bytes(ctx.copy(),retained,chunk,rest.copy(),some(light),true,42,saved.inhabited+1,false,none)!
+        let full=encoded[5..encoded.len()].copy()
+        if pending{assert(expected==full,"native held and pending identical")}else{expected=full.copy()}
+        write(a[3].copy(),full)!
+        write(a[4].copy(),packet)!
+        println("OWNER|{pending}|{expected.len()}|{packet.len()}|{level.unsaved_count()}")
+    }
+}

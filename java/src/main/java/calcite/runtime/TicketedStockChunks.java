@@ -134,6 +134,9 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         default boolean stockLocateUnkeyed()throws IOException{return false;}
         /** Exact currently held ordinary old FULL source only. Never load or write it. */
         default boolean proveHeldBlending(ChunkNbtDocument source)throws IOException{return false;}
+        /** Exact physical before-image from the same admitted stock source.
+         * This check must not load a holder, stage any POI or write. */
+        default boolean proveRetainedSectionSource(StockWorldGeneration source,StockWorldGeneration.DetachedRetained result)throws IOException{return false;}
         /** Revalidate the complete already-held ordinary stock upgrade read cut. No generation or source loading. */
         default boolean proveDryUpgrade(ChunkPos center,List<ChunkNbtDocument> source,boolean chestCenter)throws IOException{return false;}
         /** Native StructureCheck's saved-start scan, distinct from loading the pieces for geometry. */
@@ -374,6 +377,9 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         final AtomicBoolean permitted=new AtomicBoolean(true);
         Future<Optional<HaloRead>> job;
         FreshStockLighting.Full full;
+        // Generated section changes are live, not independently unsaved.
+        // Keep the exact physical before-image for a later ordinary save.
+        ChunkNbtDocument retainedSectionBefore;
         Map<ChunkPos,FreshStockLighting.Full> halo=Map.of();
         long haloRevision;
         boolean haloPreparing,haloNeedsRead;
@@ -502,6 +508,62 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private final Map<ChunkPos,FreshStockLighting.Full> lightWrites=new java.util.LinkedHashMap<>();
     private final java.util.ArrayDeque<LiveChunkEditor.Edit> lightPublications=new java.util.ArrayDeque<>();
     private final Map<ChunkPos,Work> work=new HashMap<>();
+    private final Map<ChunkPos,StockWorldGeneration.DetachedRetained> retainedSetsWaiting=new LinkedHashMap<>();
+    /** The owner-side Done.Decorated effects, in the worker's order. An absent
+     * body receives an immutable waiting receipt; no new ticket is asked.
+     * No default worker is routed here until the source issues these effects
+     * at its actual production decoration barriers. */
+    boolean acceptRetainedSectionSets(StockWorldGeneration.DetachedRetained receipt)throws IOException{
+        check();
+        if(stopping||stockReadyTape!=null||tickets.hasActivePregen()||
+                !(generate instanceof StockWorldGeneration stock)||!receipt.availableFor(stock)||
+                !dimension.equals(new SavedChunkFeed.Dimension(-64,24,true)))return false;
+        var at=receipt.retainedPosition();var current=work.get(at);
+        if(retainedSetsWaiting.containsKey(at)||retainedSetsWaiting.size()>=8)return false;
+        // A handed save must be acknowledged before capturing a new mutable
+        // body. Refuse unrelated unsettled work rather than forcing its I/O.
+        if(pendingTerrain!=null||pendingInhabited!=null||!lightWrites.isEmpty()||!lightPublications.isEmpty()||
+                !lighting.settledForPeriodicSave()||!storage.proveRetainedSectionSource(stock,receipt))return false;
+        if(current==null||current.editable==null){
+            if(!receipt.claimFor(stock))return false;
+            retainedSetsWaiting.put(at,receipt);return true;
+        }
+        if(!current.permitted.get()||current.failure!=null||current.retainedSectionBefore!=null||
+                current.generated!=Boolean.FALSE||current.full.document()!=current.editable.originalDocument()||
+                !current.passiveTimers.isEmpty()||current.blending!=null||lighting.isAwaitingLight(at))return false;
+        var plan=LiveChunkLighting.prepareGeneratedSections(current.editable,receipt).orElse(null);
+        if(plan==null||!receipt.claimFor(stock))return false;
+        applyRetainedSectionSets(at,current,plan);return true;
+    }
+    private LiveChunkLighting.GeneratedSectionPlan prepareWaitingSectionSets(ChunkPos at,Work current,
+            SavedChunkFeed.LoadedChunk body)throws IOException{
+        var waiting=retainedSetsWaiting.get(at);if(waiting==null)return null;
+        // Reject a replacement, normalized, withdrawn or newer physical body;
+        // never replay a stale receipt on its successor.
+        if(stopping||stockReadyTape!=null||!(generate instanceof StockWorldGeneration stock)||
+                !current.permitted.get()||current.generated!=Boolean.FALSE||!storage.proveRetainedSectionSource(stock,waiting)){
+            retainedSetsWaiting.remove(at,waiting);
+            throw new IOException("retained generated sections lost their physical source at "+at);
+        }
+        var plan=LiveChunkLighting.prepareGeneratedSections(body,waiting).orElse(null);
+        if(plan==null){
+            retainedSetsWaiting.remove(at,waiting);
+            throw new IOException("retained generated sections lost their body at "+at);
+        }
+        return plan;
+    }
+    private void applyRetainedSectionSets(ChunkPos at,Work current,LiveChunkLighting.GeneratedSectionPlan plan){
+        var prior=current.editable;var live=lighting.generatedSections(plan);
+        if(live==prior)return;
+        var previous=current.full;
+        current.retainedSectionBefore=previous.document();
+        // A future send uses the new section palette with the previously
+        // accepted packet's light and BE rows; no existing viewer is told.
+        var packet=ChunkPacket.fromWorld(at,live.world(),previous.packet().light(),live.projected());
+        current.full=new FreshStockLighting.Full(packet,previous.ticks(),live.originalDocument());
+        current.editable=live;
+        current.passiveTimerView=null;
+    }
     private final LinkedHashSet<ChunkPos> inhabitedDirty=new LinkedHashSet<>();
     private InhabitedPass pendingInhabited;
     private PeriodicTerrain pendingTerrain;
@@ -1212,11 +1274,13 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         }
         var arrivals=new java.util.ArrayList<LiveChunkLighting.Admission>();
         var additions=new java.util.LinkedHashMap<ChunkPos,Work>();
+        var generatedPending=new LinkedHashMap<ChunkPos,LiveChunkLighting.GeneratedSectionPlan>();
         SavedChunkFeed.LoadedChunk center=null;
         if(current.editable==null) {
             var doc=current.full.document();
             var decoded=current.full.lightingBody(dimension);
             center=decoded;
+            var planned=prepareWaitingSectionSets(at,current,decoded);if(planned!=null)generatedPending.put(at,planned);
             arrivals.add(new LiveChunkLighting.Admission(decoded,lit(doc)));
         }
         for(var entry:current.halo.entrySet()) {
@@ -1235,12 +1299,19 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             if(completionAudit!=null)completionAudit.intrinsic(auxiliary.job);
             auxiliary.editable=decoded;
             additions.put(pos,auxiliary);
+            var planned=prepareWaitingSectionSets(pos,auxiliary,decoded);if(planned!=null)generatedPending.put(pos,planned);
             arrivals.add(new LiveChunkLighting.Admission(decoded,lit(doc)));
         }
         if(!arrivals.isEmpty()) {
             if(center!=null)current.editable=center;
             work.putAll(additions);
             lighting.arriveMixed(arrivals);
+            // Native set_waiting occurs after body installation and before
+            // promotion/packet publication. Arrival captured old light sources.
+            for(var entry:generatedPending.entrySet()){
+                applyRetainedSectionSets(entry.getKey(),work.get(entry.getKey()),entry.getValue());
+                retainedSetsWaiting.remove(entry.getKey());
+            }
             collectLighting();
         } else if (lighting.hasReadyLight()) {
             // CAL-3068: the preceding bounded light step may have left initialized
@@ -1346,7 +1417,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         if(pendingInhabited!=null)throw new IllegalStateException("handed region fault receipt still pending");
         closed=true;
         for(var current:work.values())current.permitted.set(false);
-        startsWork.clear();borders.clear();deferredBorders.clear();work.clear();withdrawing.clear();
+        startsWork.clear();borders.clear();deferredBorders.clear();work.clear();withdrawing.clear();retainedSetsWaiting.clear();
         inhabitedDirty.clear();lightWrites.clear();lightPublications.clear();
     }
 
@@ -1796,9 +1867,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private boolean groupsLight(Map.Entry<ChunkPos,FreshStockLighting.Full> entry) {
         var current=work.get(entry.getKey());
         if(current==null||current.full==null)return false;
+        var before=current.retainedSectionBefore==null?current.full.document():current.retainedSectionBefore;
         return storage.groupsOrdinaryTerrainRegion()
-                ?SavedWorldWritePlan.ordinaryTerrainBody(current.full.document(),entry.getValue().document(),dimension)
-                :SavedWorldWritePlan.ordinaryLightBody(current.full.document(),entry.getValue().document(),dimension);
+                ?SavedWorldWritePlan.ordinaryTerrainBody(before,entry.getValue().document(),dimension)
+                :SavedWorldWritePlan.ordinaryLightBody(before,entry.getValue().document(),dimension);
     }
 
     private static boolean sameRegion(ChunkPos a,ChunkPos b){
@@ -2289,7 +2361,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             }
         }
         return new OwnedSave(position,current,current.full,updated,dirty,current.inhabitedDelta,decoded,
-                new Storage.SaveRequest(position,before,after,current.permitted),blend,passiveTimers);
+                new Storage.SaveRequest(position,current.retainedSectionBefore==null?before:current.retainedSectionBefore,after,current.permitted),blend,passiveTimers);
     }
 
     private void requireOwned(OwnedSave ready,boolean accrued)throws IOException{
@@ -2304,7 +2376,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         var position=ready.position;var current=ready.current;var updated=ready.updated;var decoded=ready.decoded;
         requireOwned(ready,accrued);
         recordWrite(position);
-        current.full=updated;current.passiveTimers=Map.of();current.passiveTimerView=null;
+        current.full=updated;current.retainedSectionBefore=null;current.passiveTimers=Map.of();current.passiveTimerView=null;
         if(ready.blending()!=null&&current.blending==ready.blending())current.blending=null;
         if(ready.dirty){
             current.inhabitedDelta-=ready.delta;
@@ -2466,7 +2538,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         requirePeriodic(row);
         // A formerly clean captured queue row can become inhabited while
         // the earlier physical immutable cut is outstanding.
-        recordWrite(row.position);var current=row.current;current.full=row.updated;current.passiveTimers=Map.of();current.passiveTimerView=null;
+        recordWrite(row.position);var current=row.current;current.full=row.updated;current.retainedSectionBefore=null;current.passiveTimers=Map.of();current.passiveTimerView=null;
         if(row.dirty){
             current.inhabitedDelta-=row.delta;
             if(current.inhabitedDelta==0)inhabitedDirty.remove(row.position);
@@ -2779,7 +2851,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             for(var current:work.values())current.permitted.set(false);
             for(var border:borders.values())border.permit.set(false);
             for(var stage:startsWork.values())stage.permitted.set(false);
-            startsWork.clear();borders.clear();deferredBorders.clear();work.clear();withdrawing.clear();inhabitedDirty.clear();
+            startsWork.clear();borders.clear();deferredBorders.clear();work.clear();withdrawing.clear();retainedSetsWaiting.clear();inhabitedDirty.clear();
         }
         if(failure!=null)throw failure;
     }

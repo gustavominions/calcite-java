@@ -3793,6 +3793,22 @@ requireKnownSave();
                     }
                 });
             }
+            @Override public boolean proveRetainedSectionSource(StockWorldGeneration stock,
+                    StockWorldGeneration.DetachedRetained receipt)throws IOException{
+                var at=receipt.retainedPosition();
+                return ordinaryRegionRead(dimension,at,()->{
+                    synchronized(SavedWorldStart.this){
+                        check();
+                        if(!dimension.equals(OVERWORLD)||!realm.type().equals(OVERWORLD)||!unkeyed||rescue!=null||
+                                savedStructures||!noiseGenerator||!expectedSettings.equals(stock.settings())||
+                                lock.isShared()||editableContinuity||declaredRegistryPresent||declaredBlockStorage!=null||
+                                managedRuntime!=null||managedPlayerSource!=null||managedProviderQueue!=null||
+                                !ticks.isStockOwner()||!feed.usesVanillaRegistries()||
+                                !dataPacks.enabled().equals(List.of("vanilla"))||dataPacks.hasWorldChanges()||pendingPois.containsKey(at))return false;
+                        return receipt.matchesPhysical(readTerrain(at).orElse(null));
+                    }
+                });
+            }
             @Override public boolean proveDryUpgrade(ChunkPos center,List<ChunkNbtDocument> source,boolean chestCenter)throws IOException{
                 var scope=new StockRegionInbox.RegionSpan(dimension,(center.x()-1)>>5,(center.x()+1)>>5,
                         (center.z()-1)>>5,(center.z()+1)>>5);

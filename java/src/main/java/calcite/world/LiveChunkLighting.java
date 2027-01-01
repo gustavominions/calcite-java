@@ -289,6 +289,63 @@ public final class LiveChunkLighting {
         return lighting.lightValue(sky,pos);
     }
 
+    /** The stock BulkSectionAccess source only: no light check, block
+     * update, neighbour notice, BE transition, POI or unsaved mark.
+     * Prepare the complete ordered turn before modifying the live body. */
+    public static final class GeneratedSectionPlan{
+        private final LoadedChunk held;
+        private final long version;
+        private final List<StockWorldGeneration.RetainedSectionSet> sets;
+        private GeneratedSectionPlan(LoadedChunk held,List<StockWorldGeneration.RetainedSectionSet> sets){
+            this.held=held;version=held.world().blockVersion();this.sets=List.copyOf(sets);
+        }
+    }
+    public static Optional<GeneratedSectionPlan> prepareGeneratedSections(LoadedChunk held,
+            StockWorldGeneration.DetachedRetained receipt)throws java.io.IOException{
+        if(held==null||!receipt.matchesSource(held.originalDocument()))return Optional.empty();
+        var w=held.world();var facts=ChunkProperties.vanilla26_4_1();var lights=LightStates.vanilla26_4_1();
+        var overlay=new HashMap<BlockPos,Integer>();
+        var ordered=new ArrayList<StockWorldGeneration.RetainedSectionSet>();
+        if(w.minY()!=-64||w.sectionCount()!=24||w.blockVersion()!=0)return Optional.empty();
+        for(var turn:receipt.edits())for(var set:turn.sets()){
+            var pos=new BlockPos(set.x(),set.y(),set.z());int state=set.state();
+            if(!pos.chunk().equals(held.position())||pos.y()<w.minY()||pos.y()>=w.maxYExclusive()
+                    ||state<0||state>=lights.stateCount()||held.entityPositions().contains(pos)||ordered.size()>=65536)
+                return Optional.empty();
+            int previous=overlay.getOrDefault(pos,w.block(pos.x()&15,pos.y(),pos.z()&15));
+            // Only the exact opaque, non-ticking, dry solid transition in the
+            // admitted ore source. Changing shape or saved light requires a
+            // distinct source validation, not an ordinary block edit here.
+            if(lights.dampening(previous)!=15||lights.dampening(state)!=15
+                    ||lights.properties(previous)!=lights.properties(state)
+                    ||facts.heightMask(previous)!=facts.heightMask(state)
+                    ||facts.air(previous)||facts.air(state)||facts.fluid(previous)||facts.fluid(state)
+                    ||facts.ticking(previous)||facts.ticking(state)||facts.tickingFluid(previous)||facts.tickingFluid(state)
+                    ||BlockEntityStates.hasBlockEntity(previous)||BlockEntityStates.hasBlockEntity(state)
+                    ||StockPoiStates.type(previous)>=0||StockPoiStates.type(state)>=0)return Optional.empty();
+            overlay.put(pos,state);ordered.add(set);
+        }
+        return Optional.of(new GeneratedSectionPlan(held,ordered));
+    }
+    /** Consume in the column owner's barrier, never a worker or a gameplay
+     * replacement. The mutable world is shared with the existing simulation
+     * and light readers, so its block/palette/group/tick cache version advances.
+     * Preserve the old light sources and the installed layers. */
+    public LoadedChunk generatedSections(GeneratedSectionPlan plan){
+        check();var held=plan.held;var at=held.position();
+        if(columns.get(at)!=held||held.world().blockVersion()!=plan.version
+                ||lightSections.containsKey(at)||blockSections.containsKey(at)||relit.contains(at))
+            throw new IllegalStateException("retained section owner changed");
+        var changed=new TreeSet<Integer>();var world=held.world();
+        for(var set:plan.sets){
+            if(world.setBlock(set.x()&15,set.y(),set.z()&15,set.state())>=0)changed.add(set.y()>>4);
+        }
+        if(changed.isEmpty())return held;
+        var document=SavedWorldWritePlan.project(held,held.originalDocument(),Set.of(),changed,lighting,dimension.hasSky());
+        var live=withDocument(held,document);columns.put(at,live);flatRowsMatch.remove(at);
+        return live;
+    }
+
     /** Queue an ordinary block edit. Call finishStep to collect all resulting publications. */
     public int editBlock(BlockPos pos, int state) {
         return editBlock(pos, state, false, false,null);

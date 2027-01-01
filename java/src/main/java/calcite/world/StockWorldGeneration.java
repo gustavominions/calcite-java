@@ -796,16 +796,30 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     }
     public static final class DetachedRetained{
         private final ChunkNbtDocument source;
+        private final StockWorldGeneration owner;
+        private boolean claimed;
         private final Map<ChunkPos,FreshStockDecoration.Column> columns;
         private final List<RetainedDecorationSets> edits;
-        DetachedRetained(ChunkNbtDocument source,Map<ChunkPos,FreshStockDecoration.Column> columns,List<RetainedDecorationSets> edits){
-            this.source=source;this.columns=Map.copyOf(columns);this.edits=List.copyOf(edits);
+        DetachedRetained(StockWorldGeneration owner,ChunkNbtDocument source,Map<ChunkPos,FreshStockDecoration.Column> columns,List<RetainedDecorationSets> edits){
+            this.owner=Objects.requireNonNull(owner);this.source=source;this.columns=Map.copyOf(columns);this.edits=List.copyOf(edits);
         }
         public Map<ChunkPos,FreshStockDecoration.Column> columns(){return columns;}
         public List<RetainedDecorationSets> edits(){return edits;}
         public ChunkPos retainedPosition(){return source.position();}
+        /** A worker receipt cannot authorize another level's source instance or
+         * a second delivery. Its source body is independently compared by the
+         * level both before acceptance and when a pending body arrives. */
+        public synchronized boolean availableFor(StockWorldGeneration receiver){return receiver==owner&&!claimed;}
+        public synchronized boolean claimFor(StockWorldGeneration receiver){
+            if(!availableFor(receiver))return false;claimed=true;return true;
+        }
         public boolean matchesSource(ChunkNbtDocument now)throws IOException{
-            return now!=null&&source.position().equals(now.position())&&java.util.Arrays.equals(source.bytes(),now.bytes());
+            return now!=null&&source.position().equals(now.position())&&matchesPhysical(now.bytes());
+        }
+        /** The storage proof compares the original physical NBT bytes, not
+         * a parser-normalized recreation of a different record. */
+        public boolean matchesPhysical(byte[] raw)throws IOException{
+            return raw!=null&&java.util.Arrays.equals(source.bytes(),raw);
         }
     }
     /** A real, independently driven worker; neither a caller nor the generic
@@ -830,7 +844,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         var result=begin(pos,neighbors);
         if(!(result instanceof FreshStockDecoration fresh)||!fresh.scheduleRetainedWholes())
             throw new UnsupportedOperationException("retained source requires unsupported materialization");
-        return new RetainedWorker(fresh);
+        return new RetainedWorker(fresh.ordinarySource(this));
     }
 
     @Override public Cohort begin(ChunkPos pos) throws IOException {
