@@ -369,3 +369,100 @@ for the full paired and pooled measurements, verified assets and
 reproduction. This is a Java-vs-Java single-worker complete
 stock cut; it is separate from the raw native terrain benchmark
 above and does not establish native speed/TPS parity.
+
+### JFR profile of the raw two-frame path (2027-01-01)
+
+The release-adapter, asset and raw input pins from the previous comparison
+were retained, now with java-port `480d9d9a5933b33ea100fb426b15c7f9c3e259a0`
+and perf-hot-paths `87ae848d0017d90c000c54e49215c930f1593f9b`. Each
+two-frame sweep actually contains six chunk fills and sixteen columns.
+On CPU8/OpenJDK 21 with 512 MiB heap, each lane verified one sweep,
+warmed 400 sweeps, recorded 600 sweeps using JFR `profile`, stopped the
+recording, and verified one more sweep. All 4,008 Java frames and two
+native preflight frames matched the full native metadata and binary
+blobs; the same sealed input and output SHA-256 hashes were checked.
+Only two valid recordings were retained; their SHA-256 and complete
+metadata and sampled summaries are in [the evidence](evidence/raw-terrain-profile-480d9d9.json).
+This is a profile **not an elapsed-speed comparison**.
+
+| main-thread JFR observation | java-port | perf-hot-paths |
+|---|---:|---:|
+| execution samples | 1,342 | 1,005 |
+| `stoneChunk` inclusive | 754 (56.18%) | 659 (65.57%) |
+| `stoneColumn` inclusive | 518 (38.60%) | 268 (26.67%) |
+| `NoiseLattice.p` exclusive | 423 (31.52%) | 391 (38.91%) |
+| `ClimateRouter.Context.call` exclusive | 138 (10.28%) | 88 (8.76%) |
+| main allocated counter delta (2 observations) | 4.852 GB | 3.393 GB |
+| GC pauses / sum / max | 34 / 42.533 / 6.961 ms | 24 / 33.949 / 3.997 ms |
+| JIT compilation events / summed durations | 1,768 / 16.656 s | 1,524 / 6.033 s |
+
+The strongest actionable difference is the current column path: 424
+main-thread samples include `StockFiveGrid.sampleColumn`, 420 include
+`ColumnLattice.plane`. `NoiseLattice.p` is hot on both revisions; do not
+repeat the rejected permutation replication trial. Perf's
+`NoiseTerrain.column` admits a finite, guarded Overworld-only material
+prefix through `TerrainDensity.stockColumnMaterialPrefix`,
+`ClimateRouter.stockColumnMaterialPrefix` and
+`OverworldDenseGrid.columnSkyPrefix`, then emits air only above its
+aquifer sky floor. Current `NoiseTerrain.column` always computes
+full-height `densityForBaseTerrain`, while the current chunk owner has
+`stockSkyTop`. Native `terrain.calx` `base_column_program` itself fills
+the whole column; its separate `base_height_program` owns bounded
+sky proofs. The next optimization candidate is a correctly guarded
+material-column proof, not a blind transfer, changed raw density export,
+or an assertion that native `base_column` already skips the suffix.
+Test current stock graph, aquifer bounds and full physical/native bytes
+before considering promotion.
+
+The largest current main-thread allocation weight was `float[]` in
+`NoiseTerrain.fill` (3.897 GB of sampled allocation weight), then
+`double[]` in `StockFiveGrid.BoundMemo.begin` (0.697 GB) and `float[]`
+in `StockCaveDensity.VolumeScratch` (0.662 GB). Counter deltas suggest
+about 43% more main-thread allocation in the current lane, but they
+span the two JFR counter observations, not precisely timed sweep cuts.
+Allocation sample weights can include initial accumulated allocation;
+these are not exact allocated object counts. GC pause sums were small.
+Compilation remained active after warmup, potentially including JFR
+initialization/instrumentation: current JIT counts by observation third
+1,156/553/59, perf 1,441/50/33. Summed compilation event durations
+are not compiler CPU. The final observation third still has 299 column
+and 411 chunk samples in current vs 110 and 291 in perf; these thirds
+are not equal-work timing intervals. There were no recorded file/socket
+events over the profile's 10 ms threshold, and no custom project phase
+events for this rig. Main-thread native samples included 29 vs 28 writes;
+shorter I/O is not ruled out. Evidence-only marker-watcher samples are
+separated from the application thread.
+
+Reproduce using the source, compiler, assets, classpath ordering and
+framing helpers in [the pinned replay driver](evidence/raw-terrain-pinned.py),
+substituting the correctness revision above. The measured correctness
+classpath had eight compiled overlays (newest first) and source resources,
+while perf had one compiled directory and source resources. A clean build
+can use its own classes and resources, but its root-indexed fingerprint
+need not match these artifacts. Run the original `calcite.oracle.Main`
+on the main thread, inheriting `taskset -c 8`, with `-Xms512m -Xmx512m`
+and `-XX:FlightRecorderOptions=stackdepth=128`. The JVM has the JFR module
+even without a `jfr` or `jcmd` executable. Use `jdk.jfr.Recording` from a
+small evidence-only daemon controller with a directory `WatchService`:
+wait for a `start` marker after the warmup gate, create
+`new Recording(Configuration.getConfiguration("profile"))`,
+`setToDisk(true)`, `setMaxSize(32L<<20)`,
+`enable("jdk.Compilation").withThreshold(Duration.ZERO)`, start,
+and acknowledge before the 600 exact sweeps. Stop on a separate marker,
+`dump` to a distinct `.jfr`, then acknowledge and run the final verified
+sweep. Native sealed goldens and full metadata/blob comparisons must
+precede and accompany every sweep. In the experiment, modular `jcmd`
+attach failed before recording; the first perf recording attempt did
+not preserve stdout framing and produced no retained file. Its single
+retry added `-Xlog:all=warning:stderr` (diagnostics retained on stderr),
+then passed the unchanged exact output gate. Never discard or parse through
+a malformed stdout frame.
+
+The recorded files can be read with
+`java -m jdk.jfr/jdk.jfr.internal.tool.Main summary <recording.jfr>`
+and `print --json --events jdk.ExecutionSample,jdk.NativeMethodSample,jdk.ObjectAllocationSample,jdk.ThreadAllocationStatistics,jdk.GarbageCollection,jdk.GCPhasePause,jdk.Compilation,jdk.Deoptimization <recording.jfr>`,
+or with `jdk.jfr.consumer.RecordingFile`. Group execution samples only
+for `sampledThread=main`, count inclusive frame/caller pairs once per
+stack, separate native samples and use allocation `weight` and the
+cumulative thread counters for their respective observations. Keep
+profiling separate from uninstrumented timing comparisons.
