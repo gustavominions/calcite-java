@@ -769,6 +769,16 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         }
     }
 
+    /** Ordinary unaudited fresh worker factory; the caller has already
+     * admitted this center and found no retained neighbors. Generic begin
+     * remains the reference/replay factory with its original scheduling. */
+    public Cohort beginOrdinaryFresh(ChunkPos pos)throws IOException{
+        Objects.requireNonNull(pos);
+        if(!guardedPreTerrainOwner())return begin(pos);
+        return FreshStockDecoration.scheduledWithoutStructures(pos,noise,seed,level,source,surfaces,carvers,facts,
+                structureAssets==null?null:structureAssets.templates());
+    }
+
     @Override public Cohort begin(ChunkPos pos) throws IOException {
         Objects.requireNonNull(pos);
         return switch(kind) {

@@ -80,9 +80,11 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private StockBiomeDemandOwner stockBiomeJobs;
     private boolean stageStockBiomeJobs;
     private int stagedBiomeBlocks,stagedBiomeScalars;
-    // Explicit cold native reference only. This is not a live scheduler,
-    // and its aligned immutable quart rows never authorize a terrain body.
+    // Cold stock schedule confined to this admitted cohort. Its aligned
+    // immutable quart rows never authorize an additional terrain body.
     private List<NativeStockBiomeSchedule.Job> nativeBiomeSchedule;
+    private boolean liveNativeBiomeSchedule;
+    private Map<Integer,List<ChunkPos>> nativeBiomeRelease=Map.of();
     private int nativeBiomeNext,nativeBiomeBlocks;
 
     private StructurePlacements.RingStages roomRings;
@@ -141,6 +143,43 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         cohort.nativeBiomeSchedule=NativeStockBiomeSchedule.plan(center,cohort.terrainPlan,cohort.decorationPlan);
         return cohort;
     }
+    /** The canonical fresh structure-free stock factory has already
+     * admitted the mutable dependency cut. Reuse the exact cold schedule
+     * inside its ordinary worker, not a second scheduler or shared cache.
+     * Other biome sources and stock-edge cuts preserve their old owner. */
+    static FreshStockDecoration scheduledWithoutStructures(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
+            ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,Path facts,StockStructureTemplates templates)throws IOException{
+        var cohort=withoutStructures(center,name,seed,level,source,surfaces,carvers,facts,templates);
+        if(!cohort.narrowFreshBodies||!cohort.biomes.stockBlockEligible()||!NativeStockBiomeSchedule.blockBounds(cohort.terrainPlan))
+            return cohort;
+        cohort.nativeBiomeSchedule=NativeStockBiomeSchedule.plan(center,cohort.terrainPlan,cohort.decorationPlan);
+        cohort.nativeBiomeRelease=NativeStockBiomeSchedule.pureHaloRelease(cohort.nativeBiomeSchedule,cohort.terrainPlan);
+        cohort.liveNativeBiomeSchedule=true;
+        cohort.skipEmptyNativeMarkers();
+        return cohort;
+    }
+
+    private void skipEmptyNativeMarkers(){
+        if(!liveNativeBiomeSchedule)return;
+        while(nativeBiomeNext<nativeBiomeSchedule.size()){
+            var k=nativeBiomeSchedule.get(nativeBiomeNext).kind();
+            if(k!=NativeStockBiomeSchedule.Kind.STARTS&&k!=NativeStockBiomeSchedule.Kind.FINISH)break;
+            // No structure work in this owner; actual FINISH is performed
+            // by the existing caller after take. Never time empty markers.
+            nativeBiomeNext++;
+        }
+    }
+
+    private void nativeBiomeStepDone(){
+        if(liveNativeBiomeSchedule){
+            var release=nativeBiomeRelease.get(nativeBiomeNext);
+            if(release!=null)for(var p:release)if(quarts.remove(p)==null)
+                throw new IllegalStateException("native pure biome halo released before creation");
+        }
+        nativeBiomeNext++;
+        skipEmptyNativeMarkers();
+    }
+
     List<NativeStockBiomeSchedule.Job> nativeBiomeOrder(){
         return nativeBiomeSchedule==null?List.of():nativeBiomeSchedule;
     }
@@ -149,6 +188,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 ?null:nativeBiomeSchedule.get(nativeBiomeNext);
     }
     int nativeBiomeBlocks(){return nativeBiomeBlocks;}
+    int retainedNativeBiomeRows(){return nativeBiomeSchedule==null?0:quarts.size();}
 
     int stockBiomeBlockSteps(){return stockBiomeJobs==null?0:stockBiomeJobs.blocksDone();}
     int stagedBiomeBlocks(){return stagedBiomeBlocks;}
@@ -592,7 +632,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                     case BIOMES -> {
                         NativeStockBiomeSchedule.fillBlock(biomes,level,quarts,nativeJob.pos());
                         nativeBiomeBlocks++;
-                        nativeBiomeNext++;
+                        nativeBiomeStepDone();
                         return true;
                     }
                     case PEEK -> throw new IllegalStateException("mathematical peek escaped planning");
@@ -640,7 +680,8 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 }
                 if(suppliedBases.isEmpty())generatedTerrain++;
                 if(sharedFresh)sharedBases.put(pos,new BaseSnapshot(base,structureProof));
-                var body=narrowFreshBodies&&nativeJob==null&&(stockBiomeJobs==null||!stockBiomeJobs.hasBlocks())?FeatureRegion.Chunk.freshStock(base):new FeatureRegion.Chunk(base);
+                var body=narrowFreshBodies&&(nativeJob==null||liveNativeBiomeSchedule)
+                        &&(stockBiomeJobs==null||!stockBiomeJobs.hasBlocks())?FeatureRegion.Chunk.freshStock(base):new FeatureRegion.Chunk(base);
                 if(ordinaryFullInputs.contains(pos))
                     body.restoreStructuredFullImposter(document);
                 else if(savedTerrain)body.restoreSaved(document,!pos.equals(center));
@@ -648,7 +689,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 else if(lateInputs.contains(pos))body.restoreSaved(document,false);
                 chunks.put(pos,body);
                 terrainNext++;
-                if(nativeJob!=null)nativeBiomeNext++;
+                if(nativeJob!=null)nativeBiomeStepDone();
                 return true;
             }
             if(nativeJob!=null?nativeJob.kind()==NativeStockBiomeSchedule.Kind.DECORATE:decorationNext<decorationPlan.size()) {
@@ -689,7 +730,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                     decorator.decorateFresh(region,pos.x(),pos.z(),seed,localQuarts,stepOwner);
                 else decorator.decorateRetained(region,pos.x(),pos.z(),seed,localQuarts,stepOwner);
                 decorationNext++;
-                if(nativeJob!=null)nativeBiomeNext++;
+                if(nativeJob!=null)nativeBiomeStepDone();
                 return true;
             }
             return false;

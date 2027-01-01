@@ -1,0 +1,196 @@
+// Native source-body witness, dry pointed dripstone random growth, no-receiver transfer and stock vertical shape callbacks.
+// The local held-column adapter excludes fluid, falling, transfer and non-stock support.
+module test.stock_pointed_growth
+import random.legacy.{LegacyRandom}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry,Tag}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates,AIR_STATE}
+import world.collision.{Aabb}
+import world.speleothem.{DripShapes}
+import world.level_writer.{UPDATE_LIMIT}
+import worldgen.facts.{Facts,UP,DOWN,EMPTY_FLUID,WATER_FLUID,LAVA_FLUID,opposite,step_y}
+import worldgen.interval.{Thrown}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env}
+
+pub interface BlockAccess{
+    fn state(self,facts:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown
+    fn schedule_fluid(mut self,fluid:u32,x:i32,y:i32,z:i32)
+    fn has_block_tick(self,block:u32,x:i32,y:i32,z:i32)->bool
+    fn schedule_block(mut self,block:u32,x:i32,y:i32,z:i32,delay:i32,priority:i32)
+}
+pub interface BlockLevel{
+    fn set_block_limited(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32,limit:i32)->bool
+    fn water_evaporates(self,x:i32,y:i32,z:i32)->bool
+    fn level_event(mut self,id:i32,x:i32,y:i32,z:i32,data:i32)
+    fn drip_blocked(mut self,f:Facts,state:u32,x:i32,z:i32)->bool
+}
+pub interface RandomSource{
+    fn next_float(mut self)->f32
+    fn next_boolean(mut self)->bool
+}
+pub interface PushUps{fn add_push_up(mut self,shape:Aabb)}
+fn registry(i:usize,name:str)->Registry{
+    var r=Registry.new(Identifier{namespace:"minecraft",path:String(name)},false)
+    for e in builtin_entries(i){r.add(Identifier{namespace:"minecraft",path:e.copy()},none)}
+    return r
+}
+fn ident(name:str)->Identifier{return Identifier{namespace:"minecraft",path:String(name)}}
+fn make_facts()->Facts{
+    var blocks=registry(5,"block")
+    blocks.tags.push(Tag{name:ident("speleothems"),values:[
+        blocks.id_named(String("icicle"))!,blocks.id_named(String("pointed_dripstone"))!,blocks.id_named(String("sulfur_spike"))!]})
+    return Facts.new(blocks,with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1))!
+}
+fn named(f:Facts,name:str)->u32{return f.default_state(f.block_named(String(name))!)}
+fn spike(f:Facts,thickness:str,down:bool)->u32{
+    var s=named(f,"minecraft:pointed_dripstone")
+    s=f.with_name(s,String("thickness"),String(thickness))!
+    s=f.with_name(s,String("vertical_direction"),if down{String("down")}else{String("up")})!
+    return f.with_bool(s,String("waterlogged"),false)!
+}
+fn thick(n:usize,i:usize)->str{
+    if i==n-1{return "tip"}
+    if i==n-2{return "frustum"}
+    if i==0{return "base"}
+    return "middle"
+}
+// The two proven ordinary inert supports are both completely sturdy.
+fn sturdy_at<L:BlockAccess>(e:Env,level:L,x:i32,y:i32,z:i32,d:i32)->bool ! Thrown{
+    let s=try level.state(e.facts,x,y,z)
+    _=d
+    return s==named(e.facts,"minecraft:stone") or s==named(e.facts,"minecraft:dripstone_block")
+}
+fn can_survive<L:BlockAccess>(e:Env,level:L,state:u32,x:i32,y:i32,z:i32)->bool ! Thrown{
+    let f=e.facts.copy()
+    let tip=if tip_toward(f,state,true){DOWN}else{UP}
+    let y2=y-step_y(tip)
+    let support=try level.state(f,x,y2,z)
+    return try sturdy_at(e,level,x,y2,z,tip) or (f.block(support)==f.block(state) and tip_toward(f,support,tip==DOWN))
+}
+// Original transfer path may only use this exact dry subset of
+// canDripThrough; native DripShapes handles the actual offset geometry.
+fn drip_through<L:BlockLevel>(f:Facts,level:mut L,state:u32,x:i32,y:i32,z:i32)->bool{
+    if f.is_air(state){return true}
+    if f.solid_render(state) or f.fluid(state)!=EMPTY_FLUID{return false}
+    assert(f.block(state)!=f.ids.moving_piston)
+    if f.collision_empty(state){return true}
+    if f.collision_full_block(state){return false}
+    _=y
+    return not level.drip_blocked(f,state,x,z)
+}
+fn post_at_block<L:BlockLevel>(f:Facts,level:mut L,name:str,x:i32,y:i32,z:i32,context:u32?) ! Thrown{
+    _=(f.ids.air_state,name,context)
+    level.level_event(-1,x,y,z,0)
+    panic("unadmitted transfer post")
+}
+struct Local{
+    f:Facts
+    random:LegacyRandom
+    cells:List<u32>
+    source:u32
+    drips:DripShapes
+    drip_reads:i32=0
+    notices:List<(i32,u32,i32)>=List<(i32,u32,i32)>()
+}
+impl PushUps for Local{
+    fn add_push_up(mut self,shape:Aabb){_=shape;self.drip_reads+=1;panic("unadmitted push")}
+}
+impl BlockAccess for Local{
+    fn state(self,facts:Facts,x:i32,y:i32,z:i32)->u32 ! Thrown{
+        _=facts.ids.air_state
+        if x!=8 or z!=8{return AIR_STATE}
+        if y==66{return self.source}
+        let i=65-y
+        if i>=0 and usize.wrap(i)<self.cells.len(){return self.cells[usize.wrap(i)]}
+        return AIR_STATE
+    }
+    fn schedule_fluid(mut self,fluid:u32,x:i32,y:i32,z:i32){_=(fluid,x,y,z);panic("wet branch")}
+    fn has_block_tick(self,block:u32,x:i32,y:i32,z:i32)->bool{_=(self.cells.len(),block,x,y,z);return false}
+    fn schedule_block(mut self,block:u32,x:i32,y:i32,z:i32,delay:i32,priority:i32){
+        _=(block,x,y,z,delay,priority);panic("unsupported support branch")
+    }
+}
+fn changed(l:mut Local,y:i32,state:u32,flags:i32){
+    let i=usize.wrap(65-y)
+    assert(i<l.cells.len())
+    if l.cells[i]==state{return}
+    l.cells[i]=state
+    l.notices.push((y,state,flags))
+    let e=Env{facts:l.f.copy(),ctx:GenContext{min_y:-64,depth:384,sea:-63},sky_light:true,gen_depth:384}
+    for d in [DOWN,UP]{
+        let ny=y+step_y(d)
+        let ns=l.state(l.f,8,ny,8)!
+        if l.f.block(ns)!=l.f.block(named(l.f,"minecraft:pointed_dripstone")){continue}
+        let next=speleothem_updated(e,mut l,ns,8,ny,8,opposite(d))!
+        if next!=ns{changed(mut l,ny,next,2)}
+    }
+}
+impl BlockLevel for Local{
+    fn water_evaporates(self,x:i32,y:i32,z:i32)->bool{_=(self.source,x,y,z);return false}
+    fn level_event(mut self,id:i32,x:i32,y:i32,z:i32,data:i32){
+        _=(id,x,y,z,data);self.drip_reads+=1;panic("unadmitted transfer event")
+    }
+    fn drip_blocked(mut self,f:Facts,state:u32,x:i32,z:i32)->bool{
+        self.drip_reads+=1;return self.drips.blocks(f,state,x,z)
+    }
+    fn set_block_limited(mut self,x:i32,y:i32,z:i32,state:u32,flags:i32,limit:i32)->bool{
+        assert(x==8 and z==8 and limit==UPDATE_LIMIT)
+        changed(mut self,y,state,flags)
+        return true
+    }
+}
+impl RandomSource for Local{
+    fn next_float(mut self)->f32{return self.random.next_float()}
+    fn next_boolean(mut self)->bool{return self.random.next_boolean()}
+}
+/* GROW_SOURCE */
+/* THICKNESS_SOURCE */
+fn values(rows:List<u32>)->String{
+    var out=String()
+    for i in 0..rows.len(){
+        if i>0{out.push_str(",")}
+        out.push_str("{rows[i]}")
+    }
+    return out
+}
+fn notices(rows:List<(i32,u32,i32)>)->String{
+    if rows.is_empty(){return String("-")}
+    var out=String()
+    for (i,(y,state,flag)) in rows.enumerate(){
+        if i>0{out.push_str(";")}
+        out.push_str("{65-y}:{state}:{flag}")
+    }
+    return out
+}
+pub fn main(){
+    let f=make_facts()
+    let e=Env{facts:f.copy(),ctx:GenContext{min_y:-64,depth:384,sea:-63},sky_light:true,gen_depth:384}
+    let stone=named(f,"minecraft:stone")
+    let roof=named(f,"minecraft:dripstone_block")
+    let water=named(f,"minecraft:water")
+    for n in [1usize,2usize,7usize,8usize,11usize,12usize]{
+        for scene in 0usize..15{
+            var before=List<u32>()
+            for _ in 0..23{before.push(0u32)}
+            before[0]=if scene==8{stone}else{roof}
+            for i in 0..n{before[i+1]=spike(f,thick(n,i),true)}
+            let end=n+1
+            if scene==2 {before[end+4]=stone}
+            if scene==3 or scene==4 {before[end]=spike(f,"tip",false);before[end+1]=stone}
+            if scene==5 {before[end+3]=spike(f,"tip",false);before[end+4]=stone}
+            if scene==7 {before[end]=stone}
+            if scene==10 {before[end+1]=spike(f,"tip",false);before[end+2]=stone}
+            if scene==11 {before[n]=spike(f,"tip_merge",true);before[end]=spike(f,"tip_merge",false);before[end+1]=stone}
+            if scene==13 {before[end+3]=stone;before[end+6]=stone}
+            let source=if scene==12{0u32}else{water}
+            let seed=if scene==0{0i64}else if scene==1 or scene==7{79i64}else if scene==2{101i64}else if scene==3 or scene==8 or scene==9 or scene==12{4293i64}else if scene==14{4096i64}else{4271i64}
+            let tick=if scene==10{end+1}else if scene==9 and n>1{2usize}else{1usize}
+            var local=Local{f:f.copy(),random:LegacyRandom.new(seed),cells:before.copy(),source:source,drips:DripShapes.new()}
+            speleothem_random(e,mut local,before[tick],8,65-i32.wrap(tick),8,true)!
+            println("{n}\t{scene}\t{seed}\t{tick}\t{source}\t{values(before)}\t{values(local.cells)}\t{local.random.raw_seed()}\t{notices(local.notices)}")
+        }
+    }
+}

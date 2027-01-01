@@ -14,6 +14,7 @@ public final class WorldChunk {
     public record Counts(int nonEmpty, int ticking, int fluid, int tickingFluid) {}
     private static final Heightmap[] LIVE={Heightmap.MOTION_BLOCKING, Heightmap.MOTION_BLOCKING_NO_LEAVES,
             Heightmap.OCEAN_FLOOR,Heightmap.WORLD_SURFACE};
+    private static final int HEIGHTMAP_COUNT=Heightmap.values().length;
     private static final int LIVE_HEIGHT_MASK=(1<<4)|(1<<5)|(1<<3)|(1<<1);
     // Scratch belongs to the executing owner thread, never a shared chunk.
     private static final ThreadLocal<int[]> PRIME_PENDING=ThreadLocal.withInitial(()->new int[256]);
@@ -21,6 +22,8 @@ public final class WorldChunk {
     private StockTickBits[] stockTickBits;
     private final Section[] sections;
     private final BitStorage[] heights;
+    private final StockHeightmaps nativeHeightmaps;
+    private final int heightBits;
     private final int minY,maxY,bottomSection;
     private long nonEmptyMask;
     private long blockVersion;
@@ -42,27 +45,41 @@ public final class WorldChunk {
     }
 
     public WorldChunk(int minY,int sections,ChunkProperties properties,int initialBiome) {
+        this(minY,sections,properties,initialBiome,false,null);
+    }
+
+    /** Explicit stock heightmap-layout comparison, never the default. */
+    WorldChunk(int minY,int sections,ChunkProperties properties,int initialBiome,boolean nativeHeights){
+        this(minY,sections,properties,initialBiome,nativeHeights,null);
+    }
+
+    private WorldChunk(int minY,int sections,ChunkProperties properties,int initialBiome,
+                       boolean nativeHeights,StockHeightmaps inherited){
         if ((minY&15)!=0 || minY < -2032 || sections<1 || sections>254 || minY+sections*16>2032)
             throw new IllegalArgumentException("invalid chunk biome or vertical range");
         this.properties=Objects.requireNonNull(properties,"properties");
         if (initialBiome < 0 || initialBiome >= properties.biomeCount()) throw new IllegalArgumentException("invalid initial biome");
         this.initialBiome=initialBiome;
         this.minY=minY; bottomSection=minY>>4; maxY=minY+sections*16; this.sections=new Section[sections];
-        int bits=Integer.SIZE-Integer.numberOfLeadingZeros(sections*16);
-        this.heights=new BitStorage[Heightmap.values().length];
+        heightBits=Integer.SIZE-Integer.numberOfLeadingZeros(sections*16);
+        boolean selected=nativeHeights&&properties==ChunkProperties.vanilla26_4_1();
+        this.nativeHeightmaps=selected?(inherited==null?new StockHeightmaps(minY,sections):inherited):null;
+        this.heights=selected?null:new BitStorage[HEIGHTMAP_COUNT];
         Arrays.setAll(this.sections,i->new Section());
-        Arrays.setAll(this.heights,i->new BitStorage(bits,256));
+        if(heights!=null)Arrays.setAll(this.heights,i->new BitStorage(heightBits,256));
     }
 
     /** A private uniform-ground prototype has no outstanding work, users or light.
-     * Materialize independently owned palettes and heights, preserving wire order. */
+     * Materialize independently owned palettes and logical heights, preserving
+     * wire order; an explicit native height layout may share only immutable maps. */
     WorldChunk copyUniformGround(){
-        var copy=new WorldChunk(minY,sections.length,properties,initialBiome);
+        var shared=nativeHeightmaps==null?null:nativeHeightmaps.fork();
+        var copy=new WorldChunk(minY,sections.length,properties,initialBiome,shared!=null,shared);
         for(int i=0;i<sections.length;i++){
             var section=sections[i];
             copy.restoreSection(minY+(i<<4),section.blocks.copyExact(),section.biomes.copyExact());
         }
-        for(var kind:Heightmap.values())copy.setHeightWords(kind,heightWords(kind));
+        if(shared==null)for(var kind:Heightmap.values())copy.setHeightWords(kind,heightWords(kind));
         return copy;
     }
 
@@ -76,7 +93,7 @@ public final class WorldChunk {
             if(!s.blocks.sameExact(g.blocks)||!s.biomes.sameExact(g.biomes)
                     ||s.nonEmpty!=g.nonEmpty||s.fluid!=g.fluid)return false;
         }
-        for(int i=0;i<heights.length;i++)if(!heights[i].sameWords(ground.heights[i]))return false;
+        for(int i=0;i<HEIGHTMAP_COUNT;i++)if(!sameHeightWords(i,ground))return false;
         return true;
     }
 
@@ -85,7 +102,7 @@ public final class WorldChunk {
         if(flatHolderMaterialized)return false;
         if(checkedFlatGround==template)return checkedFlatMatch;
         boolean same=properties==template.properties&&minY==template.minY&&maxY==template.maxY;
-        for(Heightmap kind:LIVE)if(same&&!map(kind).sameWords(template.map(kind)))same=false;
+        for(Heightmap kind:LIVE)if(same&&!sameHeightWords(kind.ordinal(),template))same=false;
         for(int i=0;same&&i<sections.length;i++){
             if(sections[i].fluid!=0||template.sections[i].fluid!=0
                     ||sections[i].ticking!=template.sections[i].ticking
@@ -202,7 +219,10 @@ public final class WorldChunk {
         }
     }
 
-    public int height(Heightmap kind,int x,int z) { return minY+map(kind).get(column(x,z)); }
+    public int height(Heightmap kind,int x,int z) {
+        int i=kind.ordinal(),col=column(x,z);
+        return nativeHeightmaps==null?minY+heights[i].get(col):nativeHeightmaps.height(i,col);
+    }
 
     /** One bounded native MapData.update sample, before its height
      * predecessor/radius/dirty-pixel logic. Ordinary stock surfaces
@@ -311,11 +331,10 @@ public final class WorldChunk {
 
     private Optional<DryMapPixel> stockMapPixelDirect(int x,int z,int size,int area,StockFluidFacts facts){
         var tally=area==1?null:MapColorTally.begin();
-        var surface=map(Heightmap.WORLD_SURFACE);
         int waterDepth=0,chosen=0;double sampledHeight=0.0;
         int bedrock=DryMapFacts.BEDROCK;
         for(int dx=0;dx<size;dx++)for(int dz=0;dz<size;dz++){
-            int col=((z+dz)<<4)|(x+dx),y=minY+surface.get(col),state=bedrock;
+            int col=((z+dz)<<4)|(x+dx),y=minY+heightValue(Heightmap.WORLD_SURFACE.ordinal(),col),state=bedrock;
             if(y>minY){
                 state=mapBlock(col,--y);
                 while(y>minY&&SavedMapColors.stateNumber(state)==0){
@@ -391,16 +410,19 @@ public final class WorldChunk {
         for(int i=0;i<seen;i++){int color=order[i];if(counts[color]>most){most=counts[color];chosen=color;}}
         return Optional.of(new DryMapPixel(chosen,sampledHeight,size,waterDepth/area));
     }
-    public long[] heightWords(Heightmap kind) { return map(kind).words(); }
+    public long[] heightWords(Heightmap kind) {
+        int i=kind.ordinal();return nativeHeightmaps==null?heights[i].words():nativeHeightmaps.words(i);
+    }
 
     /** Loads a saved packed heightmap without rebuilding or changing its representation. */
     public void setHeightWords(Heightmap kind, long[] words) {
         int index = kind.ordinal();
-        var stored = new BitStorage(heights[index].bits(), 256, words);
+        var stored = new BitStorage(heightBits, 256, words);
         for (int height : stored.values()) {
             if (height > maxY - minY) throw new IllegalArgumentException("heightmap entry outside dimension");
         }
-        heights[index] = stored;
+        if(nativeHeightmaps==null)heights[index]=stored;
+        else nativeHeightmaps.replace(index,stored);
         checkedFlatGround=null;
     }
 
@@ -510,16 +532,16 @@ public final class WorldChunk {
         int target=y-minY+1;
         if(mask==LIVE_HEIGHT_MASK){
             // Preserve native MB, MBNL, OF, WS write order and packed padding.
-            if(target>heights[4].get(col))heights[4].set(col,target);
-            if(target>heights[5].get(col))heights[5].set(col,target);
-            if(target>heights[3].get(col))heights[3].set(col,target);
-            if(target>heights[1].get(col))heights[1].set(col,target);
+            if(target>heightValue(4,col))writeHeight(4,col,target);
+            if(target>heightValue(5,col))writeHeight(5,col,target);
+            if(target>heightValue(3,col))writeHeight(3,col,target);
+            if(target>heightValue(1,col))writeHeight(1,col,target);
         }else if(mask==0){
             int need=0;
-            if(heights[4].get(col)==target)need|=1<<4;
-            if(heights[5].get(col)==target)need|=1<<5;
-            if(heights[3].get(col)==target)need|=1<<3;
-            if(heights[1].get(col)==target)need|=1<<1;
+            if(heightValue(4,col)==target)need|=1<<4;
+            if(heightValue(5,col)==target)need|=1<<5;
+            if(heightValue(3,col)==target)need|=1<<3;
+            if(heightValue(1,col)==target)need|=1<<1;
             if(need==0)return;
             // Native's one descending scan supplies all remaining maps.
             // A whole air section is skipped; a nonempty section's exact
@@ -543,30 +565,30 @@ public final class WorldChunk {
     }
 
     private void setLiveHeightHits(int col,int height,int hits){
-        if((hits&(1<<4))!=0)heights[4].set(col,height);
-        if((hits&(1<<5))!=0)heights[5].set(col,height);
-        if((hits&(1<<3))!=0)heights[3].set(col,height);
-        if((hits&(1<<1))!=0)heights[1].set(col,height);
+        if((hits&(1<<4))!=0)writeHeight(4,col,height);
+        if((hits&(1<<5))!=0)writeHeight(5,col,height);
+        if((hits&(1<<3))!=0)writeHeight(3,col,height);
+        if((hits&(1<<1))!=0)writeHeight(1,col,height);
     }
 
     public boolean updateHeightmap(Heightmap kind,int x,int y,int z,int state) {
         checkedSectionFor(y);
         int col=column(x,z);
-        BitStorage map=map(kind);
-        int top=minY+map.get(col);
+        int i=kind.ordinal();
+        int top=minY+heightValue(i,col);
         if(y<=top-2) return false;
         if(properties.height(state,kind.mask())) {
-            if(y>=top) { map.set(col,y+1-minY); return true; }
+            if(y>=top) { writeHeight(i,col,y+1-minY); return true; }
         } else if(y==top-1) {
             for(int by=y-1;by>=minY;) {
                 Section section=sectionFor(by);
                 if(section.nonEmpty==0) { by=(by&~15)-1; continue; }
                 if(properties.height(section.blocks.get((by&15)*256+col),kind.mask())) {
-                    map.set(col,by+1-minY); return true;
+                    writeHeight(i,col,by+1-minY); return true;
                 }
                 by--;
             }
-            map.set(col,0);
+            writeHeight(i,col,0);
             return true;
         }
         return false;
@@ -574,11 +596,16 @@ public final class WorldChunk {
 
     /** Vanilla priming overwrites columns with hits; columns without matches keep their old entries. */
     public void primeHeightmaps(Set<Heightmap> kinds) {
-        if(kinds.isEmpty()) return;
+        if(kinds.isEmpty()){
+            if(nativeHeightmaps!=null)nativeHeightmaps.preparePrime(0,false);
+            return;
+        }
         int selected=0;
         for(Heightmap kind:kinds)selected|=kind.mask();
         int top=(highestSectionBase()-minY)>>4;
-        if(sectionOnlyAir(top))return; // Native priming retains old unmatched entries.
+        boolean nonempty=!sectionOnlyAir(top);
+        if(nativeHeightmaps!=null)nativeHeightmaps.preparePrime(selected,nonempty);
+        if(!nonempty)return; // Native priming retains old unmatched entries.
         Section highest=sections[top];
         // Direct native uniform section fast path. Set the 256 logical cells only;
         // fill() would also overwrite packed padding bits in saved heightmaps.
@@ -630,6 +657,7 @@ public final class WorldChunk {
         if(properties!=ChunkProperties.vanilla26_4_1()||(narrow==null?states.length:narrow.length())!=sections.length*4096)
             throw new IllegalArgumentException("expected complete stock rows");
         int selected=Heightmap.WORLD_SURFACE.mask()|Heightmap.OCEAN_FLOOR.mask()|Heightmap.MOTION_BLOCKING.mask()|Heightmap.MOTION_BLOCKING_NO_LEAVES.mask();
+        if(nativeHeightmaps!=null)nativeHeightmaps.preparePrime(selected,false);
         if((properties.heightMask(0)&selected)!=0){primeHeightmaps(Set.of(Heightmap.WORLD_SURFACE,Heightmap.OCEAN_FLOOR,Heightmap.MOTION_BLOCKING,Heightmap.MOTION_BLOCKING_NO_LEAVES));return;}
         int[] left=PRIME_PENDING.get();Arrays.fill(left,selected);int remaining=256;
         long[] active={-1L,-1L,-1L,-1L};
@@ -651,7 +679,7 @@ public final class WorldChunk {
 
     private void setPrimeHits(int column,int height,int hits){
         for(int bits=hits;bits!=0;bits&=bits-1)
-            heights[Integer.numberOfTrailingZeros(bits)].set(column,height);
+            writeHeight(Integer.numberOfTrailingZeros(bits),column,height);
     }
 
     /** True only means a block read may be needed; a set can leave a conservative stale bit. */
@@ -788,8 +816,7 @@ public final class WorldChunk {
     public SpawnTerrain spawnTerrain(){
         var heights=new short[256];var conduct=new long[sections.length];var clear=new long[sections.length];
         var mixed=new long[sections.length];var told=new long[sections.length];var words=new long[sections.length][];
-        var surface=map(Heightmap.WORLD_SURFACE);
-        for(int i=0;i<256;i++)heights[i]=(short)(minY+surface.get(i));
+        for(int i=0;i<256;i++)heights[i]=(short)(minY+heightValue(Heightmap.WORLD_SURFACE.ordinal(),i));
         for(int i=0;i<sections.length;i++){
             var section=sections[i];
             if(section.nonEmpty==0)clear[i]=~0L;
@@ -847,7 +874,19 @@ public final class WorldChunk {
         return out.finish();
     }
 
-    private BitStorage map(Heightmap kind) { return heights[kind.ordinal()]; }
+    private int heightValue(int i,int col){return nativeHeightmaps==null?heights[i].get(col):nativeHeightmaps.get(i,col);}
+    private void writeHeight(int i,int col,int value){
+        if(nativeHeightmaps==null)heights[i].set(col,value);
+        else nativeHeightmaps.set(i,col,value);
+    }
+    private boolean sameHeightWords(int i,WorldChunk other){
+        if(nativeHeightmaps==null){
+            return other.nativeHeightmaps==null?heights[i].sameWords(other.heights[i]):other.nativeHeightmaps.sameWords(i,heights[i]);
+        }
+        return other.nativeHeightmaps==null?nativeHeightmaps.sameWords(i,other.heights[i]):nativeHeightmaps.sameWords(i,other.nativeHeightmaps);
+    }
+    int nativeHeightmapSlots(){return nativeHeightmaps==null?6:nativeHeightmaps.allocatedSlots();}
+    boolean sharesNativeHeightmaps(WorldChunk other){return nativeHeightmaps!=null&&nativeHeightmaps.shares(other.nativeHeightmaps);}
     private Section checkedSectionFor(int y) {
         if(y<minY || y>=maxY) throw new IndexOutOfBoundsException("block outside chunk vertical range");
         return sectionFor(y);

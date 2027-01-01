@@ -273,6 +273,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     public void bindStockMatureSaplings(calcite.world.StockLiveTreePlan planner){
         var owner=new LiveMatureSapling(world,blocks,planner);randomBlocks.bindStockMatureSaplings(owner);blocks.bindStockTreeMeal(owner);
     }
+    public void bindStockPointedGrowth(){if(stockDripstone!=null)stockDripstone.bindPointedGrowth();}
     public void bindStockSulfurSpikes(){if(stockDripstone!=null)stockDripstone.bindSulfurSpikes();}
     public void bindStockColdIcicles(){if(stockDripstone!=null)stockDripstone.bindColdIcicles();}
     public void bindStockCompost(){blocks.bindStockCompost();}

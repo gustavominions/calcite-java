@@ -872,7 +872,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 var neighbors=storage.neighbors(position);
                 if(!created.permitted.get())return CompletableFuture.completedFuture(Optional.empty());
                 var reused=prior instanceof Decorated fresh && sameInputs(fresh.inputs,neighbors)?fresh:null;
-                var cohort=reused==null?generate.begin(position,neighbors):null;
+                var cohort=reused==null?beginFreshCohort(position,neighbors):null;
                 var room=reused!=null?reused.freshFinishRoom:
                         neighbors.isEmpty()&&generate instanceof StockWorldGeneration
                                 ?decorations.roomForFreshFinish(cohort):null;
@@ -1089,7 +1089,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 return decorations.advance(cohort,permit).thenApply(columns->columns==null?null:
                         new ResumedTerrain(center.get(),neighbors,columns,terrain.strictLegacyBorder(),terrain.zeroStructureBorder(),positiveReceipt));
             }
-            var cohort=generate.begin(at,neighbors);
+            var cohort=beginFreshCohort(at,neighbors);
             var room=stockReadyTape==null&&neighbors.isEmpty()&&generate instanceof StockWorldGeneration
                     ?decorations.roomForFreshFinish(cohort):null;
             return decorations.advance(cohort,permit,room)
@@ -1097,6 +1097,12 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         }));
         borders.put(at,new Border(demand,permit,job));
         return true;
+    }
+
+    private StockWorldGeneration.Cohort beginFreshCohort(ChunkPos at,List<ChunkNbtDocument> neighbors)throws IOException{
+        if(stockReadyTape==null&&neighbors.isEmpty()&&generate instanceof StockWorldGeneration stock)
+            return stock.beginOrdinaryFresh(at);
+        return generate.begin(at,neighbors);
     }
 
     private static BorderBody borderResult(Border border)throws IOException,ExecutionException {

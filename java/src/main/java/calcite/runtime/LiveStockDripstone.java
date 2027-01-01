@@ -17,6 +17,8 @@ final class LiveStockDripstone {
             WATER_BLOCK=R.blockTypeId("minecraft:water"),LAVA_BLOCK=R.blockTypeId("minecraft:lava");
     private LiveColdIcicle coldIcicles;
     private LiveSulfurSpike sulfurSpikes;
+    private LiveDrySpeleothemGrowth pointedGrowth;
+    void bindPointedGrowth(){pointedGrowth=new LiveDrySpeleothemGrowth(LiveDrySpeleothemGrowth.Profile.POINTED,world,fluids,kind);}
     void bindSulfurSpikes(){sulfurSpikes=new LiveSulfurSpike(world,fluids,kind);}
     void bindColdIcicles(){coldIcicles=new LiveColdIcicle(world,fluids,kind);}
     private final LivePlayWorld world;
@@ -51,6 +53,7 @@ final class LiveStockDripstone {
     boolean tick(int state,BlockPos at,RandomGenerator random){
         if(sulfurSpikes!=null&&LiveSulfurSpike.handles(state))return sulfurSpikes.tick(state,at,random);
         if(coldIcicles!=null&&LiveColdIcicle.handles(state))return coldIcicles.tick(state,at,random);
+        if(pointedGrowth!=null&&pointedGrowth.tick(state,at,random))return true;
         // Same-type downward dry chain, top rooted under ordinary stone. Native
         // growth immediately rejects this exact support before any further draw.
         if(!dryDownPointed(state)||world.state(at).orElse(-1)!=state||world.state(at.offset(0,1,0)).orElse(-1)!=STONE)return false;

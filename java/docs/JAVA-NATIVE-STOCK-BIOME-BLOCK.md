@@ -173,3 +173,60 @@ This closes the missing **cold stock reference** stage ordering and
 pre-terrain table use; it does not prove the general native
 urgent/forward/multi-worker/provider scheduler, nor alter live
 generation authority or the earlier no-default optimization decision.
+
+## ordinary stock worker binding
+
+The existing normal unaudited fresh FULL and level-34 cohort factory
+in `TicketedStockChunks` now selects
+`StockWorldGeneration.beginOrdinaryFresh` only after the real
+admitted cut has no retained neighbors. Admission is the existing
+canonical structure-free stock Overworld dimension/noise settings,
+ordinary full stock geometry and verified named multi-noise source.
+The generic factory (including recording/replay), retained/saved,
+other dimensions, fixed/written/custom sources, and a block crossing
+the stock edge keep their original path. No holder, ticket, storage,
+provider or mutable dependency admission changes.
+
+Each already issued cohort uses its own immutable aligned table
+plan and worker-confined resolver. The same exact cold single-worker
+order is retained, with known-empty STARTS and the logical Finish
+marker consumed without a CPU-stage wait. Actual Finish still runs
+through the existing normal worker after `take()`. The existing
+narrow packed stock terrain bodies/feature schedule stay selected.
+No global biome cache or cross-cohort sharing is added, and actual
+cross-worker interleaving is not claimed to be native deterministic.
+The admitted Java level-34 cut still uses its existing nine-column
+closure; this is not a claim to port the native separate center-stage
+border scheduler.
+
+Only pure mathematical halo tables are retired after their last
+possible terrain or detached decoration lookup, including the
+exterior zoom corners of the latter. The mutable terrain's own
+tables survive to the normal terminal handoff and are then
+cleared. Missing retained rows refuse, rather than resolve outside
+the already completed biome jobs.
+
+`NativeStockBiomeLiveCohortTest`: native witness's seed 0, center
+(3,1). The actual normal factory executes 344 real generation
+stages (25 BIOMES +225 terrain +94 decoration), with the 64
+known-empty STARTS and logical Finish marker excluded from timing.
+175 pure halo tables released, live table peak 289 rather than
+400, 225 terrain-owned tables before take and zero afterward.
+Existing native FULL remains 47,684 bytes exactly equal. Generic
+factory and fixed-source paths remain unchanged; outside stock
+block is refused by the mathematical preflight.
+
+`StockNativeBiomeWorkersTest`: the real existing three-thread
+ticketed worker path with two overlapping admitted cuts (3,1)
+and (4,1), plus a third independent cut withdrawn after its first
+aligned job. 688 real stages, two actual Finish jobs, exact prior
+FULL and packet bodies for both accepted cuts, two physical cold
+Anvil rows. No additional neighbor source demands, new mutable
+tickets or withdrawn publication. The existing level-34 cut
+performs 344 real stages without publication, then upgrades the
+same retained cut with one actual Finish; its FULL and packet and
+cold Anvil body remain equal. No repeat biome/terrain dispatch.
+
+This is a normal stock generation source/lifetime change, not a
+measured optimization or whole-server/multi-worker native
+scheduler parity claim.

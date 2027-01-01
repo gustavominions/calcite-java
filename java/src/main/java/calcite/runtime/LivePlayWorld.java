@@ -1276,13 +1276,14 @@ public final class LivePlayWorld {
         flush();return true;
     }
 
-    /** Dry sulfur's bounded local source and both possible native growth
+    /** Dry speleothem's bounded local source and both possible native growth
      * plans have been checked before its real level RNG is drawn. */
-    boolean canCommitStockSulfurSpike(LiveSulfurSpike.Growth plan)throws IOException{
+    boolean canCommitStockSpeleothem(LiveDrySpeleothemGrowth.Growth plan)throws IOException{
         check();
-        if(!LiveSulfurSpike.valid(plan)||!stablePassiveSupport())return false;
+        if(!LiveDrySpeleothemGrowth.valid(plan)||!stablePassiveSupport())return false;
         var root=plan.root();var at=new ChunkPos(root.x()>>4,root.z()>>4);
         var held=level.editable(at);if(held.isEmpty())return false;
+        if(plan.profile().dripstone&&level.block(root.offset(0,2,0)).orElse(-1)!=plan.source())return false;
         for(int i=0;i<plan.before().size();i++)
             if(level.block(root.offset(0,1-i,0)).orElse(-1)!=plan.before().get(i))return false;
         var projected=new java.util.HashMap<BlockPos,Integer>();
@@ -1294,12 +1295,12 @@ public final class LivePlayWorld {
         }
         return true;
     }
-    boolean commitStockSulfurSpike(LiveSulfurSpike.Growth plan)throws IOException{
-        check();flush();if(!canCommitStockSulfurSpike(plan))return false;
+    boolean commitStockSpeleothem(LiveDrySpeleothemGrowth.Growth plan)throws IOException{
+        check();flush();if(!canCommitStockSpeleothem(plan))return false;
         var lighting=level.lighting();
         for(var change:plan.changes())
             if(lighting.editBlock(position(change.pos()),change.after())!=change.before())
-                throw new IllegalStateException("sulfur spike source changed after preflight");
+                throw new IllegalStateException("dry speleothem source changed after preflight");
         var step=lighting.finishStep();boolean first=true;
         for(var change:plan.changes()){
             var edit=new LiveChunkEditor.Edit(new calcite.wire.PlayBlockActionPackets.Update(change.pos().pack(),change.after()),

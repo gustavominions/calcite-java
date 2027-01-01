@@ -158,6 +158,46 @@ final class NativeStockBiomeSchedule {
     }
     private static ChunkPos at(ChunkPos p,int x,int z){return new ChunkPos(p.x()+x,p.z()+z);}
 
+    /** Decline before scheduling if any of the aligned mathematical biome
+     * tables needed by an admitted terrain would cross the stock border. */
+    static boolean blockBounds(List<ChunkPos> terrain){
+        for(var p:terrain)for(var q:FeatureDependencyPlan.window(p,1)){
+            long x=(long)(q.x()>>2)*4,z=(long)(q.z()>>2)*4;
+            if(x< -LIMIT||z< -LIMIT||x+3>=LIMIT||z+3>=LIMIT)return false;
+        }
+        return true;
+    }
+
+    /** Table owner lifetime of the pure halo only: Native terrain reads
+     * nine source tables, and Java's existing detached DECORATE zoom
+     * may still read their exterior quart corners. Retain that whole
+     * 5x5 table cut through each such pass. The mutable terrain's own
+     * tables remain until the exact existing final handoff. */
+    static Map<Integer,List<ChunkPos>> pureHaloRelease(List<Job> schedule,List<ChunkPos> terrain){
+        var retained=Set.copyOf(terrain);
+        var last=new HashMap<ChunkPos,Integer>();
+        for(int i=0;i<schedule.size();i++){
+            var job=schedule.get(i);
+            if(job.kind==Kind.BIOMES){
+                for(int z=0;z<4;z++)for(int x=0;x<4;x++){
+                    var q=new ChunkPos((job.pos.x()<<2)+x,(job.pos.z()<<2)+z);
+                    if(last.putIfAbsent(q,i)!=null)throw new IllegalStateException("duplicate biome owner");
+                }
+            }else if(job.kind==Kind.TERRAIN||job.kind==Kind.DECORATE){
+                for(var q:FeatureDependencyPlan.window(job.pos,job.kind==Kind.TERRAIN?1:2)){
+                    if(!last.containsKey(q))throw new IllegalStateException("native job precedes its required biome owner");
+                    last.put(q,i);
+                }
+            }
+        }
+        var byStep=new HashMap<Integer,ArrayList<ChunkPos>>();
+        for(var entry:last.entrySet())if(!retained.contains(entry.getKey()))
+            byStep.computeIfAbsent(entry.getValue(),ignored->new ArrayList<>()).add(entry.getKey());
+        var result=new HashMap<Integer,List<ChunkPos>>();
+        for(var entry:byStep.entrySet())result.put(entry.getKey(),List.copyOf(entry.getValue()));
+        return Map.copyOf(result);
+    }
+
     static void fillBlock(ClimateBiomeSource.Resolver resolver,NoiseTerrain.Level level,
                           Map<ChunkPos,List<RuntimePalette>> ready,ChunkPos block){
         var rows=resolver.quartBlock4x4(block,level.minY(),level.height()).orElseThrow(

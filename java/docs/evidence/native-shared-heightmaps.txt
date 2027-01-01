@@ -1,0 +1,11 @@
+native heightmap share: sections 1, all six query/word maps
+native heightmap share: sections 2, all six query/word maps
+native heightmap share: sections 4, all six query/word maps
+native heightmap share: sections 8, all six query/word maps
+native heightmap share: sections 16, all six query/word maps
+native heightmap share: sections 24, all six query/word maps
+native heightmap share: sections 32, all six query/word maps
+native heightmap share: sections 67, all six query/word maps
+native heightmap share: sections 128, all six query/word maps
+native heightmap share: sections 254, all six query/word maps
+native shared heightmaps: 1204960 bytes, SHA-256 be718c61c283263ce90350e7406a6d75f4871e5543235b2e5008b9781a42b7e5

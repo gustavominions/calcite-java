@@ -1,0 +1,146 @@
+/// Actual Chunk.of/share/copy/own_heightmaps and six native map outputs.
+module test.native_shared_heightmaps_fixture
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import registry.builtin.{builtin_entries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import std.env.{args}
+import std.fs.{write}
+import std.hash.{sha256}
+import std.bytes.{hex}
+import world.blocks.{default_offsets,first_states}
+import world.chunk.{BlockStates,Chunk}
+
+const SECTIONS:[i32;10]=[1,2,4,8,16,24,32,67,128,254]
+fn num(out:mut List<u8>,v:i32){for shift in [24u32,16u32,8u32,0u32]{out.push(u8.wrap(u32.wrap(v)>>shift))}}
+fn wide(out:mut List<u8>,v:i64){for shift in [56u32,48u32,40u32,32u32,24u32,16u32,8u32,0u32]{out.push(u8.wrap(u64.wrap(v)>>shift))}}
+fn state(name:str)->u32{
+    let blocks=builtin_entries(5)
+    for i in 0usize..blocks.len(){if blocks[i]==name{return first_states()[i]+default_offsets()[i]}}
+    panic("no stock state {name}")
+}
+fn snapshot(out:mut List<u8>,c:Chunk){
+    for k in 0..6{
+        let heights=c.heights(k)
+        assert(heights.len()==256usize)
+        for col in 0..256{
+            let v=c.height(k,col&15,col>>4)
+            assert(v==heights[usize.wrap(col)],"native uniform/cache query differs")
+            num(mut out,v)
+        }
+        let words=c.heightmap_longs(k)
+        num(mut out,i32.wrap(words.len()))
+        for w in words{wide(mut out,w)}
+    }
+}
+fn raw(h:i32,style:i32,dirty:bool)->List<i64>{
+    var bits=0usize
+    while (1usize<<bits)<usize.wrap(h+1){bits+=1}
+    let each=64usize/bits
+    var words:List<i64>=[0i64;(256usize+each-1usize)/each]
+    for col in 0usize..256usize{
+        let i=i32.wrap(col)
+        let v=if style==0{0}else if style==1{h/2}else if style==2{(i*7+3)%(h+1)}else{3}
+        let w=col/each
+        words[w]=i64.wrap(u64.wrap(words[w])|(u64.wrap(v)<<((col-w*each)*bits)))
+    }
+    if dirty{
+        for w in 0usize..words.len(){
+            let used=(256usize-w*each).min(each)*bits
+            if used<64usize{words[w]=i64.wrap(u64.wrap(words[w])|(u64.MAX<<used))}
+        }
+    }
+    return words
+}
+fn install(c:mut Chunk,h:i32){
+    assert(c.set_heightmap(0,raw(h,0,true))==none)
+    assert(c.set_heightmap(1,raw(h,1,true))==none)
+    assert(c.set_heightmap(3,raw(h,2,true))==none)
+    assert(c.set_heightmap(5,raw(h,3,false))==none)
+}
+fn same(out:mut List<u8>,a:Chunk,b:Chunk){num(mut out,if a.same_as(b){1}else{0})}
+fn edit(out:mut List<u8>,c:mut Chunk,table:BlockStates,x:i32,y:i32,z:i32,s:u32){
+    let old=c.set_block(table,x,y,z,s)
+    num(mut out,if let was=old{i32.wrap(was)}else{-1})
+    num(mut out,i32.wrap(c.block(x,y,z)))
+    for k in 0..6{num(mut out,c.height(k,x,z))}
+}
+fn prime_flat(c:mut Chunk,table:BlockStates){
+    let bottom=c.min_y()
+    var states=List<u16>()
+    var counts=List<i32>()
+    for i in 0usize..c.section_count(){
+        counts.push(c.section(i).non_empty())
+        for dy in 0..16{for z in 0..16{for x in 0..16{
+            states.push(u16.wrap(c.block(x,bottom+i32.wrap(i)*16+dy,z)))
+        }}}
+    }
+    c.prime_finals_flat(table,states,counts)
+}
+pub fn main(){
+    assert(args().len()==2,"stock jar and output path required")
+    var log=List<Entry>();let jar=vanilla_jar(args()[0].copy())!;let regs=load_registries(vanilla_only(jar),none,mut log)!
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let biomes=regs.synced[regs.find(String("worldgen/biome"))!].copy()
+    let plains=biomes.id(Identifier{namespace:"minecraft",path:"plains"})!
+    let motion=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let ids=[state("air"),state("stone"),state("dirt"),state("oak_leaves"),state("water"),state("torch"),state("cave_air"),state("void_air"),state("glass")]
+    var out=List<u8>()
+    num(mut out,i32.wrap(ids.len()))
+    for s in ids{
+        num(mut out,i32.wrap(s));var mask=0i32
+        for k in 0..6{if table.counts_in(k,s){mask|=1<<k}}
+        num(mut out,mask)
+    }
+    num(mut out,i32.wrap(SECTIONS.len()))
+    for sections in SECTIONS{
+        let bottom=-((sections+1)/2)*16;let h=sections*16;let top=bottom+h-1
+        num(mut out,bottom);num(mut out,sections)
+        var c=Chunk.new(table,bottom,sections,u32.wrap(plains))
+        snapshot(mut out,c)
+        c.share()
+        var a=c.copy();var b=c.copy()
+        same(mut out,c,a);same(mut out,c,b)
+        install(mut a,h)
+        snapshot(mut out,a);snapshot(mut out,c);same(mut out,c,a)
+        a.share()
+        var a1=a.copy();var a2=a.copy()
+        same(mut out,a,a1);same(mut out,a,a2)
+        snapshot(mut out,a1)
+        edit(mut out,mut a2,table,0,bottom,0,ids[0])
+        edit(mut out,mut a1,table,15,top,15,ids[1])
+        edit(mut out,mut a1,table,15,top-1,15,ids[3])
+        edit(mut out,mut a1,table,15,top-2,15,ids[4])
+        edit(mut out,mut a1,table,15,top,15,ids[2])
+        edit(mut out,mut a1,table,15,top,15,ids[0])
+        edit(mut out,mut a1,table,0,bottom,0,ids[1])
+        edit(mut out,mut a1,table,0,bottom+1,0,ids[5])
+        edit(mut out,mut a1,table,15,top,15,ids[6])
+        snapshot(mut out,a1);snapshot(mut out,a);snapshot(mut out,a2)
+        same(mut out,a,a1);same(mut out,a,a2)
+        a2.prime_heightmaps(table,[0,2,4])
+        snapshot(mut out,a2)
+        edit(mut out,mut a2,table,0,bottom,0,ids[1])
+        edit(mut out,mut a2,table,15,top,15,ids[3])
+        edit(mut out,mut a2,table,8,bottom+2,8,ids[4])
+        edit(mut out,mut a2,table,14,top-1,15,ids[8])
+        a2.prime_heightmaps(table,[0,1,2,3,4,5])
+        snapshot(mut out,a2);snapshot(mut out,a)
+        a2.share()
+        let frozen=a2.copy()
+        prime_flat(mut a2,table)
+        snapshot(mut out,a2);snapshot(mut out,frozen)
+        same(mut out,a2,frozen)
+        assert(b.set_heightmap(2,raw(h,0,false))==none)
+        same(mut out,c,b);snapshot(mut out,b)
+        assert(b.set_heightmap(2,raw(h,0,true))==none)
+        same(mut out,c,b);snapshot(mut out,b);snapshot(mut out,c)
+        println("native heightmap share: sections {sections}, all six query/word maps")
+    }
+    let len=out.len();let hash=hex(sha256(out.copy()))
+    write(args()[1].copy(),out)!
+    println("native shared heightmaps: {len} bytes, SHA-256 {hash}")
+}
