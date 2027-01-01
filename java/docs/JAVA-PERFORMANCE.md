@@ -466,3 +466,56 @@ for `sampledThread=main`, count inclusive frame/caller pairs once per
 stack, separate native samples and use allocation `weight` and the
 cumulative thread counters for their respective observations. Keep
 profiling separate from uninstrumented timing comparisons.
+
+### Combined default writer and material-column comparison (2027-01-01)
+
+Current java-port `a404b10bc16e56012983799f4bf2c6c68f9c9874` now enables
+the guarded raw run-pair writer and stock material-column sky prefix by
+default. Compact early density and shallow-min references both remain
+off. The same published [pinned replay driver](evidence/raw-terrain-pinned.py)
+ran, unchanged, against perf-hot-paths
+`87ae848d0017d90c000c54e49215c930f1593f9b` and native
+`0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0` / Calx `ff3db0fa`.
+No profiler or injected comparison flags. CPU8 on AMD EPYC 9V74, Debian
+OpenJDK 21.0.13.1+2, `-Xms512m -Xmx512m`; 150 warm/60 measured per
+fork, three fresh forks each, A/J/C/J/C/A/C/A/J.
+
+| revision | pooled p50 | pooled p95 | median process CPU / sweep |
+|---|---:|---:|---:|
+| Calx | 10.505 ms | 11.284 ms | 10.667 ms |
+| perf-hot-paths | 18.699 ms | 32.586 ms | 20.833 ms |
+| java-port | 22.041 ms | 41.806 ms | 25.667 ms |
+
+Per-fork p50/p95/mean process CPU (ms):
+
+| revision | fork 1 | fork 2 | fork 3 |
+|---|---:|---:|---:|
+| Calx | 10.544/11.526/10.833 | 10.514/11.501/10.667 | 10.440/10.829/10.333 |
+| perf-hot-paths | 18.842/31.066/20.833 | 18.773/31.116/20.833 | 18.268/35.514/21.167 |
+| java-port | 21.828/32.709/23.500 | 22.961/44.667/26.833 | 22.090/41.719/25.667 |
+
+The current correctness lane is 2.098x native (11.536 ms behind) and
+3.342 ms behind perf; perf is 1.780x native (8.194 ms behind). The earlier
+`a6bbefc` run measured 26.572/19.510/10.943 ms for correctness/perf/native,
+with a 7.062 ms correctness-to-perf gap; this run's observed gap is
+narrower, but the baselines were sampled in separate sessions, so those
+figures are context only, not a controlled source-change speedup.
+
+All 3,816 protocol frames and six separate preflight frames have exact
+full native metadata and binary blobs. Each sweep executes six fills
+and sixteen columns across the two pinned terrain cases (747 framed
+input bytes SHA-256
+`cb4ce3c101468928fb50fb31ab488b2bc897f0b044f99f26e9d863bfdb758321`,
+56,976 output blob bytes SHA-256
+`746e934a740881f5a2b3a75c57cfcb940b33595bc42f725e207cd0885634b78e`).
+Source and classpath fingerprints were rechecked unchanged.
+The [full report](evidence/raw-terrain-a404b10.json) retains every timed
+sweep (540 total), per-fork startup, CPU and RSS, exact source/asset
+and binary hashes. It redacts only local commands' paths and hostname.
+To reproduce the source-equivalent comparison, use the prior replay
+command with `--candidate-revision a404b10bc16e56012983799f4bf2c6c68f9c9874`
+and the corresponding independent Java checkout. The measured current
+classpath had nine compiled overlays followed by its source resources;
+a clean equivalent build need not have the same root-indexed hash.
+The result covers only pre-surface `TerrainOracle` and adapter round
+trips, not whole stock generation, live TPS, or server speed parity.
