@@ -51,6 +51,21 @@ public final class StockGroundFollowOwnerTest {
         if(trace){System.out.println(observed);return;}
         var s=observed.split(" ",3);eq(observed,expected.get(s[0]+"/"+s[1]),"actual native follow "+s[0]+"/"+s[1]);
     }
+    /** Query every numbered path (even a returned-but-never-taken one),
+     * the current identity's full node count and two impossible numbers. */
+    private static String history(int mode,int turn,StockGroundFollow.View v){
+        var out=new StringBuilder().append(mode).append(' ').append(turn);
+        for(long id=0;id<v.made()+2;id++){
+            var life=v.lifetime();var pair=life.aboutPath(id);var count=life.nodesOf(id);
+            out.append(' ').append(id).append(':').append(count==null?"-":count).append(':');
+            if(pair==null)out.append('-');
+            else out.append(cell(pair.previous())).append('>').append(cell(pair.next()));
+        }
+        return out.toString();
+    }
+    private static void compareHistory(int mode,int turn,StockGroundFollow.View v,Map<String,String> expected,boolean trace){
+        if(!trace)eq(history(mode,turn,v),expected.get(mode+"/"+turn),"native retained path history "+mode+"/"+turn);
+    }
     private static Vec3 target(int mode,int t,Vec3 feet){
         if(mode==1)return new Vec3(14.5,64,8.5);
         if(t<=18)return new Vec3(14.5,64,8.5);
@@ -59,12 +74,13 @@ public final class StockGroundFollowOwnerTest {
         return new Vec3(Math.max(3.5,feet.x()-5),64,Math.min(13.5,feet.z()+1.5));
     }
     private static int actual(TicketedStockLevel level,LiveItemPhysics physics,Path root,int mode,
-                              Map<String,String> expected,boolean trace)throws Exception{
+                              Map<String,String> expected,Map<String,String> histories,boolean trace)throws Exception{
         var disk=new ItemEntityAnvil(root);disk.initializeIfAbsent(COL,List.of(body(START)),0,()->{});
         var ids=new AtomicInteger();var o=new LiveItemEntities(physics,disk,ids::incrementAndGet,UUID::randomUUID);
         o.activate(COL);
         int count=0;int turns=mode==0?62:45;
         var previous=disk.read(COL).entities();
+        StockGroundFollow.View priorView=null;String priorHistory=null;
         for(int t=1;t<=turns;t++){
             // This input is read from the *previous flushed entity Anvil*,
             // and checked against the actual resident's current projection.
@@ -81,6 +97,9 @@ public final class StockGroundFollowOwnerTest {
             var view=o.nativeGroundFollow(ID);
             if(view==null)throw new AssertionError("actual path owner retired "+mode+"/"+t+" "+p+" "+target);
             compare(input(mode,t,t,p,ground,command,target)+" "+result(view),expected,trace);
+            compareHistory(mode,t,view,histories,trace);
+            if(priorView!=null)eq(history(mode,t-1,priorView),priorHistory,"prior accepted path view is immutable across the next real turn");
+            priorView=view;priorHistory=history(mode,t,view);
             eq(o.nativeGroundEntityPath(ID),view.remaining(),"actual runtime consumed native remaining path");
             previous=new ItemEntityAnvil(root).read(COL).entities();
             eq(previous.getFirst().children().get("Pos"),vec(o.mobViews().getFirst().position()),"actual physical post-turn");
@@ -92,7 +111,7 @@ public final class StockGroundFollowOwnerTest {
         return count;
     }
     private static int stationary(TicketedStockLevel level,LiveItemPhysics physics,Path root,int mode,
-                                  Map<String,String> expected,boolean trace)throws Exception{
+                                  Map<String,String> expected,Map<String,String> histories,boolean trace)throws Exception{
         var disk=new ItemEntityAnvil(root);disk.initializeIfAbsent(COL,List.of(body(START)),0,()->{});
         var nav=new StockGroundFollow();int turns=mode==2?112:12;int count=0;
         var target=new Vec3(14.5,64,8.5);
@@ -117,6 +136,12 @@ public final class StockGroundFollowOwnerTest {
             if(wanted!=null){Double y=physics.nativeGroundFollowY(wanted,1.4F);if(y==null)throw new AssertionError("unheld native node");nav.groundedWanted(y);}
             nav.controls(physical,.2);
             compare(input(mode,t,time,physical,true,command,target)+" "+result(nav.view()),expected,trace);
+            compareHistory(mode,t,nav.view(),histories,trace);
+            if(mode==2&&t==2){
+                var held=nav.view();var candidate=nav.copy();candidate.stop();
+                eq(candidate.lifetime().aboutPath(held.id()),held.lifetime().about(),"discarded candidate captures its released cursor");
+                eq(nav.lifetime(),held.lifetime(),"discarded candidate does not publish a changed owner lifetime");
+            }
             if(mode==2&&t==102){eq(nav.view().stuck(),true,"100-tick native stuck retirement");eq(nav.view().done(),true,"path stopped");}
             if(mode==3&&t==4){eq(nav.view().done(),true,"world-time native timeout");eq(nav.view().stuck(),false,"timeout not physical stuck");}
             count++;
@@ -148,7 +173,7 @@ public final class StockGroundFollowOwnerTest {
         public void sound(BlockPos p,String id){throw new AssertionError("terrain sound");}
         public void blockChanged(BlockPos p){throw new AssertionError("terrain edit");}
     }
-    private static int run(Path root,int mode,Map<String,String> expected,boolean trace)throws Exception{
+    private static int run(Path root,int mode,Map<String,String> expected,Map<String,String> histories,boolean trace)throws Exception{
         var store=new StockAnimalStepOwnerTest.Store(root.resolve("terrain"),false,false);
         if(mode==1){
             store.load(COL);var doc=store.read(COL).orElseThrow();
@@ -166,8 +191,8 @@ public final class StockGroundFollowOwnerTest {
             var fluids=new LiveFluidWorld(play,shapes,new NoEffects(),new Random(1),1,2,false,true,true);
             physics.residentFluids(new LiveFluidCurrents(play,fluids));
             var demands=Set.copyOf(level.fullDemand());
-            int count=mode<2?actual(level,physics,root.resolve("entities"),mode,expected,trace)
-                    :stationary(level,physics,root.resolve("entities"),mode,expected,trace);
+            int count=mode<2?actual(level,physics,root.resolve("entities"),mode,expected,histories,trace)
+                    :stationary(level,physics,root.resolve("entities"),mode,expected,histories,trace);
             if(mode==0&&!trace){withdrawal(level,physics,root.resolve("withdrawal"),false);
                 withdrawal(level,physics,root.resolve("off-path-withdrawal"),true);}
             eq(Set.copyOf(level.fullDemand()),demands,"native path following acquires no ticket");
@@ -181,13 +206,20 @@ public final class StockGroundFollowOwnerTest {
                 var f=line.split(" ",3);expected.put(f[0]+"/"+f[1],line);
             }
         }
+        var histories=new LinkedHashMap<String,String>();
+        if(!trace)try(var in=Objects.requireNonNull(StockGroundFollowOwnerTest.class.getResourceAsStream("stock-ground-follow-history-source.tsv"))){
+            for(String line:new String(in.readAllBytes(),java.nio.charset.StandardCharsets.US_ASCII).lines().toList()){
+                var fields=line.split(" ",3);histories.put(fields[0]+"/"+fields[1],line);
+            }
+        }
         int count=0;
         for(int mode=0;mode<=3;mode++){
             if(args.length>1&&mode!=Integer.parseInt(args[1]))continue;
             var root=Files.createTempDirectory("stock-ground-follow");
-            try{count+=run(root,mode,expected,trace);}
+            try{count+=run(root,mode,expected,histories,trace);}
             finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
         }
-        if(!trace){eq(count,expected.size(),"native follow rows");System.out.println("stock ground follow: "+count+" native physical observations");}
+        if(!trace){eq(count,expected.size(),"native follow rows");eq(count,histories.size(),"native history rows");
+            System.out.println("stock ground follow: "+count+" native physical observations and exact bounded path histories");}
     }
 }

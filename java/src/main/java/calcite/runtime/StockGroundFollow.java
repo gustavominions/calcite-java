@@ -28,19 +28,57 @@ final class StockGroundFollow {
     private float waypoint=.5F,moveSpeed;
     private boolean stuck,delayed;
     private Vec3 wanted;
+    // Native Navigation.put_path retains only the last four released path
+    // cursors, never their entire paths or any terrain holder. Candidate
+    // copies share this immutable prefix until they release a path.
+    private List<Released> released=List.of();
+    record PathNodes(BlockPos previous,BlockPos next){}
+    private record Released(long id,PathNodes about){}
+    record Lifetime(Long id,int nodes,PathNodes about,List<Released> released){
+        Lifetime{released=List.copyOf(released);}
+        Integer nodesOf(long requested){return id!=null&&id==requested?nodes:null;}
+        PathNodes aboutPath(long requested){
+            if(id!=null&&id==requested)return about;
+            for(int i=released.size()-1;i>=0;i--){
+                var row=released.get(i);if(row.id==requested)return row.about;
+            }
+            return null;
+        }
+    }
 
     StockGroundFollow copy(){
         var n=new StockGroundFollow();
         n.path=path;n.target=target;n.timeoutNode=timeoutNode;n.next=next;n.ticks=ticks;n.lastStuck=lastStuck;
         n.lastAt=lastAt;n.made=made;n.pathId=pathId;n.timeoutTimer=timeoutTimer;n.lastTimeoutCheck=lastTimeoutCheck;
-        n.delayed=delayed;n.lastRecompute=lastRecompute;n.timeoutLimit=timeoutLimit;n.modifier=modifier;n.waypoint=waypoint;n.moveSpeed=moveSpeed;n.stuck=stuck;n.wanted=wanted;
+        n.delayed=delayed;n.lastRecompute=lastRecompute;n.timeoutLimit=timeoutLimit;n.modifier=modifier;n.waypoint=waypoint;n.moveSpeed=moveSpeed;n.stuck=stuck;n.wanted=wanted;n.released=released;
         return n;
     }
     record View(int next,int countdown,boolean stuck,boolean done,long made,Long id,BlockPos target,
-                float waypoint,float speed,Vec3 wanted,List<BlockPos> remaining){}
+                float waypoint,float speed,Vec3 wanted,List<BlockPos> remaining,Lifetime lifetime){}
     View view(){
         return new View(next,Math.max(0,100-(ticks-lastStuck)),stuck,done(),made,path==null?null:pathId,target,
-                waypoint,moveSpeed,wanted,remaining());
+                waypoint,moveSpeed,wanted,remaining(),lifetime());
+    }
+    Lifetime lifetime(){
+        return new Lifetime(path==null?null:pathId,path==null?0:path.nodes().size(),nodesAbout(),released);
+    }
+    /** Native nodes_at: neither before the first advance nor after the
+     * last node has a previous/next pair. */
+    private PathNodes nodesAbout(){
+        if(path==null||next==0||next>=path.nodes().size())return null;
+        return new PathNodes(path.nodes().get(next-1).pos(),path.nodes().get(next).pos());
+    }
+    /** Exactly the source's put_path, including a released unstarted or
+     * completed path whose cursor pair is absent. Numbering and the
+     * watchdog are independent of this operation. */
+    private void putPath(MobPathSearch.Path replacement,long replacementId){
+        if(path!=null){
+            var rows=new java.util.ArrayList<Released>(4);
+            rows.addAll(released.subList(Math.max(0,released.size()-3),released.size()));
+            rows.add(new Released(pathId,nodesAbout()));
+            released=List.copyOf(rows);
+        }
+        path=replacement;pathId=replacementId;next=0;
     }
     List<BlockPos> remaining(){return path==null?List.of():path.nodes().subList(next,path.nodes().size()).stream()
             .map(MobPathSearch.Node::pos).toList();}
@@ -81,19 +119,19 @@ final class StockGroundFollow {
      * move_along this does not change the speed or stuck-check anchor. */
     void recomputed(MobPathSearch.Path found,long time){
         Objects.requireNonNull(found);target=found.target();
-        path=found;pathId=++made;next=0;resetTimeout();
+        putPath(found,++made);resetTimeout();
         lastRecompute=time;delayed=false;
     }
     boolean done(){return path==null||next>=path.nodes().size();}
     boolean needsSearch(BlockPos goal){return done()||!Objects.equals(target,goal);}
-    void stop(){path=null;next=0;wanted=null;}
+    void stop(){putPath(null,0);wanted=null;}
     /** Called only on a valid actual grounded native createPath request.
      * Matching unfinished target reuses the path without resetting clocks. */
     void request(MobPathSearch.Path found,Vec3 feet,double speed){
         if(found!=null){
             target=found.target();long id=++made;resetTimeout();
             if(!sameNodes(path,found)){
-                path=found;pathId=id;next=0;lastStuck=ticks;lastAt=temp(feet);
+                putPath(found,id);lastStuck=ticks;lastAt=temp(feet);
             }
         }
         if(!done())modifier=speed;

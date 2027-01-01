@@ -192,7 +192,11 @@ public final class StockFarmCohortOwnerTest {
                 long general=chunk.blockVersion(),farm=chunk.stockFarmPathVersion();
                 eq(level.block(cell).orElseThrow(),before,note+" actual old material");
                 var beforePaths=new ArrayList<String>();var pendingBefore=level.pendingResidentReadRows();
-                if(repath)for(int j=0;j<count;j++)beforePaths.add(state(o,species.get(j),uuid(j)).nav().snapshotForTest());
+                var beforeLifetimes=new ArrayList<StockGroundFollow.Lifetime>();
+                if(repath)for(int j=0;j<count;j++){
+                    var nav=state(o,species.get(j),uuid(j)).nav();
+                    beforePaths.add(nav.snapshotForTest());beforeLifetimes.add(nav.lifetime());
+                }
                 if(repath)eq(editor.directStockReplace(cell,before,after,null,true),true,note+" actual strict command edit");
                 else eq(editor.replace(cell,after,2).isPresent(),true,note+" actual owned material edit");
                 editor.flush();
@@ -205,6 +209,13 @@ public final class StockFarmCohortOwnerTest {
                         eq(got,edit[13+j],note+" actual synchronous native navigation state "+j);
                         if(!got.substring(0,got.indexOf(',')).equals(prior.substring(0,prior.indexOf(',')))){
                             stats.immediateRepaths++;
+                            // The actual direct edit replaced a live path at
+                            // this precise native-observed cursor. Its old
+                            // brain PATH identity retains only these two nodes.
+                            var oldLife=beforeLifetimes.get(j);var nextLife=state.nav().lifetime();
+                            if(oldLife.id()==null||Objects.equals(oldLife.id(),nextLife.id()))throw new AssertionError(note+" recompute retained old path id");
+                            eq(nextLife.aboutPath(oldLife.id()),oldLife.about(),note+" immediate released path cursor");
+                            eq(nextLife.nodesOf(oldLife.id()),null,note+" immediate released identity has no full path");
                             if(!got.substring(got.indexOf("nodes=")).equals(prior.substring(prior.indexOf("nodes="))))stats.detours++;
                         }
                         if(!prior.contains("delayed=true")&&state.nav().waiting())stats.delayedQueued++;
@@ -217,9 +228,11 @@ public final class StockFarmCohortOwnerTest {
                 stats.edits++;stats.pathHits+=hits;
             }
             boolean[] waitingBefore=new boolean[count];long[] lastBefore=new long[count];
+            var beforeTurnLife=new StockGroundFollow.Lifetime[count];
             if(repath)for(int j=0;j<count;j++){
                 var prior=state(o,species.get(j),uuid(j));if(prior==null)continue;
                 var nav=prior.nav();waitingBefore[j]=nav.waiting();lastBefore[j]=nav.lastRecompute();
+                beforeTurnLife[j]=nav.lifetime();
             }
             var expectedParentTargets=new ArrayList<Vec3>();
             if(activeKin){
@@ -352,7 +365,14 @@ public final class StockFarmCohortOwnerTest {
                     }
                     if(repath){
                         eq(lower.nav().snapshotForTest(),n[47+remain*3],note+" native delayed/recompute lifetime");
-                        if(waitingBefore[j]&&!lower.nav().waiting()&&lower.nav().lastRecompute()>lastBefore[j])stats.delayedRetries++;
+                        if(waitingBefore[j]&&!lower.nav().waiting()&&lower.nav().lastRecompute()>lastBefore[j]){
+                            stats.delayedRetries++;
+                            var oldLife=beforeTurnLife[j];var currentLife=nav.lifetime();
+                            if(oldLife.id()!=null){
+                                eq(currentLife.aboutPath(oldLife.id()),oldLife.about(),note+" delayed released path cursor");
+                                eq(currentLife.nodesOf(oldLife.id()),null,note+" delayed released identity has no full path");
+                            }
+                        }
                     }
                 }
                 var look=lower.look();eq(look!=null,Boolean.parseBoolean(n[35]),note+" native LookAround");

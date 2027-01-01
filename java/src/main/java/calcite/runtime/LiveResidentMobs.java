@@ -1783,7 +1783,10 @@ final class LiveResidentMobs {
         ArrayList<Mob> visibilityChanged=null;
         int darkening=Integer.MIN_VALUE; // level place.darken is one value for this world turn
         Boolean burns=null;
-        for(var m:turns.snapshot(mobs,relisted,Mob::column,body->ResidentTurns.section(body.pos.y()))){
+        // A living phase can follow item merges and natural admissions:
+        // capture its actual roster here, never at the earlier item phase.
+        var residentTurn=turns.snapshot(mobs,relisted,Mob::column,body->ResidentTurns.section(body.pos.y()));
+        for(var m:byId.phaseTurns(residentTurn)){
             m.growthParticles=List.of();
             m.eggSound=null;
             m.stockChickenGiftAt=null;

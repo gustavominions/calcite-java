@@ -4685,7 +4685,7 @@ public final class LiveItemEntities {
                 else smallFireballs.tick(body.fireball());
             }
             if(rockets!=null)rockets.finish();
-        }else for(var i:turn)tickItemBody(i,active,gameTime);
+        }else for(var i:items.phaseTurns(turn))tickItemBody(i,active,gameTime);
         for (var i : List.copyOf(items.values())) if (i.data.removed()) {
             dirty.add(i.column()); remove(i,gameTime);
         }

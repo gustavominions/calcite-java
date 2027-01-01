@@ -1,5 +1,7 @@
 module test.stock_ground_follow_fixture
 
+import std.env.{args}
+
 import random.legacy.{LegacyRandom}
 import registry.builtin.{builtin_entries}
 import registry.registry.{Registry, Tag}
@@ -308,6 +310,7 @@ fn triple(x:f64,y:f64,z:f64)->String{return "{x.to_bits()},{y.to_bits()},{z.to_b
 fn cell(at:(i32,i32,i32)?)->String{if let (x,y,z)=at{return "{x},{y},{z}"}
     return String("-")}
 pub fn main(){
+    let show_history=args().len()>0 and args()[0]=="history"
     let f=facts();let m=MovementStates.new(f);let lf=LivingFacts.new(f);let stone=default_of(f,"minecraft:stone")
     var mode=-1
     var nav=Navigation.new(16.0);nav.can_float=true
@@ -340,6 +343,19 @@ pub fn main(){
             }
         }
         if remaining.is_empty(){remaining=String("-")}
+        if show_history{
+            var out="{row.mode} {row.turn}"
+            for requested in 0i64..nav.paths_made()+2{
+                let nodes=if let n=nav.nodes_of(requested){"{n}"}else{String("-")}
+                var about=String("-")
+                if let (a,b)=nav.about_path(requested){
+                    let previous=cell(some(a));let next=cell(some(b));about="{previous}>{next}"
+                }
+                out.push_str(" {requested}:{nodes}:{about}")
+            }
+            println(out)
+        }else{
         println("{row.mode} {row.turn} {row.time} {triple(x,y,z)} {row.ground} {row.command} {triple(tx,ty,tz)} {nav.next} {nav.stuck_countdown()} {nav.stuck} {nav.is_done()} {nav.paths_made()} {id} {cell(nav.target_block())} {nav.max_distance_to_waypoint().to_bits()} {speed.to_bits()} {wanted} {remaining}")
+        }
     }
 }

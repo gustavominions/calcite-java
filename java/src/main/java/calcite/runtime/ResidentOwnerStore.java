@@ -29,6 +29,20 @@ final class ResidentOwnerStore<K,V> {
     private final Function<V,ChunkPos> position;
     private final Predicate<V> root;
     private RegionLayout.Snapshot layout;
+    private List<V> plannedSource;
+    private ResidentOwnerTurns<V> plannedTurns;
+    private void invalidatePlan(){plannedSource=null;plannedTurns=null;}
+    /** The turn list, not dense bucket order, determines every owner's next
+     * scheduled body. Re-use stationary plans until this actual placement
+     * changes or ResidentTurns publishes a new order/relisting capture. */
+    Iterable<V> phaseTurns(List<V> captured){
+        if(plain!=null||stores.size()<2||captured.size()<2)return captured;
+        if(plannedSource!=captured){
+            plannedTurns=new ResidentOwnerTurns<>(captured,v->owner(key.apply(v)));
+            plannedSource=captured;
+        }
+        return plannedTurns.queues()<2?captured:plannedTurns;
+    }
     private int dimension;
 
     ResidentOwnerStore(Function<V,K> key,Function<V,ChunkPos> position,Predicate<V> root){
@@ -74,7 +88,7 @@ final class ResidentOwnerStore<K,V> {
     }
     private void append(Slot<V> s,V v,long owner){
         var b=stores.computeIfAbsent(owner,Bucket::new);
-        s.bucket=b;s.at=b.bodies.size();b.bodies.add(v);
+        s.bucket=b;s.at=b.bodies.size();b.bodies.add(v);invalidatePlan();
     }
     private void take(Slot<V> s){
         var b=s.bucket;int last=b.bodies.size()-1;
@@ -83,12 +97,13 @@ final class ResidentOwnerStore<K,V> {
             b.bodies.set(s.at,tail);keys.get(key.apply(tail)).at=s.at;
         }
         if(b.bodies.isEmpty())stores.remove(b.owner);
+        invalidatePlan();
     }
     V put(K k,V v){
         if(plain!=null)return plain.put(k,v);
         var s=keys.get(k);
         if(s==null){s=new Slot<>();keys.put(k,s);append(s,v,home(v));return null;}
-        var old=s.body();s.bucket.bodies.set(s.at,v);
+        var old=s.body();s.bucket.bodies.set(s.at,v);invalidatePlan();
         // Replacing a saved projection does not change the established turn/home.
         moved(k);return old;
     }
