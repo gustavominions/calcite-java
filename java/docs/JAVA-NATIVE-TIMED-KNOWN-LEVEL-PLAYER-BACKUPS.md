@@ -128,3 +128,101 @@ multi-target batch shape. Native time/size-only
 level identity, unknown strictly newer backups,
 arbitrary malformed/mixed/provider histories and
 native consume-old-name behavior remain partial.
+
+## mixed present and absent source names (CAL-3121 / CAL-2953)
+
+This follow-up supersedes the original all-primary-absent limitation
+only for this existing clean level-only + known UUID family. Native
+`world_file` in `storage/rescue.calx` selects the current primary for
+each individual Level/Player key when present; it consults its
+`_old` only if that primary is absent. The strict file-mtime cutoff
+then chooses whether the journal body goes back. CAL-2953's actual
+`recover_with` also calls `write_again` for a retained **present**
+primary; its readable bytes might have survived a failed sync in
+cache alone. A retained absent primary has no such write.
+
+The ordinary one-saver level+UUID source may now have both original
+name shapes, still requiring at least one original missing primary,
+the exact same existing typed keys, complete frames/prior hashes and
+immutable level metadata. For an existing primary the strictly
+earlier/equal body must be the exact previous journal/header-proven
+body; a strictly later body must be the exact latest journal body.
+The earlier/equal primary must have distinct prior/latest bytes to
+make its interrupted publication unambiguous. An unselected backup
+does not authorize a write. All-absent legacy sidecars and the pure
+UUID-only family remain unchanged. Completely present level+UUID,
+unknown primaries, time-only identity, additional keys/families,
+multi-saver/provider histories and general recovery remain fenced.
+
+The existing checksummed mixed sidecar now has one canonical
+`primary:seconds:nanos:sha256` row for each originally present
+primary; absent rows retain the exact old backup time/body digest
+format. The original source mode is never inferred from a resumed
+primary's current presence. A present original before-image is
+archived at its original primary name. An absent primary's observed
+backup is still archived under its previous name only. A matching
+already-published current primary may be reissued only with the
+required original exact before-image. Source raw, exact initial
+time, existing physical identity while active, mark, all pending
+and finished siblings and the archive are checked across callbacks.
+A distinct old primary is staged/replaced in existing source order;
+the absent-primary branch retains no-replace publication. Native
+CAL-2953's retained present primary gets a fresh forced staged write
+and directory sync under the existing exclusive startup owner, even
+when its exact intended bytes are already readable. Java deliberately
+preserves its captured modification instant on the forced stage so
+the stricter persisted selection remains exact across another crash,
+where native's reissue gets a newer mtime. Both use new physical
+publication; its exact old bytes, access mode, and every backup
+are preserved. Existing primary write/reissue requires a real
+writable open (no replacing a protected file via writable parent).
+An ordinary POSIX access mode is carried through that replacement.
+No backup write, permission grant, inferred replacement, destructive
+rollback or new access authority is introduced. Private copies
+preserve selected source instants; unselected backup contents remain
+exact and source backup timestamps/inodes are never changed.
+
+Actual JDK21/Linux test uses the same stock clock metadata saver
+and two real UUID checkpoint callbacks, 6 source frames. Four
+arrangements cross both level and UUID current/backup precedence,
+including an unselected backup with the opposite time/body. Every
+arrangement passes private-copy and exclusive cold reopen, exact
+current bodies, actual level/player readers, unchanged unrelated
+data/clocks/terrain/player files, original in-place backups
+raw/time/inode, correct source before-image and native missing
+primary retention. Present retained primaries get a distinct forced
+new inode and identical raw/precise time; an absent-retained level
+is still copied by the existing actual cold loader only.
+Seven killed JVMs cover marked, level-first, first UUID replacement,
+all publications and moved journal, with both missing and present
+level forms. Ten additional refusals cover foreign/ambiguous raw,
+wrong strict time choice, all-present history, source-name/time
+drift after marking, replaced/missing before-image, wrong already
+published primary and cross-row callback drift. Two actual POSIX
+readable-but-not-writable primaries (earlier and retained) refuse
+publication/retirement with exact already accepted sibling intact,
+then replay correctly after permissions are restored. Earlier
+all-missing cases (7 halted, 22 controls) and 9 existing recovery
+suites remain green.
+
+Independent native source comparator
+`java/tools/reference/rescue_mixed_level_primary_backup.calx` (Calx
+0a957126/verified ff3db0fa) takes those actual six encoded Java
+saver source bodies, uses real `Journal.open/add/close`, and runs
+actual `recover` for all four mixed arrangements plus two genuine
+protected-primary write failures and resumed recovery: 18 per-key
+dispositions, 12 replacements and 6 retained. Native independently
+emitted the 2,011-byte journal SHA-256
+`59af1c45a530755a8c874c1b1559c34f589bc553380873b6201484926bf8130b`.
+The independent native journal itself was then replayed through
+the actual Java private/cold owner across all four cases, one
+halted post-UUID replacement JVM and both real protected-primary
+failures/restarts. All six native frames match the supplied exact
+stock saver bodies. Evidence: `evidence/native-mixed-level-primary-backup.tsv`
+(SHA-256 `f7872a0e45e5832adc5fd3ff7f56515a949f813e3b524ef309737c820ce82439`).
+To reproduce, run the test with `--mixed-export <new-path>`, run
+the native comparator with that path, then run the test with
+`--mixed-native <same-path>` in the same compiled Java context.
+This is a concrete ordinary local mixed metadata owner and a
+failed-sync reissue, not arbitrary native rollback or full
+#1751/#1795/official-client/server parity.

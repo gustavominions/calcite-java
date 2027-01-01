@@ -71,6 +71,24 @@ final class LiveDecorationJobs {
         freshWaiting.addLast(new PendingClaim(at,permit,ready));
         return ready;
     }
+    /** D243: an existing holder's unissued dependency can be discarded
+     * immediately. A reservation already granted (or a running job) is
+     * not in this queue and must return through the ordinary worker fence. */
+    void withdrawUnstarted(AtomicBoolean permit){
+        permit.set(false);
+        if(cpuRoom==null)return;
+        PendingClaim withdrawn=null;
+        synchronized(this){
+            for(var it=freshWaiting.iterator();it.hasNext();){
+                var next=it.next();
+                if(next.permit==permit){it.remove();withdrawn=next;break;}
+            }
+        }
+        // Only an unissued pass can finish on the owner thread. Its
+        // revoked permit also prevents publication by the continuation.
+        if(withdrawn!=null)withdrawn.ready.complete(false);
+    }
+
     private void release(ChunkPos at){
         CompletableFuture<Void> returned;
         ArrayList<Grant> grants=null;

@@ -2704,8 +2704,9 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             beforeEviction(position,current);
         }
         cancelHaloRead(current);
-        current.permitted.set(false);
-        // The old result is no longer admissible, but its worker may still be finishing the slot.
+        decorations.withdrawUnstarted(current.permitted);
+        // A queued fresh pass with no dispatched CPU work has returned.
+        // Granted/running work must still finish before replacement.
         if(work.remove(position,current)&&!observedDone(current.job))withdrawing.put(position,current.job);
     }
     private void check(){

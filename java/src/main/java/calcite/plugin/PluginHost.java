@@ -62,6 +62,10 @@ public final class PluginHost implements AutoCloseable {
     private final int faultLimit;
     private final calcite.config.LocalStorageBudgetSettings storageBudgets;
     private final Map<String, Loaded> plugins = new LinkedHashMap<>();
+    // Native Store is host-owned, not an incarnation's callback state. Keep
+    // only accepted dirty saved bytes on a failed ordinary local retirement.
+    // One store per trusted ID; neither loader nor session can be retained.
+    private final Map<String,PluginDataStore> retiredData=new LinkedHashMap<>();
     private long trustedLifecycleRevision;
     synchronized long trustedLifecycleRevision(){requireOpen();return trustedLifecycleRevision;}
     private void changedTrustedLifecycle(){
@@ -286,6 +290,9 @@ public final class PluginHost implements AutoCloseable {
         if (!d.requires.stream().allMatch(this::isEnabled))
             throw new IOException("Missing or disabled hard dependency for " + d.id);
         if(dataOwner!=null)dataOwner.requireCurrent();
+        // A retired dirty local owner must finish its exact physical write
+        // before another instance can open the same saved-image name.
+        retryRetiredData(d.id);
         Path dir = dataRoot.resolve(d.id);
         PluginDataStore data=new PluginDataStore(dir,Files.exists(dir,LinkOption.NOFOLLOW_LINKS),dataOwner);
         if(predecessor!=null)data.carryReloadSessions(predecessor);
@@ -765,8 +772,27 @@ public final class PluginHost implements AutoCloseable {
 
     public synchronized void flush() throws IOException {
         requireOpen();
+        try{flushDataOwners();}
+        finally{retiredData.entrySet().removeIf(row->!row.getValue().dirty());}
+    }
+
+    private void retryRetiredData(String id)throws IOException{
+        var pending=retiredData.get(id);
+        if(pending==null)return;
+        pending.flush();
+        if(pending.dirty())throw new IOException("plugin retired data still pending: "+id);
+        retiredData.remove(id,pending);
+    }
+
+    private void flushDataOwners()throws IOException{
         var dirty=new ArrayList<PluginDataStore>();
         boolean privateOwners=dataOwner!=null;
+        // Earlier accepted retirement data is written before active owners
+        // in the serial path; all owners still get an independent receipt.
+        for(var entry:retiredData.entrySet())if(entry.getValue().dirty()){
+            dirty.add(entry.getValue());
+            if(!trusted.contains(entry.getKey()))privateOwners=false;
+        }
         for(Loaded p:plugins.values())if(p.data.dirty()){
             dirty.add(p.data);
             if(!trusted.contains(p.descriptor.id))privateOwners=false;
@@ -923,7 +949,17 @@ public final class PluginHost implements AutoCloseable {
         for (Task task : List.copyOf(tasks.values())) if (task.owner == p) dropTask(task);
         permissions.removeOwner(p.descriptor.id);
         try { p.data.flush(); }
-        catch (IOException e) { first = add(first, e); }
+        catch (IOException e) {
+            first=add(first,e);
+            if(p.data.dirty()){
+                // An IO refusal doesn't revoke accepted saved writes. The
+                // retired object itself, its callbacks and transient data
+                // never participate in future retries.
+                p.data.forgetSessions();
+                if(retiredData.putIfAbsent(p.descriptor.id,p.data)!=null)
+                    first=add(first,new IOException("duplicate retired plugin data owner: "+p.descriptor.id));
+            }
+        }
         try { p.loader.close(); }
         catch (IOException e) { first = add(first, e); }
         return first;
@@ -943,6 +979,7 @@ public final class PluginHost implements AutoCloseable {
                 try{wait();}catch(InterruptedException waiting){interrupted=true;}
             }
             if(closed){
+                if(!retiredData.isEmpty())throw new IOException("plugin saved data remains pending after shutdown");
                 if(awaited&&backupShutdownFailure!=null)
                     throw new IOException("plugin backup cleanup failed during shutdown",backupShutdownFailure);
                 return;
@@ -960,6 +997,11 @@ public final class PluginHost implements AutoCloseable {
             while(!databaseBackups.isEmpty())try{wait();}
             catch(InterruptedException waiting){interrupted=true;}
             IOException first=backupShutdownFailure;
+            // Retained earlier retirements get one terminal ordinary attempt;
+            // an active owner that fails below reports that failure instead of
+            // entering an unbounded shutdown retry loop.
+            for(String id:List.copyOf(retiredData.keySet()))try{retryRetiredData(id);}
+            catch(IOException failure){first=add(first,failure);}
             publishLifecycle();
             for (Loaded p : ordered){
                 boolean enabled=p.enabled;

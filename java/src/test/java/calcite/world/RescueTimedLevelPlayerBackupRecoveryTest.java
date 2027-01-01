@@ -287,7 +287,252 @@ public final class RescueTimedLevelPlayerBackupRecoveryTest {
         for(String key:f.rows.keySet())for(String name:List.of(key,old(key)))check(Files.exists(f.world.resolve(name))==disk.containsKey(f.world.resolve(name)),"refusal created or deleted physical input");
         check(Arrays.equals(journal,Files.readAllBytes(source)),"refusal changed source journal");
     }
+    /** One ordinary source can independently retain/replace a present
+     * primary or fall back to an absent primary's exact previous name. */
+    private record Mixed(Fixture f,Map<String,Row> chosen,Set<String> present){}
+    private static final List<String> MIXED=List.of("bpP","Pbp","pBb","Bpb");
+    private static final FileTime LATER=FileTime.from(Instant.ofEpochSecond(100,555_000_123));
+    private static Mixed mixed(Fixture input,String shape)throws IOException{
+        var backups=new LinkedHashMap<String,Row>();var chosen=new LinkedHashMap<String,Row>();var present=new LinkedHashSet<String>();
+        int index=0;
+        for(var item:input.rows.entrySet()){
+            String key=item.getKey();Row row=item.getValue();char state=shape.charAt(index++);
+            boolean primary=state=='p'||state=='P',retained=Character.isUpperCase(state);
+            // Opposite backup in the primary branch verifies native name
+            // precedence even if the unrelated backup's time is later.
+            boolean backupLater=primary?!retained:retained;
+            byte[] backupRaw=backupLater?row.latest:row.prior;
+            Path backup=input.world.resolve(old(key));Files.write(backup,backupRaw);
+            Files.setLastModifiedTime(backup,backupLater?LATER:MARK);
+            var attr=Files.readAttributes(backup,BasicFileAttributes.class);
+            var physical=new Row(row.prior,row.latest,backupRaw,attr.lastModifiedTime(),attr.fileKey(),backupLater);
+            backups.put(key,physical);
+            if(primary){
+                present.add(key);Path current=input.world.resolve(key);
+                Files.write(current,retained?row.latest:row.prior);Files.setLastModifiedTime(current,retained?LATER:MARK);
+                attr=Files.readAttributes(current,BasicFileAttributes.class);
+                chosen.put(key,new Row(row.prior,row.latest,retained?row.latest:row.prior,attr.lastModifiedTime(),attr.fileKey(),retained));
+            }else chosen.put(key,physical);
+        }
+        var f=new Fixture(input.world,input.logs,input.log,input.mark,input.journal,input.baseLevel,backups,input.unrelated);
+        return new Mixed(f,chosen,Set.copyOf(present));
+    }
+    private static String sourceProof(Mixed m,String key){
+        var r=m.chosen.get(key);var time=r.time.toInstant();
+        return m.present.contains(key)?"primary:"+time.getEpochSecond()+":"+time.getNano()+":"+SavedWorldWritePlan.digest(r.old):
+                RescueJournalPlan.retainedObservationDigest(r.time,r.old);
+    }
+    private static StockRescueReplay.Preview preview(Mixed m)throws IOException{
+        var p=OfflineWorldRecovery.preview(m.f.world,m.f.logs,"world");
+        var older=m.chosen.entrySet().stream().filter(r->r.getValue().retained).map(Map.Entry::getKey).toList();
+        check(p.timedBackupPlayers()&&p.older().equals(older)&&p.files()==m.chosen.size()-older.size()&&p.records()==0,
+                "mixed per-key native primary choice differs: "+p);
+        for(String key:m.chosen.keySet())check(sourceProof(m,key).equals(p.timedFiles().get(key)),"mixed physical primary/backup mode differs: "+key);
+        return p;
+    }
+    private static void verify(Mixed m,Path world,boolean inPlace,boolean started)throws IOException{
+        for(var entry:m.f.rows.entrySet()){
+            String key=entry.getKey();var backup=entry.getValue();var chosen=m.chosen.get(key);Path old=world.resolve(old(key)),current=world.resolve(key);
+            var attr=Files.readAttributes(old,BasicFileAttributes.class);
+            check(Arrays.equals(backup.old,Files.readAllBytes(old))&&
+                    (!inPlace&&m.present.contains(key)||backup.time.equals(attr.lastModifiedTime()))
+                    &&(!inPlace||Objects.equals(backup.identity,attr.fileKey())),"untouched backup differs: "+key);
+            if(chosen.retained&&!m.present.contains(key)&&(!key.equals(LEVEL)||!started))
+                check(Files.notExists(current),"native retained absent primary was published: "+key);
+            else{
+                check(Arrays.equals(chosen.latest,Files.readAllBytes(current)),"mixed final primary differs: "+key);
+                if(chosen.retained&&m.present.contains(key)){
+                    attr=Files.readAttributes(current,BasicFileAttributes.class);
+                    check(chosen.time.equals(attr.lastModifiedTime())&&(!inPlace||chosen.identity==null||!Objects.equals(chosen.identity,attr.fileKey())),"retained primary did not get an exact durable reissue: "+key);
+                }
+            }
+        }
+        if(started||Files.exists(world.resolve(LEVEL)))check(LevelDatFile.readCurrent(world).time()==12347,"mixed actual current level differs");
+        var players=PlayerSaveFiles.readOnly(world.resolve("players/data"));
+        for(int i=0;i<PLAYERS.size();i++){
+            var id=PLAYERS.get(i);var got=players.load(id).orElseThrow();
+            var expected=m.chosen.get(key(id)).retained&&!m.present.contains(key(id))?PlayerSaveFiles.From.PREVIOUS:PlayerSaveFiles.From.CURRENT;
+            check(got.from()==expected&&got.data().equals(player(id,20+i)),"mixed actual cold player reader differs");
+        }
+        for(var r:m.f.unrelated.entrySet())check(Arrays.equals(r.getValue(),Files.readAllBytes(world.resolve(r.getKey()))),"mixed unrelated physical input changed");
+    }
+    private static void verifyBefore(Mixed m,Path world)throws IOException{
+        for(var item:m.chosen.entrySet()){
+            String key=item.getKey();var selected=item.getValue();boolean primary=m.present.contains(key);
+            if(!primary)check(Files.notExists(world.resolve(key)),"mixed absent initial primary changed: "+key);
+            Path name=world.resolve(primary?key:old(key));
+            check(Arrays.equals(selected.old,Files.readAllBytes(name))&&selected.time.equals(Files.getLastModifiedTime(name)),"mixed original selected raw/time changed");
+            var backup=m.f.rows.get(key);
+            var attrs=Files.readAttributes(world.resolve(old(key)),BasicFileAttributes.class);
+            check(Arrays.equals(backup.old,Files.readAllBytes(world.resolve(old(key))))&&backup.time.equals(attrs.lastModifiedTime())&&Objects.equals(backup.identity,attrs.fileKey()),"mixed unrelated backup changed during refusal/private copy");
+        }
+    }
+    private static Path archive(Mixed m)throws IOException{
+        Path archive;try(var list=Files.list(m.f.logs)){archive=list.filter(p->p.getFileName().toString().startsWith("applied-")).findFirst().orElseThrow();}
+        var proof=Files.readString(archive.resolve("timed-past.bin"));var kept=archive.resolve("replaced");
+        check(proof.contains("backup-level-players-sha256=")&&Arrays.equals(m.f.journal,Files.readAllBytes(archive.resolve(LOG))),"mixed original journal/sidecar lost");
+        for(String key:m.chosen.keySet()){
+            boolean primary=m.present.contains(key);
+            check(proof.contains("backup-level-player="+sourceProof(m,key)+" "+key+"\n")
+                    &&Arrays.equals(m.chosen.get(key).old,Files.readAllBytes(kept.resolve(primary?key:old(key))))
+                    &&Files.notExists(kept.resolve(primary?old(key):key)),"mixed exact original before-image differs: "+key);
+        }
+        return archive;
+    }
+    private static void start(Mixed m)throws IOException{
+        try(var owner=SavedWorldStart.openWithRescueJournal(m.f.world,m.f.logs,"world",16L<<20)){}
+        verify(m,m.f.world,true,true);
+    }
+    private static void direct(Mixed m)throws Exception{
+        var p=preview(m);Path dest=m.f.world.resolveSibling("private");
+        check(OfflineWorldRecovery.recover(m.f.world,m.f.logs,dest,"world",150).files()==p.files(),"mixed physical private copy writes differ");
+        verify(m,dest,false,false);verifyBefore(m,m.f.world);
+        start(m);archive(m);
+    }
+    private static void mixedChild(Path world,Path logs,String cut)throws Exception{
+        var p=OfflineWorldRecovery.preview(world,logs,"world");byte[] journal=Files.readAllBytes(logs.resolve(LOG));
+        try(var ch=FileChannel.open(world.resolve("session.lock"),StandardOpenOption.WRITE);var held=ch.lock()){
+            var active=NativeRecoveryAttempt.mark(world,logs,"world",held,Map.of(LOG,journal));
+            if(cut.equals("marked"))Runtime.getRuntime().halt(91);
+            StockRescueReplay.applyOwnedTimedReport(world,held,"world",Map.of(LOG,journal),150,target->{
+                String name=world.relativize(target).toString().replace('\\','/');
+                if(cut.equals("after-level")&&(name.equals(key(A))||name.equals(old(key(A))))||
+                        cut.equals("after-a")&&(name.equals(key(B))||name.equals(old(key(B)))))Runtime.getRuntime().halt(91);
+                keep(world,active,target);
+            },selection(p));
+            if(cut.equals("moved"))moveJournal(logs,active);
+            Runtime.getRuntime().halt(91);
+        }
+    }
+    private static Path mixedHalt(Mixed m,String cut)throws Exception{
+        String executable=Path.of(System.getProperty("java.home"),"bin","java").toString();
+        var child=new ProcessBuilder(executable,"-ea","-Xmx350m","-XX:ActiveProcessorCount=2","-cp",System.getProperty("java.class.path"),
+                RescueTimedLevelPlayerBackupRecoveryTest.class.getName(),"--mixed-child",m.f.world.toString(),m.f.logs.toString(),cut).inheritIO().start();
+        check(child.waitFor(45,java.util.concurrent.TimeUnit.SECONDS)&&child.exitValue()==91,"actual mixed source JVM cut absent: "+cut);
+        return active(m.f);
+    }
+    private static void resume(Mixed m,String cut)throws Exception{
+        var active=mixedHalt(m,cut);byte[] marker=Files.readAllBytes(active.resolve("attempt.bin")),proof=Files.readAllBytes(active.resolve("timed-past.bin"));
+        if(cut.equals("marked"))verifyBefore(m,m.f.world);
+        if(cut.equals("after-level")||cut.equals("after-a")){
+            var level=m.chosen.get(LEVEL);check(Arrays.equals(level.latest,Files.readAllBytes(m.f.world.resolve(LEVEL))),"mixed level-first cut missing");
+            if(cut.equals("after-a"))check(Arrays.equals(m.chosen.get(key(A)).latest,Files.readAllBytes(m.f.world.resolve(key(A)))),"mixed first current replacement cut missing");
+        }
+        if(cut.equals("all")||cut.equals("moved"))verify(m,m.f.world,true,false);
+        start(m);Path archived=archive(m);
+        check(Arrays.equals(marker,Files.readAllBytes(archived.resolve("attempt.bin")))&&Arrays.equals(proof,Files.readAllBytes(archived.resolve("timed-past.bin"))),"mixed resumed primary choice changed");
+    }
+    private static final List<String> MIXED_CONTROLS=List.of("foreign-prior","later-prior","earlier-latest","all-present","source-name-changed","present-time-changed","lost-present-before-image","wrong-present-before-image","wrong-published-primary","callback-source-drift");
+    private static void mixedRefused(Mixed m,String kind)throws Exception{
+        var f=m.f;Path a=f.world.resolve(key(A));Path active=null;
+        var row=m.chosen.get(key(A));
+        switch(kind){
+            case "foreign-prior" -> {Files.write(a,m.chosen.get(key(B)).prior);Files.setLastModifiedTime(a,row.time);}
+            case "later-prior" -> Files.setLastModifiedTime(a,LATER);
+            case "earlier-latest" -> {Files.write(a,row.latest);Files.setLastModifiedTime(a,MARK);}
+            case "all-present" -> {Files.write(f.world.resolve(LEVEL),f.rows.get(LEVEL).prior);Files.setLastModifiedTime(f.world.resolve(LEVEL),MARK);}
+            case "source-name-changed","present-time-changed" -> {
+                active=begin(f);
+                if(kind.equals("source-name-changed")){Files.write(f.world.resolve(old(key(A))),row.old);Files.setLastModifiedTime(f.world.resolve(old(key(A))),row.time);Files.delete(a);}
+                else Files.setLastModifiedTime(a,FileTime.from(row.time.toInstant().plusNanos(1)));
+            }
+            case "lost-present-before-image","wrong-present-before-image","wrong-published-primary" -> {
+                active=mixedHalt(m,"moved");Path kept=active.resolve("replaced").resolve(key(A));
+                if(kind.equals("lost-present-before-image"))Files.delete(kept);
+                else if(kind.equals("wrong-present-before-image"))Files.write(kept,row.latest);
+                else Files.write(a,m.chosen.get(key(B)).latest);
+            }
+            case "callback-source-drift" -> {
+                var p=preview(m);active=begin(f);var attempt=active;
+                reject(()->apply(f,attempt,p,target->{if(target.equals(f.world.resolve(old(LEVEL))) )Files.setLastModifiedTime(a,FileTime.from(row.time.toInstant().plusNanos(1)));}));
+                check(Files.notExists(f.world.resolve(LEVEL)),"changed sibling source published level before refusal");
+            }
+            default -> throw new AssertionError(kind);
+        }
+        var images=new LinkedHashMap<Path,byte[]>();var times=new LinkedHashMap<Path,FileTime>();
+        for(String key:m.chosen.keySet())for(String name:List.of(key,old(key))){
+            Path path=f.world.resolve(name);if(Files.isRegularFile(path)){images.put(path,Files.readAllBytes(path));times.put(path,Files.getLastModifiedTime(path));}
+        }
+        Path source=active==null||Files.exists(f.log)?f.log:active.resolve(LOG);byte[] raw=Files.readAllBytes(source);
+        if(active==null)reject(()->OfflineWorldRecovery.preview(f.world,f.logs,"world"));
+        reject(()->{try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.logs,"world",16L<<20)){}});
+        for(String key:m.chosen.keySet())for(String name:List.of(key,old(key))){
+            Path path=f.world.resolve(name);
+            check(Files.exists(path)==images.containsKey(path),"refused mixed source changed name: "+path);
+            if(images.containsKey(path))check(Arrays.equals(images.get(path),Files.readAllBytes(path))&&times.get(path).equals(Files.getLastModifiedTime(path)),"refused mixed source changed raw/time: "+path);
+        }
+        check(Arrays.equals(raw,Files.readAllBytes(source)),"refused mixed source changed complete journal");
+    }
+    private static boolean physicalWriteRefusal(Mixed m,String which)throws Exception{
+        var f=m.f;Path target=f.world.resolve(which);Set<PosixFilePermission> mode;
+        try{mode=Files.getPosixFilePermissions(target);}catch(UnsupportedOperationException unsupported){return false;}
+        var prior=Files.readAttributes(target,BasicFileAttributes.class);
+        try{
+            Files.setPosixFilePermissions(target,PosixFilePermissions.fromString("r--------"));
+            if(Files.isWritable(target))return false;
+            reject(()->{try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.logs,"world",16L<<20)){}});
+            var current=Files.readAttributes(target,BasicFileAttributes.class);
+            check(Arrays.equals(m.chosen.get(which).old,Files.readAllBytes(target))&&prior.lastModifiedTime().equals(current.lastModifiedTime())
+                    &&Objects.equals(prior.fileKey(),current.fileKey()),"actual native writable-open refusal replaced a protected target");
+            check(Arrays.equals(m.chosen.get(LEVEL).latest,Files.readAllBytes(f.world.resolve(LEVEL))),"earlier level acceptance was not preserved");
+            if(which.equals(key(A)))check(Arrays.equals(m.chosen.get(key(B)).latest,Files.readAllBytes(f.world.resolve(key(B)))),"later retained primary raw changed");
+            for(String key:m.f.rows.keySet()){
+                var backup=m.f.rows.get(key);var attrs=Files.readAttributes(f.world.resolve(old(key)),BasicFileAttributes.class);
+                check(Arrays.equals(backup.old,Files.readAllBytes(f.world.resolve(old(key))))&&backup.time.equals(attrs.lastModifiedTime())&&Objects.equals(backup.identity,attrs.fileKey()),"write refusal changed backup");
+            }
+            var pending=active(f);check(Files.isRegularFile(pending.resolve("timed-past.bin"))&&Arrays.equals(f.journal,Files.readAllBytes(f.log)),"physical write refusal retired a journal");
+        }finally{Files.setPosixFilePermissions(target,mode);}
+        start(m);archive(m);
+        check(mode.equals(Files.getPosixFilePermissions(target)),"successful staged replacement changed original access mode");
+        return true;
+    }
+    private static void mixedSuite(Path root,Fixture f)throws Exception{
+        for(String shape:MIXED)direct(mixed(copy(f,root.resolve("mixed-"+shape)),shape));
+        for(String cut:List.of("marked","after-level","after-a","all","moved"))resume(mixed(copy(f,root.resolve("mixed-"+cut)),"bpP"),cut);
+        for(String cut:List.of("after-level","moved"))resume(mixed(copy(f,root.resolve("mixed-level-"+cut)),"pBb"),cut);
+        for(String kind:MIXED_CONTROLS)mixedRefused(mixed(copy(f,root.resolve("mixed-refused-"+kind)),"bpP"),kind);
+        int realRefusals=0;
+        for(String key:List.of(key(A),key(B)))if(physicalWriteRefusal(mixed(copy(f,root.resolve("mixed-readonly-"+key.replace('/','_'))),"bpP"),key))realRefusals++;
+        System.out.println("mixed primary/backup: "+MIXED.size()+" physical native source arrangements, private and cold; seven halted JVMs and "+MIXED_CONTROLS.size()+" refusals, "+realRefusals+" actual protected-primary write refusals/restarts");
+    }
+    /** Export exact actual Java clock/player saver bodies for the native
+     * Journal.add + recover comparator, then replay its independently
+     * emitted native journal over the exact same physical bodies. */
+    private static void exportNative(Path root)throws Exception{
+        Files.createDirectories(root);
+        var f=fixture(root.resolve("source"),false,false);
+        Files.write(root.resolve("base-level.dat"),f.baseLevel);
+        int i=0;for(var row:f.rows.values()){
+            Files.write(root.resolve("prior-"+i+".dat"),row.prior);Files.write(root.resolve("latest-"+i+".dat"),row.latest);i++;
+        }
+    }
+    private static void compareNative(Path root)throws Exception{
+        Path source=root.resolve("source"),world=source.resolve("world"),logs=source.resolve("rescue"),log=logs.resolve(LOG);
+        var original=RescueJournalFrames.read(Files.readAllBytes(log));byte[] nativeRaw=Files.readAllBytes(root.resolve("native-journal.bin"));
+        var nativeRead=RescueJournalFrames.read(nativeRaw);
+        check(nativeRead.problem()==null&&nativeRead.torn()==0&&nativeRead.batches().size()==6&&nativeRead.header().levelHash().equals(original.header().levelHash()),"actual native source frames/header differ");
+        var rows=new LinkedHashMap<String,Row>();int i=0;
+        for(String key:List.of(LEVEL,key(A),key(B))){
+            byte[] prior=Files.readAllBytes(root.resolve("prior-"+i+".dat")),latest=Files.readAllBytes(root.resolve("latest-"+i+".dat"));
+            var bodies=nativeRead.batches().stream().flatMap(batch->batch.records().stream()).filter(r->r.key().equals(key)).map(RescueJournalFrames.Record::payload).toList();
+            check(bodies.size()==2&&Arrays.equals(prior,bodies.getFirst())&&Arrays.equals(latest,bodies.getLast()),"native journal raw source differs "+key);
+            Path old=world.resolve(old(key));var attrs=Files.readAttributes(old,BasicFileAttributes.class);
+            rows.put(key,new Row(prior,latest,Files.readAllBytes(old),attrs.lastModifiedTime(),attrs.fileKey(),false));i++;
+        }
+        Path mark=world.resolve("rescue-past-"+original.header().id()+"-101"),nativeMark=world.resolve("rescue-past-"+nativeRead.header().id()+"-101");
+        Files.move(mark,nativeMark);Files.write(log,nativeRaw);
+        var unrelated=new LinkedHashMap<Path,byte[]>();for(Path at:List.of(Path.of("data/minecraft/world_clocks.dat"),Path.of("data/minecraft/world_gen_settings.dat"),Path.of("data/minecraft/game_rules.dat"),Path.of("dimensions/minecraft/overworld/region/r.0.0.mca"),Path.of(key(OTHER))))
+            unrelated.put(at,Files.readAllBytes(world.resolve(at)));
+        var f=new Fixture(world,logs,log,nativeMark,nativeRaw,Files.readAllBytes(root.resolve("base-level.dat")),rows,unrelated);
+        for(String shape:MIXED)direct(mixed(copy(f,root.resolve("native-"+shape)),shape));
+        resume(mixed(copy(f,root.resolve("native-resumed")),"bpP"),"after-a");
+        int faults=0;for(String key:List.of(key(A),key(B)))if(physicalWriteRefusal(mixed(copy(f,root.resolve("native-refusal-"+key.replace('/','_'))),"bpP"),key))faults++;
+        System.out.println("actual independent native journal: four private+cold mixed histories, one halted JVM and "+faults+" physical write refusals; six raw source frames match exact Java saver bodies, SHA-256 "+SavedWorldWritePlan.digest(nativeRaw));
+    }
     public static void main(String[] args)throws Exception{
+        if(args.length==4&&args[0].equals("--mixed-child")){mixedChild(Path.of(args[1]),Path.of(args[2]),args[3]);return;}
+        if(args.length==2&&args[0].equals("--mixed-export")){exportNative(Path.of(args[1]));return;}
+        if(args.length==2&&args[0].equals("--mixed-native")){compareNative(Path.of(args[1]));return;}
         if(args.length==3){child(Path.of(args[0]),Path.of(args[1]),args[2]);return;}
         Path root=Files.createTempDirectory("native-level-player-backup-recovery");
         try{
@@ -298,6 +543,7 @@ public final class RescueTimedLevelPlayerBackupRecoveryTest {
             for(String cut:List.of("marked","first","all","moved","resurfaced"))resume(copy(f,root.resolve(cut)),cut);
             for(String cut:List.of("marked","moved"))resume(copy(later,root.resolve("later-"+cut)),cut);
             for(String kind:CONTROLS)refused(copy(f,root.resolve("refused-"+kind)),kind);
+            mixedSuite(root,f);
         }finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
         System.out.println("RescueTimedLevelPlayerBackupRecoveryTest: actual level-only StockClockSave + UUID same saver, 6/5 durable frames, earlier/equal/header-prior/newer/all retained level backup, actual loader copy, seven killed JVMs, "+CONTROLS.size()+" integrity controls");
     }

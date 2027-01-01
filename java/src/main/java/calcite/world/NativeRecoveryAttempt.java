@@ -234,7 +234,8 @@ final class NativeRecoveryAttempt {
             end=data.indexOf('\n',consumed);
             if(end<0)throw new IOException("invalid native timed written-past "+family+" witness");
             String[] fields=data.substring(consumed+rowPrefix.length(),end).split(" ",-1);
-            String digestPattern=family.equals("mixed-terrain-slots")?"(?:damaged:)?[0-9a-f]{64}":"[0-9a-f]{64}";
+            String digestPattern=family.equals("mixed-terrain-slots")?"(?:damaged:)?[0-9a-f]{64}":
+                    family.equals("backup-level-players")?"(?:primary:-?[0-9]{1,19}:[0-9]{1,9}:)?[0-9a-f]{64}":"[0-9a-f]{64}";
             if(fields.length!=2||!fields[0].matches(digestPattern)||!keys.contains(fields[1])||
                     rows.putIfAbsent(fields[1],fields[0])!=null)
                 throw new IOException("invalid native timed written-past "+family+" witness");

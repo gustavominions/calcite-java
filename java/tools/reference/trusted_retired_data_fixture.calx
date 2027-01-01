@@ -1,0 +1,91 @@
+module trusted_retired_data_fixture
+import plugin.service_host.{ServiceHost,Snapshot}
+import plugin.storage.{DiskFiles,Store,Owner,Pending}
+import plugin.abi_v1.{CAP_PERSISTENCE,LIFETIME_SAVED,STATUS_OK}
+import server.saving.{Saving}
+import storage.players.{PlayerFiles}
+import std.env.{args}
+import std.fs.{make_dir_all,read,rename,remove_dir,is_dir}
+import std.net.{Net}
+
+fn bytes(n:u8)->List<u8>{return [10u8,3,0,1,110,0,0,0,n,0]}
+fn val(store:Store,files:DiskFiles,id:String)->u8{
+    let b=store.read(files,id,Owner.Global,LIFETIME_SAVED,"count")
+    assert(b.len()==10 and b[0]==10)
+    return b[8]
+}
+fn put(host:mut ServiceHost,files:DiskFiles,id:String,n:u8){
+    var pending:Pending?=none
+    assert(host.store.write(files,mut pending,id,Owner.Global,LIFETIME_SAVED,"count",bytes(n))==STATUS_OK)
+}
+pub fn main(){
+    let root=args()[0].copy()
+    let files=DiskFiles{root:root.copy()}
+    make_dir_all("{root}/world/players/data")!
+    make_dir_all("{root}/plugins/alpha")!
+    make_dir_all("{root}/plugins/beta")!
+    make_dir_all("{root}/plugins/gamma")!
+    var host=ServiceHost.new(root.copy(),"{root}/plugins",0,false,Snapshot{})
+    for id in ["alpha","beta","gamma"]{
+        assert(host.add_plugin(String(id),"{root}/plugins/{id}",1u64<<CAP_PERSISTENCE)==none)
+    }
+    let net=Net.new()!
+    var saving=Saving.start(PlayerFiles{folder:"{root}/world/players/data"},"{root}/world",net.waker()!,false)
+    put(mut host,files,"alpha",11)
+    put(mut host,files,"beta",21)
+    put(mut host,files,"gamma",31)
+    host.flush(mut saving)
+    saving.wait()
+    _=saving.take_done()
+    let first=Store.new()
+    let a=val(first,files,"alpha")
+    let b=val(first,files,"beta")
+    let third=val(first,files,"gamma")
+    println("initial {a} {b} {third}")
+    let path="{root}/plugins-data/alpha/global.dat"
+    let aside="{path}.aside"
+    let old=read(path.copy())!
+    rename(path.copy(),aside.copy())!
+    make_dir_all(path.copy())!
+    let deletion="{root}/plugins-data/gamma/global.dat"
+    let deletion_aside="{deletion}.aside"
+    let deletion_old=read(deletion.copy())!
+    rename(deletion.copy(),deletion_aside.copy())!
+    make_dir_all(deletion.copy())!
+    put(mut host,files,"alpha",22)
+    put(mut host,files,"beta",32)
+    host.remove_plugin(String("alpha"))
+    var pending:Pending?=none
+    assert(host.store.remove(files,mut pending,"gamma",Owner.Global,LIFETIME_SAVED,"count")==STATUS_OK)
+    host.remove_plugin(String("gamma"))
+    host.flush(mut saving)
+    saving.wait()
+    var refused=false
+    var delete_refused=false
+    for batch in saving.take_done(){for e in batch{
+        if e.message.contains("alpha/global.dat"){refused=true}
+        if e.message.contains("gamma/global.dat"){delete_refused=true}
+    }}
+    assert(refused and is_dir(path.copy()) and read(aside.copy())! == old)
+    assert(delete_refused and is_dir(deletion.copy()) and read(deletion_aside.copy())! == deletion_old)
+    host.store.collect()
+    assert(host.store.changed() and val(host.store,files,"alpha")==22)
+    let peer=Store.new()
+    assert(val(peer,files,"beta")==32)
+    assert(host.store.read(files,"gamma",Owner.Global,LIFETIME_SAVED,"count").is_empty())
+    println("refused beta 32")
+    remove_dir(path.copy())!
+    rename(aside,path.copy())!
+    remove_dir(deletion.copy())!
+    rename(deletion_aside,deletion.copy())!
+    host.flush(mut saving)
+    saving.wait()
+    host.store.collect()
+    assert(not host.store.changed())
+    host.stop()
+    let cold=Store.new()
+    let c=val(cold,files,"alpha")
+    let d=val(cold,files,"beta")
+    assert(cold.read(files,"gamma",Owner.Global,LIFETIME_SAVED,"count").is_empty())
+    println("recovered {c} {d} 0")
+}

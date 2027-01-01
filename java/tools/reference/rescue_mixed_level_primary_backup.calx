@@ -1,0 +1,113 @@
+/// CAL-3121/D2654: actual native recovery selects existing primary
+/// before its previous filename for each individual level/UUID key.
+module test.rescue_mixed_level_primary_backup
+import server.log.{Entry}
+import storage.rescue.{Journal,JournalSetup,Recovery,journal_files,recover}
+import std.env.{args}
+import std.fs.{copy_dir_all,exists,make_dir_all,read,remove_dir_all,set_modified,set_mode,temp_dir,write}
+import std.time.{Timestamp}
+import std.path.{join}
+import java.uuid.{Uuid}
+import std.bytes.{hex}
+import std.hash.{sha256}
+const MARK:i64=100000
+const LATER:i64=100555
+pub fn main(){
+    assert(args().len()==1,"actual Java clock and player saver bodies")
+    let input=args()[0].copy()
+    let root=join(temp_dir()!,"native_mixed_level_primary_backup_{Uuid.random().to_string()}")
+    let source=join(root.copy(),"source")
+    let source_world=join(source.copy(),"world")
+    let source_rescue=join(source.copy(),"rescue")
+    make_dir_all(join(source_world.copy(),"players/data"))!
+    let keys=[String("level.dat"),String("players/data/00000000-0000-0c31-0000-00000000000b.dat"),String("players/data/00000000-0000-0c31-0000-00000000000c.dat")]
+    var prior=List<List<u8>>()
+    var latest=List<List<u8>>()
+    for i in 0..3{
+        prior.push(read(join(input.copy(),"prior-{i}.dat"))!)
+        latest.push(read(join(input.copy(),"latest-{i}.dat"))!)
+    }
+    write(join(source_world.copy(),"level.dat"),read(join(input.copy(),"base-level.dat"))!)!
+    var lines=List<Entry>()
+    var journal=Journal.open(JournalSetup{folder:source_rescue.copy(),level:String("world"),max_bytes:16<<20,id:String("0011"),started_ms:5,prefix:String("journal")},source_world,mut lines)
+    for (i,t) in [(0usize,5u64),(1usize,10u64),(2usize,11u64)]{
+        journal.add(t,[(keys[i].copy(),t,prior[i].copy())],mut lines)
+    }
+    for (i,t) in [(0usize,20u64),(1usize,30u64),(2usize,31u64)]{
+        journal.add(t,[(keys[i].copy(),t,latest[i].copy())],mut lines)
+    }
+    assert(lines.is_empty() and journal.active(),"actual native six ordinary saver frames")
+    journal.close()
+    let files=journal_files(source_rescue.copy(),String("journal"));assert(files.len()==1,"one native saver")
+    let log=read(files[0].1.copy())!
+    write(join(input.copy(),"native-journal.bin"),log.copy())!
+    println("native-journal\t{log.len()}\t{hex(sha256(log))}")
+    for (shape,a,b,c,fault) in [
+            ("bpP",(false,false),(true,false),(true,true),0usize),
+            ("Pbp",(true,true),(false,false),(true,false),0usize),
+            ("pBb",(true,false),(false,true),(false,false),0usize),
+            ("Bpb",(false,true),(true,false),(false,false),0usize),
+            ("pending-write-refusal",(false,false),(true,false),(true,true),1usize),
+            ("retained-write-refusal",(false,false),(true,false),(true,true),2usize)]{
+        let dirs=join(root.copy(),String(shape))
+        let world=join(dirs.copy(),"world")
+        let rescue=join(dirs.copy(),"rescue")
+        make_dir_all(join(world.copy(),"players/data"))!
+        copy_dir_all(source_rescue.copy(),rescue.copy())!
+        let choices=[a,b,c]
+        // A physical native mark's exact filename, empty body and
+        // modification milliseconds. Files, unlike chunks, use its
+        // actual mtime rather than the named second.
+        let mark=join(world.copy(),"rescue-past-0011-101")
+        write(mark.copy(),[])!
+        set_modified(mark,Timestamp{unix_ms:MARK})!
+        var backups=List<List<u8>>()
+        for i in 0usize..3usize{
+            let (primary,retained)=choices[i]
+            let backup_later=if primary{not retained}else{retained}
+            let backup=join(world.copy(),"{keys[i]}_old")
+            let body=if backup_later{latest[i].copy()}else{prior[i].copy()}
+            write(backup.copy(),body.copy())!
+            set_modified(backup,Timestamp{unix_ms:if backup_later{LATER}else{MARK}})!
+            backups.push(body)
+            if primary{
+                let path=join(world.copy(),keys[i].copy())
+                write(path.copy(),if retained{latest[i].copy()}else{prior[i].copy()})!
+                set_modified(path,Timestamp{unix_ms:if retained{LATER}else{MARK}})!
+            }
+        }
+        if fault>0{
+            let denied=join(world.copy(),keys[fault].copy())
+            let bytes=read(denied.copy())!
+            set_mode(denied.copy(),0o444)!
+            lines=[]
+            let first=recover(rescue.copy(),world.copy(),String("world"),String("2026-12-24_12-00-00"),none,mut lines)
+            let Recovery.Retry(_)=first else panic("native actual writable-open refusal missing: {shape} {first}")
+            assert(read(denied.copy())! == bytes,"native protected primary changed")
+            for i in 0usize..3usize{
+                assert(read(join(world.copy(),"{keys[i]}_old"))! == backups[i],"native write refusal changed backup")
+            }
+            set_mode(denied,0o644)!
+            println("{shape}\twritable-open-refusal")
+        }
+        lines=[]
+        let r=recover(rescue,world.copy(),String("world"),String("2026-12-24_12-00-00"),none,mut lines)
+        let Recovery.Done(done)=r else panic("native mixed primary/backup refused: {shape} {r}")
+        var pending=0usize
+        for i in 0usize..3usize{
+            let (primary,retained)=choices[i]
+            let path=join(world.copy(),keys[i].copy())
+            let backup=join(world.copy(),"{keys[i]}_old")
+            assert(read(backup)! == backups[i],"native backup changed {shape} {i}")
+            if retained and not primary{
+                assert(not exists(path),"native retained absent primary published {shape} {i}")
+            }else{
+                assert(read(path)! == latest[i],"native current output differs {shape} {i}")
+            }
+            if not retained{pending+=1}
+            println("{shape}\t{i}\t{if primary{"primary"}else{"backup"}}\t{if retained{"retained"}else{"rewrite"}}\t{hex(sha256(latest[i].copy()))}")
+        }
+        assert(done.levels+done.players==pending,"native actual applied count differs {shape}")
+    }
+    remove_dir_all(root)!
+}
