@@ -1,0 +1,9 @@
+base: 67422c6; pinned source 0a957126, native compiler ff3db0fa, JDK 21, wave22 overlay
+capture: two real existing MCA files and the rescue journal unchanged; 3 exact ordered record payloads incl clear, absent excluded
+bind: preview tick 29 -> actual journal and record tick 31; immutable payloads and typed durable receipt
+publish: three physical journal batches; identical entity record retained; no absent-empty record; foreign and repeated intents refused
+failure: actual closed journal refuses before physical begin, exact MCA/log unchanged
+recovery: 2 rewound MCA files, 2 exact bodies, known clear and absent unchanged, neighbor exact
+native transcript: held 10/20; accepted 11/21; cold 13/23 (exact frozen native entity_io resource)
+passed: StockOrdinaryEntityJournalIntentTest; ItemEntityAnvilEmptyTest; StockEntityRegionExplicitFenceTest (6 crash cuts);
+StockEntityExpiryRegionFenceTest (3 crash cuts); OnlineEntityCheckpointLaneTest (younger +2 ticks, stale CAS); PausedStockEntityCheckpointTest (two dimension journal replay)

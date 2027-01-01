@@ -3056,6 +3056,24 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             return false;
         }
 
+        /** All unselected periodic owners must be demonstrably idle at the
+         * same peer-free owner tick. Dirty/unsupported spatial or fixed data
+         * continues through the ordinary independent checkpoint path. */
+        public boolean ordinaryMixedMetadataIdle()throws IOException{
+            check();
+            if(!emptyPregenRoster()||!managed.isEmpty()||pregen!=null&&pregen.pending()||
+                    queuedEntityWorld!=null||!queuedTerrainWorlds.isEmpty()||hasOrdinaryEntityCheckpointWork()||
+                    !save.ordinaryTerrainSidecarsIdle()||
+                    ordinaryTrader!=null&&ordinaryTrader.hasCheckpointWork()||
+                    ordinaryInitialScoreboard!=null&&ordinaryInitialScoreboard.hasCheckpointWork()||
+                    ordinaryPlainBoss!=null&&ordinaryPlainBoss.hasCheckpointWork())return false;
+            for(var raid:ordinaryEmptyRaids.values())if(raid.hasCheckpointWork())return false;
+            for(var world:dimensions.values())
+                if(world.portalSave!=null&&world.portalSave.pending(world.level.portalTicketTimers())||
+                        world.simulation.periodicTerrainWork(timeline.gameTime))return false;
+            return true;
+        }
+
         private TicketedStockWorld queuedEntityWorld;
         /** Actual periodic stock checkpoint handoff. Only a single existing
          * ordinary dimension, no peer, managed owner or PREGEN, may lend its

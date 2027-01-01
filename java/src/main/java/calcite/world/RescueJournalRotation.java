@@ -455,6 +455,17 @@ final class RescueJournalRotation implements AutoCloseable {
         checkCheckpointFile();return true;
     }
 
+    synchronized boolean ordinaryMixedRoom(List<RescueJournalFrames.Record> records)throws IOException{
+        if(!ordinaryReadySavedData()||hasOwedFiles()||compactionDeferred)return false;
+        long next=addSize(size,RescueJournalWriter.frameBytes(records));
+        return next<=MERGE_FROM&&next<=compactAt;
+    }
+    synchronized void appendOrdinaryMixed(long tick,List<Entry> rows)throws IOException{
+        if(!ordinaryMixedRoom(rows.stream().map(Entry::record).toList())||
+                !append(tick,rows,false))
+            throw new IOException("ordinary mixed named journal receipt missing");
+    }
+
     /** The one pending ordinary RNG file must still have its exact latest
      * durable bytes in the owned journal. A held metadata base defers this
      * read until its normal exact union publication. */

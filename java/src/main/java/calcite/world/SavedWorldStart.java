@@ -1738,6 +1738,7 @@ public final class SavedWorldStart implements AutoCloseable {
             // command snapshot and its existing indexed view stay owned.
             board.image=cut.accepted(receipt).image();acceptedOrdinal++;disabled=true;
         }
+        public boolean hasCheckpointWork(){synchronized(SavedWorldStart.this){return current();}}
         public void checkpoint()throws IOException{
             synchronized(SavedWorldStart.this){
                 var cut=captureCheckpoint();
@@ -2919,9 +2920,10 @@ public final class SavedWorldStart implements AutoCloseable {
         if(store==null){
             String folder=dimensionPath(dimension)+"/entities";
             var journal=rescue;
+            boolean ordinary=dimension.equals(OVERWORLD)||dimension.equals(NETHER)||dimension.equals(END);
             store=new ItemEntityAnvil(directory(folder,false),
-                    journal==null?null:records->journal.entities(folder,records),
-                    coalesceOrdinaryRegionSync&&(dimension.equals(OVERWORLD)||dimension.equals(NETHER)||dimension.equals(END)));
+                    journal==null?null:ordinary?journal.ordinaryEntityJournal(folder):records->journal.entities(folder,records),
+                    coalesceOrdinaryRegionSync&&ordinary);
             var early=startupEntityReads.remove(dimension);
             if(early!=null)store.bindStartupReads(early,startupEntityStats);
             stockEntityStores.put(dimension,store);
@@ -6100,6 +6102,47 @@ public final class SavedWorldStart implements AutoCloseable {
         watches.retry=new OrdinarySavedDataRetry(WorldTimeFiles.RetrySavedKind.STOPWATCHES,SaveWriteUncertain.Part.STOPWATCHES);
     }
 
+    /** A synchronous tick-owner handoff: only the named ordinary peer-free
+     * stock level plus the complete current set of selected ancillary rows.
+     * Other deferred families and unnamed metadata bases keep the old path. */
+    public synchronized boolean checkpointOrdinaryLevelAndAncillary(StockClockSave clock,long gameTime,
+            WorldClockBanks clocks,long lastPlayed,PlayJoinPackets.Difficulty difficulty,SavedWorldWeather.Banks weather,
+            Map<String,PreparedWorldBorder.Settings> borders,StockFunctionSchedule schedule,
+            StockRandomSequenceSave sequences,StockStopwatchSave watches,long now)throws IOException{
+        if(clock!=stockClockSave||!ordinaryAncillaryReadyScope(schedule,sequences,watches)||!clock.levelRetryEnabled
+                ||!ordinaryTerrainSidecarsIdle()||stockRegionInbox.diagnostic().total()!=0||
+                !rescue.ordinaryOwedFamilies().isEmpty())return false;
+        var ancillary=captureOrdinaryAncillaryReady(schedule,sequences,watches);
+        if(ancillary==null)return false;
+        clock.requireStage(clocks,weather,borders,false);
+        var metadata=clock.captureMetadata(gameTime,clocks,lastPlayed,difficulty,weather,borders,false);
+        var publication=new SavePublication();
+        try(var ready=new OrdinaryAncillaryReadyCut();var plan=metadata.bytes.prepare()){
+            if(!plan.levelRetryEligible()&&!plan.pendingClockRulesEligible())return false;
+            for(var file:ancillary.files)
+                if(!ready.add(WorldTimeFiles.OrdinaryReadySavedData.prepare(file.candidate())))return false;
+            var images=plan.journalImages();
+            if(!rescue.ordinaryMixedFits(images,ready.rows,metadata.savedTick))return false;
+            plan.seal(ignored->{
+                publication.part=SaveWriteUncertain.Part.WORLD_TIME;
+                rescue.ordinaryMixedImages(images,ready.rows,metadata.savedTick);
+            });
+            var snapshot=metadata.snapshot;
+            var receipt=clock.new Checkpoint(gameTime,plan,snapshot.clocks,snapshot.weather,snapshot.borders,snapshot.rules,
+                    snapshot.difficulty,true,null,null,null,null,null,null,true);
+            clock.inFlight=receipt;clock.captureOrdinal++;ancillary.consumed=true;
+            try(receipt){receipt.publish();}
+            // Any known deferred level now has named custody; siblings
+            // still use exactly the previous independent typed receipts.
+            ancillary.acceptRows(ready,publication,now);
+            return true;
+        }catch(IOException|RuntimeException failure){
+            if(publication.part==null)throw failure;
+            if(uncertainSave!=null)throw uncertainSave;
+            var uncertain=new SaveWriteUncertain(publication.part,failure);uncertainSave=uncertain;throw uncertain;
+        }
+    }
+
     /** Existing ordinary online ready checkpoint. Group the complete
      * selected set of two or three dirty, changed existing canonical files
      * in the original order; scalar ownership remains the fallback for any
@@ -6218,6 +6261,15 @@ public final class SavedWorldStart implements AutoCloseable {
                 // a scalar append or release the held source on uncertainty.
                 publication.part=SaveWriteUncertain.Part.WORLD_TIME;
                 journal.ordinaryReadySavedData(ready.rows);
+                acceptRows(ready,publication,now);
+                return true;
+            }catch(IOException|RuntimeException failure){
+                if(publication.part==null)throw failure;
+                var uncertain=new SaveWriteUncertain(publication.part,failure);uncertainSave=uncertain;throw uncertain;
+            }
+        }
+
+        private void acceptRows(OrdinaryAncillaryReadyCut ready,SavePublication publication,long now)throws IOException{
                 for(int i=0;i<ready.rows.size();i++){
                     var row=ready.rows.get(i);var f=files.get(i);
                     if(f.candidate().kind()!=row.kind())throw new IOException("foreign ordinary ancillary prepared row");
@@ -6242,11 +6294,6 @@ public final class SavedWorldStart implements AutoCloseable {
                         }
                     }
                 }
-                return true;
-            }catch(IOException|RuntimeException failure){
-                if(publication.part==null)throw failure;
-                var uncertain=new SaveWriteUncertain(publication.part,failure);uncertainSave=uncertain;throw uncertain;
-            }
         }
 
     }
@@ -6717,6 +6764,7 @@ public final class SavedWorldStart implements AutoCloseable {
             source=cut.accepted(receipt);acceptedOrdinal++;
             data.checkpointed(cut.dirtyEpoch);
         }
+        public boolean hasCheckpointWork(){synchronized(SavedWorldStart.this){return !disabled&&data.dirty();}}
         public void checkpoint()throws IOException{
             synchronized(SavedWorldStart.this){
                 active();requireKnownSave();
@@ -6813,6 +6861,7 @@ public final class SavedWorldStart implements AutoCloseable {
             source=cut.accepted(receipt);acceptedOrdinal++;
             data.checkpointed(cut.dirtyEpoch);
         }
+        public boolean hasCheckpointWork(){synchronized(SavedWorldStart.this){return !disabled&&data.dirty();}}
         public void checkpoint()throws IOException{
             synchronized(SavedWorldStart.this){
                 active();requireKnownSave();
@@ -6887,6 +6936,7 @@ public final class SavedWorldStart implements AutoCloseable {
             source=cut.accepted(receipt);acceptedOrdinal++;
             data.checkpointed();
         }
+        public boolean hasCheckpointWork(){synchronized(SavedWorldStart.this){return !disabled&&data.dirty();}}
         public void checkpoint()throws IOException{
             synchronized(SavedWorldStart.this){
                 active();requireKnownSave();

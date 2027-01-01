@@ -186,6 +186,57 @@ final class StockWorldRescue implements AutoCloseable {
         if(!rotation.append(tick,entries))throw new IOException("ordinary ready saved-data durable journal receipt missing");
     }
 
+    // Selected native save_level order. Unsupported sidecars, duplicates,
+    // and missing level or ancillary rows do not enter this route.
+    private List<RescueJournalFrames.Record> ordinaryMixedRecords(Map<Path,byte[]> metadata,
+            List<WorldTimeFiles.OrdinaryReadySavedData> rows,long capturedTick)throws IOException{
+        if(rows.size()<2||rows.size()>3||capturedTick!=tick)throw new IOException("ordinary mixed owner/tick changed");
+        var keys=List.of("level.dat","data/minecraft/world_clocks.dat",
+                WorldTimeFiles.RetrySavedKind.RANDOM_SEQUENCES.key(),
+                WorldTimeFiles.RetrySavedKind.SCHEDULE.key(),"data/minecraft/game_rules.dat",
+                WorldTimeFiles.RetrySavedKind.STOPWATCHES.key());
+        var payloads=new java.util.LinkedHashMap<String,byte[]>();
+        for(var image:metadata.entrySet()){
+            if(!image.getKey().startsWith(world))throw new IOException("foreign ordinary mixed metadata");
+            String key=world.relativize(image.getKey()).toString().replace('\\','/');
+            if(key.equals("level.dat_old"))continue; // physical backup, not native Save.Level
+            if(!key.equals("level.dat")&&!key.equals(keys.get(1))&&!key.equals(keys.get(4)))
+                return List.of();
+            if(payloads.put(key,image.getValue())!=null)throw new IOException("duplicate ordinary mixed metadata");
+        }
+        if(!payloads.containsKey("level.dat"))throw new IOException("ordinary mixed level image missing");
+        for(var row:rows){
+            row.verify();var stage=row.intent();var key=row.kind().key();
+            if(!stage.target().equals(world.resolve(key))||stage.temporary().equals(stage.target())||
+                    !stage.target().getParent().equals(stage.temporary().getParent()))
+                throw new IOException("ordinary mixed ancillary physical target differs");
+            byte[] actual;
+            try(var input=Files.newInputStream(stage.temporary(),NOFOLLOW_LINKS)){
+                actual=AnvilCompression.readBounded(input,256*1024);
+            }
+            if(!java.util.Arrays.equals(row.intended(),actual)||payloads.put(key,actual)!=null)
+                throw new IOException("ordinary mixed staged source differs");
+        }
+        var records=new ArrayList<RescueJournalFrames.Record>(payloads.size());
+        for(var key:keys)if(payloads.containsKey(key)){
+            var raw=payloads.get(key);RescueJournalPlan.validateTimedFile(key,raw);
+            records.add(new RescueJournalFrames.Record(1,capturedTick,key,raw));
+        }
+        return records;
+    }
+    synchronized boolean ordinaryMixedFits(Map<Path,byte[]> metadata,
+            List<WorldTimeFiles.OrdinaryReadySavedData> rows,long capturedTick)throws IOException{
+        var records=ordinaryMixedRecords(metadata,rows,capturedTick);
+        return !records.isEmpty()&&rotation.ordinaryMixedRoom(records);
+    }
+    synchronized void ordinaryMixedImages(Map<Path,byte[]> metadata,
+            List<WorldTimeFiles.OrdinaryReadySavedData> rows,long capturedTick)throws IOException{
+        var records=ordinaryMixedRecords(metadata,rows,capturedTick);
+        if(records.isEmpty())throw new IOException("unsupported ordinary mixed images");
+        rotation.appendOrdinaryMixed(capturedTick,records.stream()
+                .map(r->new RescueJournalRotation.Entry(r,generation,true)).toList());
+    }
+
     synchronized List<RescueJournalRotation.OwedFamily> ordinaryOwedFamilies(){return rotation.owedFamilies();}
     synchronized RescueJournalRotation.OrdinaryDebt retainLevelDebt(RescueJournalRotation.OrdinaryDebt prior,
             RescueJournalRotation.MetadataBase base,byte[] exact)throws IOException{return rotation.retainLevelDebt(prior,base,exact);}
@@ -624,6 +675,87 @@ final class StockWorldRescue implements AutoCloseable {
                         RescueJournalPlan.terrainTime(pos,root.children()),terrainKey,terrainPayload),generation,true),
                 new RescueJournalRotation.Entry(new RescueJournalFrames.Record(1,tick,poiKey,poiPayload),generation,true));
         if(!rotation.append(tick,records))throw new IOException("ordinary workstation durable journal receipt missing");
+    }
+
+    /**
+     * This typed journal belongs only to the ordinary stock entity store.
+     * Private managed/coupled saves and caller-supplied callbacks retain
+     * their existing separate publication paths.
+     */
+    OrdinaryEntityJournal ordinaryEntityJournal(String folder) {
+        if(!java.util.Set.of("dimensions/minecraft/overworld/entities","dimensions/minecraft/the_nether/entities",
+                "dimensions/minecraft/the_end/entities").contains(folder))
+            throw new IllegalArgumentException("not an ordinary stock entity journal family");
+        return new OrdinaryEntityJournal(this,folder);
+    }
+
+    /** A private immutable framed body, not yet assigned a save tick/base.
+     * A clear is a zero-length native rescue payload, not empty encoded NBT. */
+    private record EntityJournalRow(String key,byte[] payload) {}
+
+    static final class OrdinaryEntityIntent {
+        private final OrdinaryEntityJournal journal;
+        private final List<EntityJournalRow> rows;
+        private boolean issued;
+        private OrdinaryEntityIntent(OrdinaryEntityJournal journal,Map<ChunkPos,byte[]> images){
+            this.journal=journal;
+            var exact=new ArrayList<EntityJournalRow>(images.size());
+            for(var row:images.entrySet())
+                exact.add(new EntityJournalRow(spatial(journal.folder,row.getKey()),
+                        row.getValue()==null?new byte[0]:compressed(row.getValue())));
+            rows=List.copyOf(exact);
+        }
+        /** Only immutable record metadata is rebound; neither framing,
+         * NBT nor compression is recomputed by the physical writer. */
+        List<RescueJournalFrames.Record> recordsAt(long savedTick){
+            return rows.stream().map(row->new RescueJournalFrames.Record(1,savedTick,row.key,row.payload)).toList();
+        }
+    }
+
+    static final class OrdinaryEntityReceipt {
+        private final OrdinaryEntityIntent intent;
+        private final long generation,frameTick;
+        private final List<RescueJournalFrames.Record> records;
+        private OrdinaryEntityReceipt(OrdinaryEntityIntent intent,long generation,long frameTick,List<RescueJournalFrames.Record> records){
+            this.intent=intent;this.generation=generation;this.frameTick=frameTick;this.records=List.copyOf(records);
+        }
+        boolean matches(OrdinaryEntityIntent expected){return intent==expected;}
+        long generation(){return generation;}
+        long frameTick(){return frameTick;}
+        List<RescueJournalFrames.Record> records(){return records;}
+    }
+
+    static final class OrdinaryEntityJournal implements ItemEntityAnvil.Journal {
+        private final StockWorldRescue owner;
+        private final String folder;
+        private OrdinaryEntityJournal(StockWorldRescue owner,String folder){this.owner=owner;this.folder=folder;}
+        OrdinaryEntityIntent capture(Map<ChunkPos,byte[]> images){
+            if(images.isEmpty())throw new IllegalArgumentException("empty ordinary entity journal intent");
+            return new OrdinaryEntityIntent(this,images);
+        }
+        /** The ordinary scalar route binds the original current tick and
+         * journal generation only after its complete physical preflight.
+         * Every entity record, including identical bytes, is appended by
+         * rotation (entity records are exempt from its deduplication).
+         * A positive receipt can only come from the real durable append. */
+        OrdinaryEntityReceipt append(OrdinaryEntityIntent intent)throws IOException{
+            synchronized(owner){
+                if(intent.journal!=this||intent.issued)
+                    throw new IOException("foreign or already issued ordinary entity journal intent");
+                intent.issued=true;
+                long tick=owner.tick,generation=owner.generation;
+                var exact=intent.recordsAt(tick);
+                if(!owner.rotation.append(tick,exact.stream()
+                        .map(r->new RescueJournalRotation.Entry(r,generation,false)).toList()))
+                    throw new IOException("ordinary entity durable journal receipt missing");
+                return new OrdinaryEntityReceipt(intent,generation,tick,exact);
+            }
+        }
+        /** Compatibility for the existing separate compound callback
+         * route. The normal bound store consumes its exact captured intent. */
+        @Override public void beforeWrite(Map<ChunkPos,byte[]> images)throws IOException{
+            if(!images.isEmpty())append(capture(images));
+        }
     }
 
     synchronized void entities(String folder, java.util.Map<ChunkPos, byte[]> compressed) throws IOException {

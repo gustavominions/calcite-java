@@ -442,6 +442,7 @@ public final class ItemEntityAnvil {
         private final Journal journal;
         private final Map<ChunkPos,Snapshot> before,after;
         private final Map<ChunkPos,Publication> edits;
+        private final StockWorldRescue.OrdinaryEntityIntent journalIntent;
         private boolean issued;
         private EntitySaveCut(ItemEntityAnvil owner,int timestamp,Journal journal,Map<ChunkPos,Snapshot> before,
                               Map<ChunkPos,Snapshot> after,Map<ChunkPos,Publication> edits){
@@ -449,7 +450,10 @@ public final class ItemEntityAnvil {
             this.before=Map.copyOf(before);this.after=Map.copyOf(after);
             // Preserve the previous sorted journal and physical batch order.
             this.edits=java.util.Collections.unmodifiableMap(edits);
+            this.journalIntent=!edits.isEmpty()&&journal==owner.journal&&journal instanceof StockWorldRescue.OrdinaryEntityJournal ordinary
+                    ?ordinary.capture(journalRecords()):null;
         }
+        StockWorldRescue.OrdinaryEntityIntent journalIntent(){return journalIntent;}
         /** Exact Calx-format compressed rows. A known clear has no payload;
          * an absent-to-empty no-op has no entry. Never lend mutable cut bytes. */
         Map<ChunkPos,byte[]> journalRecords(){
@@ -461,12 +465,18 @@ public final class ItemEntityAnvil {
     static final class EntitySaveReceipt {
         private final EntitySaveCut cut;
         private final long issuedGeneration;
+        private final StockWorldRescue.OrdinaryEntityReceipt journalReceipt;
         private boolean accepted;
-        private EntitySaveReceipt(EntitySaveCut cut,long issuedGeneration){this.cut=cut;this.issuedGeneration=issuedGeneration;}
+        private EntitySaveReceipt(EntitySaveCut cut,long issuedGeneration,StockWorldRescue.OrdinaryEntityReceipt journalReceipt){
+            this.cut=cut;this.issuedGeneration=issuedGeneration;this.journalReceipt=journalReceipt;
+        }
+        StockWorldRescue.OrdinaryEntityReceipt journalReceipt(){return journalReceipt;}
         Map<ChunkPos,Snapshot> accept(EntitySaveCut expected)throws IOException{
             synchronized(cut.owner){
                 if(expected!=cut||accepted||cut.owner.generation!=issuedGeneration)
                     throw new IOException("foreign, stale or already accepted entity save receipt");
+                if(cut.journalIntent!=null&&(journalReceipt==null||!journalReceipt.matches(cut.journalIntent)))
+                    throw new IOException("ordinary entity save receipt lacks its exact durable journal intent");
                 accepted=true;return cut.after;
             }
         }
@@ -548,6 +558,7 @@ public final class ItemEntityAnvil {
         if(coalescedOrdinarySync&&journal==this.journal)
             for(var group:byRegion.entrySet())if(coalescible(group.getKey(),group.getValue(),before,result))
                 deferred.add(group.getKey());
+        StockWorldRescue.OrdinaryEntityReceipt journalReceipt=null;
         try {
             for (var entry : edits.entrySet()) {
                 var pos=entry.getKey();
@@ -577,7 +588,13 @@ public final class ItemEntityAnvil {
                 if(edit.clear()!=null&&!edit.clear().matches(clearWitness(region,pos)))
                     throw new IOException("entity slot changed before clear at "+pos);
             }
-            if (!edits.isEmpty() && journal!=null) {
+            if(cut.journalIntent!=null){
+                // The exact framed intent was frozen at capture, before
+                // writable handles. Only its durable tick/base is bound here.
+                journalReceipt=((StockWorldRescue.OrdinaryEntityJournal)journal).append(cut.journalIntent);
+                if(!journalReceipt.matches(cut.journalIntent))
+                    throw new IOException("ordinary entity durable journal intent changed");
+            }else if(!edits.isEmpty()&&journal!=null){
                 journal.beforeWrite(cut.journalRecords());
             }
             if (!edits.isEmpty()){writeStarted=true;beginWrite.run();}
@@ -597,7 +614,7 @@ public final class ItemEntityAnvil {
             catch (IOException error) { if (failure == null) failure = error; else failure.addSuppressed(error); }
             if (failure != null) throw failure;
         }
-        return new EntitySaveReceipt(cut,issuedGeneration);
+        return new EntitySaveReceipt(cut,issuedGeneration,journalReceipt);
     }
 
     private boolean coalescible(Region key,List<Map.Entry<ChunkPos,Publication>> edits,Map<ChunkPos,Snapshot> before,Map<ChunkPos,Snapshot> after)throws IOException{

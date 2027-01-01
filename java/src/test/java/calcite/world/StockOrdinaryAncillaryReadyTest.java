@@ -462,6 +462,103 @@ public final class StockOrdinaryAncillaryReadyTest {
         cold(f,exact);
         System.out.println("actual OnlineWorldFactory periodic autosave selects full three-file intent and accepts healthy cold exact source");
     }
+    private static void mixedOnline(Fixture f,Path assets)throws Exception{
+        var registry=PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin"));
+        var factory=LocatorStockWorldFixture.factory(assets,registry,new LiveBlockPublications(),new TickRate());
+        try(var save=SavedWorldStart.openWithRescueJournal(f.world,f.logs,"world",16L<<20);var lane=Executors.newSingleThreadExecutor()){
+            check(save.coalesceJournaledOrdinaryRegionSync(),"online mixed policy");
+            try(var owner=factory.open(save,lane)){
+                owner.bindFunctionRunner(ignored->{});owner.stockGameRules().set("random_tick_speed",0);
+                owner.stockGameRules().set("spawn_mobs",0);
+                owner.handedMillis(1000);
+                save.rescueTick(20);owner.bringAutosaveForward(1);check(owner.completedTick(6000),"settle fixed first cut");
+                lane.submit(()->{}).get(10,TimeUnit.SECONDS);owner.completedTick(6000);
+                for(int pass=0;pass<2;pass++){
+                    long tick=40+pass;
+                    var before=Files.readAllBytes(f.world.resolve("level.dat"));
+                    owner.scheduledFunctions().orElseThrow().schedule("fixture:mixed_"+pass,10001+pass,
+                            new SavedScheduledFunctions.Callback(SavedScheduledFunctions.Kind.FUNCTION,"fixture:mixed_"+pass));
+                    owner.randomSequences().orElseThrow().draw("fixture:loot",(int)tick);
+                    check(owner.stopwatches().orElseThrow().create("fixture:mixed_"+pass),"mixed watch dirty");
+                    owner.stockGameRules().set("random_tick_speed",pass+1);
+                    save.rescueTick(tick);owner.bringAutosaveForward(1);check(owner.completedTick(6000),"online mixed autosave");
+                    lane.submit(()->{}).get(10,TimeUnit.SECONDS);
+                    var batches=frames(f).stream().filter(b->b.tick()==tick).toList();
+                    var keys=batches.stream().map(batch->batch.records().stream().map(RescueJournalFrames.Record::key).toList()).toList();
+                    var expected=List.of("level.dat",KEYS.get(1),KEYS.get(0),"data/minecraft/game_rules.dat",KEYS.get(2));
+                    check(batches.size()==1&&keys.getFirst().equals(expected),"actual mixed native order "+keys);
+                    for(var row:batches.getFirst().records())
+                        check(Arrays.equals(Files.readAllBytes(f.world.resolve(row.key())),row.payload()),"mixed physical row "+row.key());
+                    check(Arrays.equals(before,Files.readAllBytes(f.world.resolve("level.dat_old"))),"mixed backup");
+                    check(save.ordinaryOwedFamilies().isEmpty(),"healthy mixed debt");
+                    owner.completedTick(6000);
+                }
+            }
+        }
+        cold(f,images(f));
+        System.out.println("actual periodic mixed save_level two cuts, one ordered frame each, raw physical and cold");
+    }
+    private static Object bound(SavedWorldStart save,String name)throws Exception{
+        var f=SavedWorldStart.class.getDeclaredField(name);f.setAccessible(true);return f.get(save);
+    }
+    private static void mixedRefusal(Fixture f,Path assets)throws Exception{
+        var registry=PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin"));
+        var factory=LocatorStockWorldFixture.factory(assets,registry,new LiveBlockPublications(),new TickRate());
+        List<byte[]> exact;
+        try(var save=SavedWorldStart.openWithRescueJournal(f.world,f.logs,"world",16L<<20);var lane=Executors.newSingleThreadExecutor()){
+            check(save.coalesceJournaledOrdinaryRegionSync(),"real mixed pending policy");
+            try(var owner=factory.open(save,lane)){
+                owner.bindFunctionRunner(ignored->{});owner.stockGameRules().set("random_tick_speed",0);
+                owner.stockGameRules().set("spawn_mobs",0);owner.handedMillis(1000);
+                owner.checkpointLocalWorld(); // healthy fixed-owner/ticket baselines
+                var clock=(SavedWorldStart.StockClockSave)bound(save,"stockClockSave");
+                var schedule=(SavedWorldStart.StockFunctionSchedule)bound(save,"ordinaryScheduleOwner");
+                var sequences=(SavedWorldStart.StockRandomSequenceSave)bound(save,"ordinaryRandomSequenceOwner");
+                var watches=(SavedWorldStart.StockStopwatchSave)bound(save,"ordinaryStopwatchOwner");
+                var attempts=new int[4];
+                clock.observeLevelRetry(path->{if(path.endsWith("level.dat_old")&&++attempts[0]==1)throw new IOException("Resource temporarily unavailable");});
+                schedule.observeReissue((attempt,tmp,target,raw)->{if(++attempts[1]<=2)throw new IOException("Resource temporarily unavailable");});
+                sequences.observeReissue((attempt,tmp,target,raw)->{if(++attempts[2]<=2)throw new IOException("Resource temporarily unavailable");});
+                watches.observeReissue((attempt,tmp,target,raw)->{if(++attempts[3]<=2)throw new IOException("Resource temporarily unavailable");});
+                var before=images(f);var oldLevel=Files.readAllBytes(f.world.resolve("level.dat"));
+                owner.scheduledFunctions().orElseThrow().schedule("fixture:pending_mixed",10101,
+                        new SavedScheduledFunctions.Callback(SavedScheduledFunctions.Kind.FUNCTION,"fixture:pending_mixed"));
+                owner.randomSequences().orElseThrow().draw("fixture:loot",44);
+                check(owner.stopwatches().orElseThrow().create("fixture:pending_mixed"),"mixed deferred watch");
+                check(owner.changeClock("minecraft:overworld",true,7).changed(),"mixed actual clock");
+                owner.stockGameRules().set("random_tick_speed",4);
+                save.rescueTick(44);owner.bringAutosaveForward(1);check(owner.completedTick(6000),"mixed deferred production cut");
+                var batches=frames(f).stream().filter(b->b.tick()==44).toList();
+                var expected=List.of("level.dat","data/minecraft/world_clocks.dat",KEYS.get(1),KEYS.get(0),"data/minecraft/game_rules.dat",KEYS.get(2));
+                check(batches.size()==1&&batches.getFirst().records().stream().map(RescueJournalFrames.Record::key).toList().equals(expected),"mixed deferred common ordered frame");
+                var intended=new LinkedHashMap<String,byte[]>();for(var row:batches.getFirst().records())intended.put(row.key(),row.payload());
+                check(clock.hasPendingLevel()&&save.ordinaryOwedFamilies().size()==4&&Arrays.equals(attempts,new int[]{1,2,2,2}),"four physical deferred generations");
+                same(images(f),before,"failed targets retained");
+                check(Arrays.equals(oldLevel,Files.readAllBytes(f.world.resolve("level.dat"))),"old level retained");
+                for(var key:List.of(expected.get(1),expected.get(4)))check(Arrays.equals(intended.get(key),Files.readAllBytes(f.world.resolve(key))),"healthy sibling landed "+key);
+                check(!save.checkpointDrainedRescue(),"owed union not pruned");
+                // The live owner changed after capture; retries must not
+                // accidentally serialize it or retire its distinct dirtiness.
+                owner.scheduledFunctions().orElseThrow().schedule("fixture:younger",10102,
+                        new SavedScheduledFunctions.Callback(SavedScheduledFunctions.Kind.FUNCTION,"fixture:younger"));
+                owner.randomSequences().orElseThrow().draw("fixture:loot",45);
+                check(owner.stopwatches().orElseThrow().create("fixture:younger"),"younger watch");
+                owner.stockGameRules().set("random_tick_speed",5);
+                Thread.sleep(1100);
+                owner.completedTick(6000);lane.submit(()->{}).get(10,TimeUnit.SECONDS);owner.completedTick(6000);
+                check(save.ordinaryOwedFamilies().isEmpty()&&!clock.hasPendingLevel(),"all debts physically accepted");
+                for(var key:expected)check(Arrays.equals(intended.get(key),Files.readAllBytes(f.world.resolve(key))),"deferred retry exact old payload "+key);
+                check(Arrays.equals(oldLevel,Files.readAllBytes(f.world.resolve("level.dat_old"))),"accepted backup");
+                save.rescueTick(45);owner.bringAutosaveForward(1);check(owner.completedTick(6000),"younger actual mixed cut");
+                var younger=frames(f).stream().filter(b->b.tick()==45).toList();
+                check(younger.size()==1,"younger retained distinct ordered cut");
+                for(var row:younger.getFirst().records())check(Arrays.equals(row.payload(),Files.readAllBytes(f.world.resolve(row.key()))),"younger physical exact");
+                exact=images(f);
+            }
+        }
+        cold(f,exact);
+        System.out.println("mixed native order with four physical refusals, two accepted siblings, exact named debt/backoff, younger actual cut and cold");
+    }
     public static void main(String... args)throws Exception{
         var root=Files.createTempDirectory("stock-ancillary-ready");
         try{
@@ -469,6 +566,7 @@ public final class StockOrdinaryAncillaryReadyTest {
             catch(UnsupportedOperationException|IllegalArgumentException unavailable){
                 calcite.test.StandaloneSkip.missing("unix:nlink physical identity");return;
             }
+            if(args.length==1&&args[0].equals("mixed")){ String a=System.getenv("CALCITE_TEST_PLAY_ASSETS");mixedOnline(fixture(root.resolve("mixed"),Path.of(a)),Path.of(a));mixedRefusal(fixture(root.resolve("mixed-refusal"),Path.of(a)),Path.of(a));return;}
             var a=healthy(fixture(root.resolve("scalar"),null),false,null);
             var b=healthy(fixture(root.resolve("group"),null),true,args.length==0?null:Path.of(args[0]));
             for(int i=0;i<a.cuts.size();i++)same(a.cuts.get(i),b.cuts.get(i),"exact healthy default vs selected pair "+i);
@@ -488,6 +586,8 @@ public final class StockOrdinaryAncillaryReadyTest {
             if(assets!=null){
                 actualOnline(fixture(root.resolve("online"),Path.of(assets)),Path.of(assets));
                 onlinePair(fixture(root.resolve("online-pair"),Path.of(assets),2),Path.of(assets));
+                mixedOnline(fixture(root.resolve("mixed"),Path.of(assets)),Path.of(assets));
+                mixedRefusal(fixture(root.resolve("mixed-refusal"),Path.of(assets)),Path.of(assets));
             }
             System.out.println("healthy ready cut journal forces "+a.forces+" -> "+b.forces+"; 6 exact typed physical rows");
         }finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
