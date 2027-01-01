@@ -24,6 +24,7 @@ public final class FreshStockLighting {
             if(handoff!=null&&handoff.document==document){
                 var prepared=handoff.takePrepared(dimension);
                 if(prepared!=null)return prepared;
+                if(handoff.retainedLive)throw new java.io.IOException("retained generated live body already consumed or dimension differs");
             }
             var light=document.tag().children().get("isLightOn");
             boolean lit=light instanceof ByteTag b && b.value()!=0;
@@ -34,23 +35,28 @@ public final class FreshStockLighting {
 
     /** CAL-3084/CAL-2583: the exact generated engine's empty-layer receipt.
      * Only finish issues one; ordinary saves do not serialize these zero
-     * arrays and the published packet remains the checked NBT projection.
+     * arrays and ordinary publication remains the checked NBT projection.
+     * The authenticated retained live owner additionally carries its
+     * one-shot exact generated palette body.
      * The receipt can add present-but-implicit-zero layers only, never
      * substitute a nonzero layer or authorize a different terrain body. */
     public static final class Handoff {
         private final ChunkNbtDocument document;
         private final java.util.BitSet sky,block;
-        private final boolean startup;
+        private final boolean startup,retainedLive;
         private final SavedChunkFeed.Dimension preparedDimension;
         private SavedChunkFeed.LoadedChunk prepared;
         private Handoff(ChunkNbtDocument document,ChunkPacket.Light light) {
-            this.document=document;startup=false;preparedDimension=null;
+            this.document=document;startup=false;retainedLive=false;preparedDimension=null;
             sky=java.util.BitSet.valueOf(light.emptySkyMask());
             block=java.util.BitSet.valueOf(light.emptyBlockMask());
         }
 
         private Handoff(SavedChunkFeed.LoadedChunk body,SavedChunkFeed.Dimension dimension){
-            document=body.originalDocument();startup=true;preparedDimension=dimension;prepared=body;
+            this(body,dimension,false);
+        }
+        private Handoff(SavedChunkFeed.LoadedChunk body,SavedChunkFeed.Dimension dimension,boolean retainedLive){
+            document=body.originalDocument();startup=true;this.retainedLive=retainedLive;preparedDimension=dimension;prepared=body;
             sky=new java.util.BitSet();block=new java.util.BitSet();
         }
         private synchronized SavedChunkFeed.LoadedChunk takePrepared(SavedChunkFeed.Dimension dimension){
@@ -88,7 +94,12 @@ public final class FreshStockLighting {
      * packet and the same document that was physically committed. */
     static Full publishedFull(Generated generated,ChunkPacket packet,SavedChunkTicks.Queues ticks) {
         var source=generated.document();var handoff=generated.full().handoff();
-        return new Full(packet,ticks,source,handoff!=null&&handoff.document==source?handoff:null);
+        // Only the separately authenticated retained completion carries
+        // the actual native live palette/implicit light body. The ordinary
+        // physical decoder still validates the same exact saved document;
+        // other publication routes retain their original cold projection.
+        return new Full(handoff!=null&&handoff.document==source&&handoff.retainedLive?generated.full().packet():packet,
+                ticks,source,handoff!=null&&handoff.document==source?handoff:null);
     }
     public record Generated(Full full,ChunkNbtDocument document,List<CompoundTag> entities,Map<Integer,PoiChunkData.Section> pois) {
         public Generated {Objects.requireNonNull(full);Objects.requireNonNull(document);entities=List.copyOf(entities);pois=Map.copyOf(pois);}
@@ -97,6 +108,31 @@ public final class FreshStockLighting {
     public static Generated finish(ChunkPos center,Map<ChunkPos,FreshStockDecoration.Column> decorated,boolean sky,
                                    SavedChunkTicks tickCodec,long gameTime) {
         return finish(center,decorated,tickCodec,gameTime,settle(center,decorated,sky,GeneratedBlockRegistry.stock()));
+    }
+
+    /** Real retained generation FINISH for an ordinary ticket. Preserve
+     * the actual generated section palette and light layers until its
+     * one-shot owner installation, rather than using the different cold
+     * palette order from a disk round trip for the first client send.
+     * This method is bound to the opaque completed retained stream, not an
+     * arbitrary supplied generated document or external packet. */
+    public static Generated finishRetainedTicket(StockWorldGeneration.RetainedFinish result,boolean sky,
+                                                  SavedChunkTicks tickCodec,long gameTime)throws java.io.IOException{
+        var center=result.stream().center();
+        var generated=finish(center,result.columns(),sky,tickCodec,gameTime);
+        var source=generated.document();var actual=result.columns().get(center).terrain().column();
+        var dim=new SavedChunkFeed.Dimension(actual.minY(),actual.sectionCount(),sky);
+        var cold=SavedChunkFeed.decodeStock(source,dim);
+        // The same generated light handoff supplies the explicit empty
+        // layers omitted by its NBT. The cold reader independently validates
+        // all retained fields before the actual generated body can be lent.
+        var lit=generated.full().handoff().restore(cold,dim);
+        var body=new SavedChunkFeed.LoadedChunk(center,actual,lit.sky(),lit.block(),
+                generated.full().packet().blockEntities(),lit.entityPositions(),source,null);
+        if(!java.util.Arrays.equals(body.packet().encode(),generated.full().packet().encode()))
+            throw new java.io.IOException("retained generated palette/light body differs from its actual packet");
+        var full=new Full(generated.full().packet(),generated.full().ticks(),source,new Handoff(body,dim,true));
+        return new Generated(full,source,generated.entities(),generated.pois());
     }
 
     /** Borrow the native post-LIGHT center only on the original-mob path. The

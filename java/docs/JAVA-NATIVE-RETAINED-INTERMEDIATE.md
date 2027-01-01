@@ -1,6 +1,6 @@
 # Native retained generation completion handoff
 
-The one-retained ordinary stock source now has an actual intermediate `Done.Decorated` handoff through `FreshStockDecoration`, `StockWorldGeneration.RetainedWorker`, `LiveDecorationJobs` and the existing `TicketedStockChunks` level owner. This is an explicit bounded existing-ticket entry, not the default fresh generator route. The default asynchronous saved-neighborhood selection and center publication have not been changed, and no new ticket, physical save, plugin/replay or provider authority is granted.
+The one-retained ordinary stock source now has an actual intermediate `Done.Decorated` handoff through `FreshStockDecoration`, `StockWorldGeneration.RetainedWorker`, `LiveDecorationJobs` and the existing `TicketedStockChunks` level owner. This report covers the intermediate receiver in isolation. The later [bounded ordinary retained FULL route](JAVA-NATIVE-RETAINED-PRODUCTION.md) now binds it to the actual asynchronous saved-neighborhood/center publication, without a new ticket or plugin/replay/provider authority.
 
 The worker emits only an actual completed decoration, after its native cursor moves. Each immutable event binds the same original raw READ, exact generator instance, center/retained position, ordinal, and ordered section writes. Empty native completions are retained in the event sequence. A dispatched worker holds the ordinary overlapping decoration claim until the level actually accepts/refuses the event; no executor thread is blocked awaiting the owner and no CPU-meter duration spans that wait. The next stage cannot advance, and the worker's FINISH cannot be taken, until the prior one-shot completion is acknowledged. The public result is delivered only after the owner checks the terminal source, holder, demand and count again.
 
@@ -16,7 +16,7 @@ Pinned Calcite `0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0`, compiler `ff3db0faa92
 
 | probe | native/Java result |
 | --- | ---: |
-| center FINISH lit FULL | 50,357 bytes, SHA `6a8022ae81ea9e561299375672b09a3fe2af3dfabf0cb712e0ae25c166756c17` |
+| center FINISH lit FULL | 50,357 bytes, SHA `6a8022ae81ea9e561299375672b09a3fe2af3dfabf0cb712e0ae25c9812715d9` |
 | center FINISH full packet | 44,324 bytes, SHA `e78fbfe945c44fd87aeb4a7a53b61838b5742927fd77f1c01a87a3489d08611d` |
 | retained live terrain/light packet projection | 52,588 bytes, SHA `41cd614c43d6ff8590161c7b0179668a90c729f2453366ef6adb64b75c0b9946` |
 | retained later ordinary save/cold read | 62,144 bytes, SHA `bb4ec6fa71e269b7660cc5011fc057dcc31c8d27c51b76034cd2357fc9789d54` |
@@ -24,4 +24,4 @@ Pinned Calcite `0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0`, compiler `ff3db0faa92
 
 Two additional physical cases withdraw after five accepted events / 217 waiting tuples, preserving precisely that prefix when the body later arrives and refusing the unaccepted next event, and replace the saved retained source after the same prefix: both its outstanding event and its 217 queued tuples refuse at the actual later body acceptance. The newer physical slot is unchanged and its ordinary holder can subsequently load without those edits. The independently validated dungeon BE packet projection belongs to its own owner, not this stream.
 
-Run `calcite.runtime.StockRetainedIntermediateHandoffTest` with assertions and the verified `CALCITE_TEST_PLAY_ASSETS`. Default native scheduled generation admission still requires binding this source to the existing asynchronous center read/neighbor closure and center publish receipt, including its other sidecars and concurrent provider/replay lifetime. A private FINISH result cannot fabricate a loaded center. No claim of whole-server parity, shared generation throughput or new provider paths is made.
+Run `calcite.runtime.StockRetainedIntermediateHandoffTest` with assertions and the verified `CALCITE_TEST_PLAY_ASSETS`. The explicit diagnostic entry still cannot fabricate a loaded center. See the later production route for the bounded ordinary actual center read/closure and publish receipt; concurrent provider/replay and broader sidecar admission remain separate. No claim of whole-server parity, shared generation throughput or new provider paths is made.

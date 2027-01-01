@@ -138,6 +138,15 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
          * This check must not load a holder, stage any POI or write. */
         default boolean proveRetainedSectionSource(StockWorldGeneration source,StockWorldGeneration.RetainedSource result)throws IOException{return false;}
         default boolean proveRetainedStreamCut(StockWorldGeneration source,StockWorldGeneration.RetainedStream stream)throws IOException{return false;}
+        /** Issued only from the actual missing FULL read and its detached
+         * saved-neighborhood cut, with exact physical source/absence. */
+        default Optional<StockWorldGeneration.RetainedWorker> prepareRetainedForTicket(ChunkPos at,
+                StockWorldGeneration source,List<ChunkNbtDocument> neighbors,AtomicBoolean permitted)throws IOException{return Optional.empty();}
+        /** One-shot bound owner result; check the same physical source and
+         * center absence inside the ordinary center publication lease. */
+        default Optional<FreshStockLighting.Full> publishRetainedForTicket(ChunkPos at,
+                StockWorldGeneration source,FreshStockLighting.Generated generated,AtomicBoolean permitted,
+                java.util.function.Consumer<Boolean> origin,RetainedPublication proof)throws IOException{return Optional.empty();}
         /** Revalidate the complete already-held ordinary stock upgrade read cut. No generation or source loading. */
         default boolean proveDryUpgrade(ChunkPos center,List<ChunkNbtDocument> source,boolean chestCenter)throws IOException{return false;}
         /** Native StructureCheck's saved-start scan, distinct from loading the pieces for geometry. */
@@ -334,10 +343,32 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     }
 
     /** A worker owns only the immutable returned halo cut, not the live holder's fields. */
-    private sealed interface PendingPublication permits GeneratedPending,SavedPending{}
+    private sealed interface PendingPublication permits GeneratedPending,SavedPending,RetainedPrepared,RetainedGeneratedPending{}
     private record GeneratedPending(FreshStockLighting.Generated full,List<StockGenerationFarm.Animal> animals,
                                List<StockWorldGeneration.LateDecoration> late,List<LegacyTerrainBlender.PackedReceipt> blending,
                                boolean strictFarm) implements PendingPublication{}
+    private record RetainedPrepared(StockWorldGeneration.RetainedWorker worker,long time) implements PendingPublication{}
+    private record RetainedGeneratedPending(StockWorldGeneration.RetainedFinish finish,FreshStockLighting.Generated generated) implements PendingPublication{}
+    /** Issued only by the current center's owner after the actual native
+     * intermediate stream and terminal stage. No generic storage caller can
+     * mint permission for a different body, generator or withdrawn permit. */
+    public static final class RetainedPublication{
+        private final StockWorldGeneration source;
+        private final StockWorldGeneration.RetainedFinish finish;
+        private final FreshStockLighting.Generated body;
+        private final AtomicBoolean permit;
+        private boolean claimed;
+        private RetainedPublication(StockWorldGeneration source,StockWorldGeneration.RetainedFinish finish,
+                                    FreshStockLighting.Generated body,AtomicBoolean permit){
+            this.source=source;this.finish=finish;this.body=body;this.permit=permit;
+        }
+        public StockWorldGeneration.RetainedStream stream(){return finish.stream();}
+        public synchronized boolean claim(StockWorldGeneration stock,ChunkPos at,FreshStockLighting.Generated body,AtomicBoolean permit){
+            if(claimed||source!=stock||this.body!=body||this.permit!=permit||!permit.get()||
+                    !finish.stream().center().equals(at)||!finish.stream().belongsTo(stock))return false;
+            claimed=true;return true;
+        }
+    }
     /** Single-use proof produced only from the live ticket worker's exact source plan and
      * owner-thread saved constructor results. A direct storage caller cannot mint it. */
     public static final class FarmPublication {
@@ -383,6 +414,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         // Generated section changes are live, not independently unsaved.
         // Keep the exact physical before-image for a later ordinary save.
         ChunkNbtDocument retainedSectionBefore;
+        LiveDecorationJobs.RetainedJob retainedJob;
         Map<ChunkPos,FreshStockLighting.Full> halo=Map.of();
         long haloRevision;
         boolean haloPreparing,haloNeedsRead;
@@ -522,50 +554,53 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         final AtomicBoolean permit;
         final java.util.ArrayList<StockWorldGeneration.RetainedDecorationCompletion> waiting=new java.util.ArrayList<>();
         int accepted,sets,waitingSets;
-        Work held;
+        Work held,centerOwner;
         ChunkNbtDocument document;
         long version;
         boolean terminal;
-        RetainedRun(LiveDecorationJobs.RetainedJob job,ChunkDistanceManager.Demand demand,AtomicBoolean permit){
-            this.job=job;this.stream=job.stream();this.demand=demand;this.permit=permit;
+        RetainedRun(LiveDecorationJobs.RetainedJob job,ChunkDistanceManager.Demand demand,AtomicBoolean permit,Work centerOwner){
+            this.job=job;this.stream=job.stream();this.demand=demand;this.permit=permit;this.centerOwner=centerOwner;
         }
     }
     private final Map<ChunkPos,RetainedRun> retainedRuns=new LinkedHashMap<>();
+    private final Map<ChunkPos,ChunkDistanceManager.Demand> retainedDeclined=new HashMap<>();
     private record StreamArrival(RetainedRun run,LiveChunkLighting.GeneratedSectionPlan plan){}
 
-    /** Exact existing FULL demand, exact retained READ and existing ordinary
-     * source. This issues the worker/level event handoff only: it cannot
-     * publish a generated center, start a new ticket or enable the default
-     * generation path. The latter still needs independent BE/sidecar parity. */
+    /** Explicit intermediate-only diagnostic entry. Normal requested FULL
+     * uses startRetainedRun with its already existing Work and permit. */
     Optional<LiveDecorationJobs.RetainedJob> beginRetainedSectionJob(ChunkPos center,ChunkNbtDocument source)throws IOException{
-        check();var at=source.position();var demand=tickets.fullDemand(center.pack()).orElse(null);
-        if(stopping||stockReadyTape!=null||tickets.hasActivePregen()||demand==null||
-                !(generate instanceof StockWorldGeneration stock)||!dimension.equals(new SavedChunkFeed.Dimension(-64,24,true))||
-                work.containsKey(center)||borders.containsKey(center)||retainedSetsWaiting.containsKey(at)||
-                retainedRuns.containsKey(at)||retainedRuns.size()>=8||
+        check();var demand=tickets.fullDemand(center.pack()).orElse(null);
+        if(demand==null||work.containsKey(center)||!(generate instanceof StockWorldGeneration stock))return Optional.empty();
+        return startRetainedRun(stock.beginRetainedStream(center,source),demand,new AtomicBoolean(true),null);
+    }
+    private Optional<LiveDecorationJobs.RetainedJob> startRetainedRun(StockWorldGeneration.RetainedWorker worker,
+            ChunkDistanceManager.Demand demand,AtomicBoolean permit,Work centerOwner)throws IOException{
+        var stream=worker.stream();var center=stream.center();var at=stream.retainedPosition();
+        if(stopping||stockReadyTape!=null||tickets.hasActivePregen()||!permit.get()||
+                !tickets.fullDemand(center.pack()).filter(demand::equals).isPresent()||
+                !(generate instanceof StockWorldGeneration stock)||!stream.belongsTo(stock)||
+                !dimension.equals(new SavedChunkFeed.Dimension(-64,24,true))||
+                work.get(center)!=centerOwner||centerOwner!=null&&(centerOwner.permitted!=permit||!centerOwner.demand.equals(demand))||
+                borders.containsKey(center)||retainedSetsWaiting.containsKey(at)||retainedRuns.containsKey(at)||retainedRuns.size()>=8||
                 retainedRuns.values().stream().anyMatch(run->run.stream.center().equals(center)))return Optional.empty();
-        var worker=stock.beginRetainedStream(center,source);var stream=worker.stream();
-        if(!retainedColdAreaClear(stream)||!storage.proveRetainedStreamCut(stock,stream)||!retainedBarrierSettled())return Optional.empty();
+        if(!retainedColdAreaClear(stream,centerOwner)||!storage.proveRetainedStreamCut(stock,stream)||!retainedBarrierSettled())return Optional.empty();
         var current=work.get(at);
-        // The first retained READ is an exact original holder or a source
-        // that is not delivered yet. No mutable replacement can masquerade
-        // as that saved body.
         if(current!=null&&current.editable!=null&&(!retainedHeld(current,at)||
                 current.retainedSectionBefore!=null||
-                LiveChunkLighting.prepareGeneratedSections(current.editable,stream,List.of(),
-                        current.editable.originalDocument(),0).isEmpty()))return Optional.empty();
-        var permit=new AtomicBoolean(true);
+                LiveChunkLighting.prepareGeneratedSections(current.editable,stream,List.of(),current.editable.originalDocument(),0).isEmpty()))
+            return Optional.empty();
         var job=decorations.startRetained(worker,permit);
-        var run=new RetainedRun(job,demand,permit);
+        var run=new RetainedRun(job,demand,permit,centerOwner);
         if(current!=null&&current.editable!=null)bindRetained(run,current);
         retainedRuns.put(at,run);return Optional.of(job);
     }
     private static boolean retainedArea(ChunkPos center,ChunkPos other){
         return Math.abs((long)center.x()-other.x())<=16&&Math.abs((long)center.z()-other.z())<=16;
     }
-    private boolean retainedColdAreaClear(StockWorldGeneration.RetainedStream stream){
+    private boolean retainedColdAreaClear(StockWorldGeneration.RetainedStream stream,Work centerOwner){
         var center=stream.center();var retained=stream.retainedPosition();
-        for(var at:work.keySet())if(!at.equals(retained)&&retainedArea(center,at))return false;
+        if(work.get(center)!=centerOwner)return false;
+        for(var at:work.keySet())if(!at.equals(retained)&&!(at.equals(center)&&centerOwner!=null)&&retainedArea(center,at))return false;
         for(var at:borders.keySet())if(retainedArea(center,at))return false;
         for(var at:startsWork.keySet())if(retainedArea(center,at))return false;
         for(var at:withdrawing.keySet())if(retainedArea(center,at))return false;
@@ -591,7 +626,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 !retainedBarrierSettled()||!storage.proveRetainedSectionSource(stock,stream)||
                 !tickets.fullDemand(stream.center().pack()).filter(run.demand::equals).isPresent())return false;
         int writes=event.decoration().sets().size();
-        if(writes>65536-run.sets||!retainedColdAreaClear(stream)||
+        if(writes>65536-run.sets||!retainedColdAreaClear(stream,run.centerOwner)||
                 writes!=0&&!storage.proveRetainedStreamCut(stock,stream))return false;
         if(current==null||current.editable==null){
             // An earlier owner cannot be silently replaced by a pending input.
@@ -652,7 +687,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                                 throw new IOException("retained FINISH overtook its native decoration barriers");
                             if(!(generate instanceof StockWorldGeneration stock)||!run.permit.get()||
                                     !tickets.fullDemand(stream.center().pack()).filter(run.demand::equals).isPresent()||
-                                    !retainedColdAreaClear(stream)||!storage.proveRetainedStreamCut(stock,stream)||
+                                    !retainedColdAreaClear(stream,run.centerOwner)||!storage.proveRetainedStreamCut(stock,stream)||
                                     run.held!=null&&(work.get(stream.retainedPosition())!=run.held||
                                             !retainedHeld(run.held,stream.retainedPosition())||
                                             run.held.editable.originalDocument()!=run.document||
@@ -670,7 +705,12 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                     }
                 }
             }
-            if(run.terminal&&run.waiting.isEmpty())retainedRuns.remove(slot.getKey(),run);
+            if(refusal!=null&&run.centerOwner!=null){
+                run.centerOwner.failure=refusal;run.centerOwner.permitted.set(false);
+            }
+            if(run.terminal&&run.centerOwner!=null&&!run.centerOwner.permitted.get()&&run.centerOwner.job.isDone())
+                run.centerOwner=null;
+            if(run.terminal&&run.centerOwner==null&&run.waiting.isEmpty())retainedRuns.remove(slot.getKey(),run);
             if(refusal!=null)throw refusal;
         }
     }
@@ -696,9 +736,36 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private void applyStreamArrival(ChunkPos at,Work holder,StreamArrival arrival){
         var run=arrival.run();applyRetainedSectionSets(at,holder,arrival.plan());
         bindRetained(run,holder);run.waiting.clear();run.waitingSets=0;
-        if(run.terminal)retainedRuns.remove(at,run);
+        if(run.terminal&&run.centerOwner==null)retainedRuns.remove(at,run);
     }
-    private void cancelRetainedJobs(){for(var run:retainedRuns.values())if(run.job!=null)run.job.cancel();}
+    private boolean retainedReserved(ChunkPos at,boolean full){
+        if(retainedRuns.isEmpty())return false;
+        for(var run:retainedRuns.values())if(run.centerOwner!=null&&retainedArea(run.stream.center(),at)){
+            if(full&&(at.equals(run.stream.center())||at.equals(run.stream.retainedPosition())))continue;
+            return true;
+        }
+        return false;
+    }
+    private void releaseRetainedCenter(Work owner){
+        if(owner.retainedJob==null)return;
+        var at=owner.retainedJob.stream().retainedPosition();var run=retainedRuns.get(at);
+        if(run!=null&&run.centerOwner==owner){
+            run.centerOwner=null;
+            if(run.terminal&&run.waiting.isEmpty())retainedRuns.remove(at,run);
+        }
+        owner.retainedJob=null;
+    }
+    private void cancelRetainedCenter(Work owner){
+        if(owner.retainedJob==null)return;
+        owner.retainedJob.cancel();
+        if(owner.job.isDone())releaseRetainedCenter(owner);
+    }
+    private void cancelRetainedJobs(){
+        for(var run:retainedRuns.values()){
+            if(run.job!=null)run.job.cancel();
+            if(run.centerOwner!=null)run.centerOwner.permitted.set(false);
+        }
+    }
 
     /** The owner-side Done.Decorated effects, in the worker's order. An absent
      * body receives an immutable waiting receipt; no new ticket is asked.
@@ -780,7 +847,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     /** Explicit level-44 owner turn. Ordinary FULL and light-border scheduling do not
      * launch these new workers, and diagnostic tapes still refuse this unported cut. */
     boolean advanceStartsStage(ChunkPos at)throws IOException{
-        check();if(stopping||!supportsStartsStage()||stockReadyTape!=null&&!locateReadTurn||
+        check();if(stopping||retainedReserved(at,false)||!supportsStartsStage()||stockReadyTape!=null&&!locateReadTurn||
                 tickets.loadingLevel(at.pack())<=ChunkDistanceManager.LIGHT_BORDER)return false;
         var demand=tickets.startsDemand(at.pack()).orElse(null);
         var current=startsWork.get(at);
@@ -1024,6 +1091,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             if(retainedCenter)return false;
         }
         var demand=tickets.fullDemand(position.pack()).orElse(null);
+        if(!retainedRuns.isEmpty()&&retainedReserved(position,demand!=null))return false;
         var current=work.get(position);
         boolean startedHalo=false;
         if(current!=null&&current.demand==null) {
@@ -1107,6 +1175,9 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                     stagedPublication?StockWorkReceipt.JobKind.FULL_STAGED:StockWorkReceipt.JobKind.FULL,position,demand);
             boolean farm=stockReadyTape==null&&generationFarmOwner!=null&&generationFarmOwner.generationFarmEnabled();
             boolean strictFarm=storage.requiresGeneratedFarmProof();
+            boolean tryRetained=stockReadyTape==null&&!tickets.hasActivePregen()&&!farm&&!strictFarm&&prior==null&&
+                    generate instanceof StockWorldGeneration&&dimension.minY()==-64&&dimension.sections()==24&&dimension.hasSky()&&
+                    !demand.equals(retainedDeclined.get(position));
             created.job=ownJob(receipt,decorations.submit(()->{
                 if(!created.permitted.get())return CompletableFuture.completedFuture(Optional.empty());
                 var read=storage.readForTicket(position,created.permitted,generate,prior instanceof SavedBorder saved?saved:null);
@@ -1132,6 +1203,12 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 if(existing.isPresent())return CompletableFuture.completedFuture(prepareHalo(position,existing,demand,created.permitted,created.permitted,mayAwaitHalo));
                 var neighbors=storage.neighbors(position);
                 if(!created.permitted.get())return CompletableFuture.completedFuture(Optional.empty());
+                if(tryRetained&&neighbors.size()==1){
+                    var retained=storage.prepareRetainedForTicket(position,(StockWorldGeneration)generate,neighbors,created.permitted);
+                    if(retained.isPresent()&&created.permitted.get())
+                        return CompletableFuture.completedFuture(Optional.of(new HaloRead(demand,null,0,Map.of(),Set.of(),
+                                new RetainedPrepared(retained.orElseThrow(),time))));
+                }
                 var reused=prior instanceof Decorated fresh && sameInputs(fresh.inputs,neighbors)?fresh:null;
                 var cohort=reused==null?beginFreshCohort(position,neighbors):null;
                 var room=reused!=null?reused.freshFinishRoom:
@@ -1179,7 +1256,37 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             try{
                 var read=current.job.get().orElse(null);
                 var full=read==null?null:read.body();
-                if(read!=null&&read.publication() instanceof SavedPending pending){
+                if(read!=null&&read.publication() instanceof RetainedPrepared prepared){
+                    if(!read.demand().equals(current.demand)||!position.equals(prepared.worker().stream().center())||
+                            !current.permitted.get()){
+                        current.failure=new IOException("retained READ belongs to another FULL demand");
+                        current.permitted.set(false);throw current.failure;
+                    }
+                    var started=startRetainedRun(prepared.worker(),demand,current.permitted,current);
+                    if(started.isEmpty()){
+                        // No intermediate effect was accepted. The original
+                        // full path may re-read a changed source once, without
+                        // retrying admission for this same holder generation.
+                        retainedDeclined.put(position,demand);retire(position,current);return startedHalo;
+                    }
+                    var running=started.orElseThrow();current.retainedJob=running;
+                    var permit=current.permitted;
+                    current.job=running.finished().thenCompose(result->{
+                        if(result==null||!permit.get())return CompletableFuture.completedFuture(Optional.empty());
+                        return decorations.submit(()->{
+                            if(!permit.get())return CompletableFuture.completedFuture(Optional.empty());
+                            var room=decorations.cpuRoom();if(room!=null)room.waitBeforeStage(permit);
+                            if(!permit.get())return CompletableFuture.completedFuture(Optional.empty());
+                            long began=room==null?0:room.stageStarted();
+                            FreshStockLighting.Generated generated;
+                            try{generated=FreshStockLighting.finishRetainedTicket(result,sky,tickCodec,prepared.time());}
+                            finally{if(room!=null)room.stageFinished(began);}
+                            if(!permit.get())return CompletableFuture.completedFuture(Optional.empty());
+                            return CompletableFuture.completedFuture(Optional.of(new HaloRead(demand,generated.full(),0,Map.of(),Set.of(),
+                                    new RetainedGeneratedPending(result,generated))));
+                        });
+                    });
+                }else if(read!=null&&read.publication() instanceof SavedPending pending){
                     if(!read.demand().equals(current.demand)||!pending.columns().containsKey(position)){
                         current.failure=new IOException("saved promotion result differs from its ticket");
                         current.permitted.set(false);throw current.failure;
@@ -1194,11 +1301,26 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                     current.job=ownJob(receipt,decorations.submit(()->CompletableFuture.completedFuture(
                             prepareHalo(position,pending.finish().save(pending.columns()),demand,
                                     publishing.permitted,publishing.permitted,mayAwaitHalo))));
-                }else if(full==null)retire(position,current);
+                }else if(full==null){
+                    if(current.retainedJob!=null)retainedDeclined.put(position,demand);
+                    retire(position,current);
+                }
                 else if(!read.demand().equals(current.demand)||!full.packet().position().equals(position)
                         ||full.document()!=null&&!full.document().position().equals(position)){
                     current.failure=new IOException("loaded chunk position differs from its ticket");
                     current.permitted.set(false);throw current.failure;
+                }else if(read.publication() instanceof RetainedGeneratedPending pending){
+                    var stock=(StockWorldGeneration)generate;var finish=pending.finish();
+                    if(!current.permitted.get()||current.retainedJob==null||current.retainedJob.finished().getNow(null)!=finish||
+                            !finish.stream().center().equals(position)||!retainedColdAreaClear(finish.stream(),current)){
+                        current.failure=new IOException("retained FINISH lost its actual center owner");
+                        current.permitted.set(false);cancelRetainedCenter(current);throw current.failure;
+                    }
+                    var proof=new RetainedPublication(stock,finish,pending.generated(),current.permitted);
+                    current.generated=null;var publishing=current;
+                    current.job=decorations.submit(()->CompletableFuture.completedFuture(prepareHalo(position,
+                            storage.publishRetainedForTicket(position,stock,pending.generated(),publishing.permitted,
+                                    won->publishing.generated=won,proof),demand,publishing.permitted,publishing.permitted,false)));
                 }else if(read.publication() instanceof GeneratedPending pending){
                     if(!current.permitted.get()){retire(position,current);return startedHalo;}
                     var generated=pending.full();
@@ -1221,6 +1343,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                     }));
                 }else {
                     current.full=full;acceptHalo(current,read);
+                    releaseRetainedCenter(current);
                     retainBlending(read.blending());
                     borders.remove(position);
                     if(full.document()!=null)installHalo(position,current);
@@ -1229,7 +1352,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             }catch(InterruptedException interrupted){
                 Thread.currentThread().interrupt();throw new IOException("chunk completion interrupted",interrupted);
             }catch(ExecutionException failed){
-                current.permitted.set(false);
+                current.permitted.set(false);cancelRetainedCenter(current);
                 current.failure=failed.getCause() instanceof IOException io?io:
                         new IOException("chunk generation or storage failed",failed.getCause());
                 throw current.failure;
@@ -1535,6 +1658,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     /** Retire stale generations after the shared ticket graph has settled. */
     public void reap() {
         check();refreshPregenLight();
+        if(!retainedDeclined.isEmpty())retainedDeclined.entrySet().removeIf(e->!tickets.fullDemand(e.getKey().pack()).filter(e.getValue()::equals).isPresent());
         deferredBorders.entrySet().removeIf(e->!tickets.borderDemand(e.getKey().pack()).filter(e.getValue()::equals).isPresent());
         for(var e:List.copyOf(borders.entrySet()))
             if(tickets.borderDemand(e.getKey().pack()).filter(e.getValue().demand::equals).isEmpty())
@@ -1618,7 +1742,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         if(pendingInhabited!=null)throw new IllegalStateException("handed region fault receipt still pending");
         closed=true;
         for(var current:work.values())current.permitted.set(false);
-        startsWork.clear();borders.clear();deferredBorders.clear();work.clear();withdrawing.clear();retainedSetsWaiting.clear();cancelRetainedJobs();retainedRuns.clear();
+        startsWork.clear();borders.clear();deferredBorders.clear();work.clear();withdrawing.clear();retainedSetsWaiting.clear();cancelRetainedJobs();retainedRuns.clear();retainedDeclined.clear();
         inhabitedDirty.clear();lightWrites.clear();lightPublications.clear();
     }
 
@@ -3039,6 +3163,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         }
         cancelHaloRead(current);
         decorations.withdrawUnstarted(current.permitted);
+        cancelRetainedCenter(current);
         // A queued fresh pass with no dispatched CPU work has returned.
         // Granted/running work must still finish before replacement.
         if(work.remove(position,current)&&!observedDone(current.job))withdrawing.put(position,current.job);
@@ -3065,7 +3190,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             for(var current:work.values())current.permitted.set(false);
             for(var border:borders.values())border.permit.set(false);
             for(var stage:startsWork.values())stage.permitted.set(false);
-            startsWork.clear();borders.clear();deferredBorders.clear();work.clear();withdrawing.clear();retainedSetsWaiting.clear();cancelRetainedJobs();retainedRuns.clear();inhabitedDirty.clear();
+            startsWork.clear();borders.clear();deferredBorders.clear();work.clear();withdrawing.clear();retainedSetsWaiting.clear();cancelRetainedJobs();retainedRuns.clear();retainedDeclined.clear();inhabitedDirty.clear();
         }
         if(failure!=null)throw failure;
     }

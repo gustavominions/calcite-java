@@ -3853,41 +3853,98 @@ requireKnownSave();
                     }
                 });
             }
+            private StockRegionInbox.RegionSpan retainedStreamScope(StockWorldGeneration.RetainedStream stream){
+                var center=stream.center();int limit=30_000_000>>4;
+                return new StockRegionInbox.RegionSpan(dimension,Math.max(-limit,center.x()-16)>>5,
+                        Math.min(limit-1,center.x()+16)>>5,Math.max(-limit,center.z()-16)>>5,Math.min(limit-1,center.z()+16)>>5);
+            }
             /** The single-retained source must actually be the only occupied
              * terrain in the existing cold look radius. Presence is observed
              * under the physical region span, not inferred from the supplied
              * detached READ or the cached legacy-neighbor index. */
             @Override public boolean proveRetainedStreamCut(StockWorldGeneration stock,
                     StockWorldGeneration.RetainedStream stream)throws IOException{
+                return ordinaryRegionRead(retainedStreamScope(stream),()->{
+                    synchronized(SavedWorldStart.this){check();return retainedStreamCutLocked(stock,stream);}
+                });
+            }
+            private boolean retainedStreamCutLocked(StockWorldGeneration stock,
+                    StockWorldGeneration.RetainedStream stream)throws IOException{
                 var center=stream.center();var retained=stream.retainedPosition();
                 int limit=30_000_000>>4;
                 int x0=Math.max(-limit,center.x()-16),x1=Math.min(limit-1,center.x()+16);
                 int z0=Math.max(-limit,center.z()-16),z1=Math.min(limit-1,center.z()+16);
-                var scope=new StockRegionInbox.RegionSpan(dimension,x0>>5,x1>>5,z0>>5,z1>>5);
-                return ordinaryRegionRead(scope,()->{
+                if(!retainedSectionScope(stock,retained)||!stream.belongsTo(stock)||
+                        retained.x()<x0||retained.x()>x1||retained.z()<z0||retained.z()>z1||
+                        center.equals(retained))return false;
+                boolean found=false;
+                for(int rx=x0>>5;rx<=x1>>5;rx++)for(int rz=z0>>5;rz<=z1>>5;rz++){
+                    awaitTerrainScope(new StockRegionInbox.Region(dimension,rx,rz));
+                    try(var file=AnvilRegionFile.openReadOnly(region,rx,rz)){
+                        if(!file.diagnostics().isEmpty())return false;
+                        var presence=file.presenceWords();
+                        for(int word=0;word<presence.length;word++)for(long bits=presence[word];bits!=0;bits&=bits-1){
+                            int slot=(word<<6)+Long.numberOfTrailingZeros(bits);
+                            int x=(rx<<5)+(slot&31),z=(rz<<5)+(slot>>>5);
+                            if(x<x0||x>x1||z<z0||z>z1)continue;
+                            if(found||x!=retained.x()||z!=retained.z()||!stream.matchesPhysical(file.read(retained).orElse(null)))return false;
+                            found=true;
+                        }
+                    }catch(java.nio.file.NoSuchFileException absent){/* genuinely absent region */}
+                }
+                return found;
+            }
+            private boolean retainedCenterSidecarsAbsent(ChunkPos at)throws IOException{
+                awaitPoiRegion(dimension,at);
+                // The retained production route is an actually absent
+                // ordinary center, not a sidecar reconstruction/merge.
+                return currentPendingPoi(pendingPois,at)==null&&VoidChunkFrontier.read(poi,at).isEmpty()&&
+                        VoidChunkFrontier.read(entities,at).isEmpty()&&
+                        Files.notExists(poi.resolve(at.externalFilename()),NOFOLLOW_LINKS)&&
+                        Files.notExists(entities.resolve(at.externalFilename()),NOFOLLOW_LINKS);
+            }
+            @Override public Optional<StockWorldGeneration.RetainedWorker> prepareRetainedForTicket(ChunkPos at,
+                    StockWorldGeneration stock,List<ChunkNbtDocument> neighbors,
+                    java.util.concurrent.atomic.AtomicBoolean permitted)throws IOException{
+                if(!permitted.get()||neighbors.size()!=1)return Optional.empty();
+                synchronized(SavedWorldStart.this){
+                    // Do not build the private retained dependency cursor
+                    // for an already unsupported normal storage profile.
+                    if(!retainedSectionScope(stock,neighbors.getFirst().position()))return Optional.empty();
+                }
+                StockWorldGeneration.RetainedWorker worker;
+                try{worker=stock.beginRetainedStream(at,neighbors.getFirst());}
+                catch(UnsupportedOperationException unsupported){return Optional.empty();}
+                var stream=worker.stream();
+                return ordinaryRegionRead(retainedStreamScope(stream),()->{
                     synchronized(SavedWorldStart.this){
                         check();
-                        if(!retainedSectionScope(stock,retained)||!stream.belongsTo(stock)||
-                                retained.x()<x0||retained.x()>x1||retained.z()<z0||retained.z()>z1||
-                                center.equals(retained))return false;
-                        boolean found=false;
-                        for(int rx=x0>>5;rx<=x1>>5;rx++)for(int rz=z0>>5;rz<=z1>>5;rz++){
-                            awaitTerrainScope(new StockRegionInbox.Region(dimension,rx,rz));
-                            try(var file=AnvilRegionFile.openReadOnly(region,rx,rz)){
-                                if(!file.diagnostics().isEmpty())return false;
-                                var presence=file.presenceWords();
-                                for(int word=0;word<presence.length;word++)for(long bits=presence[word];bits!=0;bits&=bits-1){
-                                    int slot=(word<<6)+Long.numberOfTrailingZeros(bits);
-                                    int x=(rx<<5)+(slot&31),z=(rz<<5)+(slot>>>5);
-                                    if(x<x0||x>x1||z<z0||z>z1)continue;
-                                    if(found||x!=retained.x()||z!=retained.z()||!stream.matchesPhysical(file.read(retained).orElse(null)))return false;
-                                    found=true;
-                                }
-                            }catch(java.nio.file.NoSuchFileException absent){/* genuinely absent region */}
-                        }
-                        return found;
+                        return permitted.get()&&retainedStreamCutLocked(stock,stream)&&retainedCenterSidecarsAbsent(at)&&permitted.get()
+                                ?Optional.of(worker):Optional.empty();
                     }
                 });
+            }
+            @Override public Optional<FreshStockLighting.Full> publishRetainedForTicket(ChunkPos at,
+                    StockWorldGeneration stock,FreshStockLighting.Generated generated,java.util.concurrent.atomic.AtomicBoolean permitted,
+                    java.util.function.Consumer<Boolean> origin,TicketedStockChunks.RetainedPublication proof)throws IOException{
+                if(!permitted.get()||!proof.claim(stock,at,generated,permitted))return Optional.empty();
+                var stream=proof.stream();
+                awaitTerrainScope(retainedStreamScope(stream));awaitPoiRegion(dimension,at);
+                synchronized(SavedWorldStart.this){
+                    check();
+                    // Recompare the sole retained source and exact center
+                    // absence under the same lease as the existing publisher.
+                    // Nothing is written by the admission/preflight itself.
+                    if(!permitted.get()||!retainedStreamCutLocked(stock,stream)||!retainedCenterSidecarsAbsent(at)||!permitted.get())
+                        return Optional.empty();
+                    var won=new boolean[1];
+                    var published=publishForTicket(at,generated,permitted,accepted->won[0]=accepted,List.of());
+                    // A preexisting body is never the retained generation's
+                    // accepted result, even if an external writer races the
+                    // physical lease. Its next ordinary read owns that origin.
+                    if(!won[0]||published.isEmpty())return Optional.empty();
+                    origin.accept(true);return published;
+                }
             }
             @Override public boolean proveDryUpgrade(ChunkPos center,List<ChunkNbtDocument> source,boolean chestCenter)throws IOException{
                 var scope=new StockRegionInbox.RegionSpan(dimension,(center.x()-1)>>5,(center.x()+1)>>5,

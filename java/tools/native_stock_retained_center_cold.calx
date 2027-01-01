@@ -1,0 +1,37 @@
+/// Actual native current-version saved FULL reader: the center that the
+/// retained worker finished, saved and then read back, not its live palette.
+module native_stock_retained_center_cold
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import world.pos.{ChunkPos}
+import storage.chunk.{ChunkFormat}
+import storage.region.{Compression,encode}
+import storage.regions.{ChunkRead}
+import server.chunk_jobs.{ChunkContext,prepare,pending_read,Loaded}
+import server.sending.{encode_chunk_packet}
+import world.light.{LightStates}
+import std.env.{args}
+import std.fs.{write,read}
+
+pub fn main(){
+    let a=args()
+    assert(a.len()==3,"official jar, native center FULL NBT, packet path")
+    var lines=List<Entry>()
+    let regs=load_registries(vanilla_only(vanilla_jar(a[0].copy())!),none,mut lines)!
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let biomes=regs.synced[regs.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let leaves=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,leaves,u32.wrap(biomes.entries.len()))
+    let context=ChunkContext{format:ChunkFormat.new(regs)!,table:table.copy(),min_section:-4,sections:24,sky_light:true,compression:Compression.Stored}
+    let at=ChunkPos{x:6,z:1}
+    let input=pending_read(encode(read(a[1].copy())!,Compression.Stored))
+    let Loaded.Saved(saved)=prepare(at,ChunkRead.Stored(input),context,LightStates.with_table(some(table)),mut lines) else panic("native cold center did not read FULL")
+    assert(saved.whole and saved.lighted and lines.is_empty() and saved.rest!.block_entities().is_empty(),"actual canonical saved center")
+    let packet=encode_chunk_packet(at,saved.chunk.value,saved.saved_light(),[],none)
+    println("COLD|{packet.len()}")
+    write(a[2].copy(),packet)!
+}
