@@ -156,6 +156,23 @@ final class LegacyProtoCompletion {
                 &&structuredTerminalLightingDependency(doc,dim);
     }
 
+    /** A native ordinary FULL read as RegionChunk.imposter_of, never
+     * activated or saved back. The separate READ owner checks every BE;
+     * into_imposter discards marks/ticks rather than executing post-shapes. */
+    static boolean ordinaryRetainedReadShape(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
+        var f=doc.tag().children();
+        if(doc.sourceDataVersion()!=ChunkNbtDocument.DATA_VERSION_26_4_1||!finalizedFullWithoutNoise(doc)||dim.minY()!=-64||dim.sections()!=24||!dim.hasSky()
+                ||!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(f.get("DataVersion"))
+                ||!new IntTag(dim.minSection()).equals(f.get("yPos"))||!new ByteTag((byte)1).equals(f.get("isLightOn"))
+                ||!structuredFields(f.get("structures"))||!emptyStructures(f.get("structures"))
+                ||!emptyList(f.get("entities"))||!tickRows(doc)
+                ||List.of("retrogen","blending_data","UpgradeData","calcite:provider_biomes","below_zero_retrogen","carving_mask")
+                .stream().anyMatch(f::containsKey))return false;
+        try{SavedPostProcessing.offsets(doc,dim.minY(),dim.sections());}
+        catch(IllegalArgumentException bad){return false;}
+        return litSections(doc,dim,true);
+    }
+
     static boolean structuredGapPreTerrainSource(ChunkNbtDocument doc,int minY,int sections){
         return structuredGapReferenceSource(doc)&&preservedPreTerrainInput(doc,minY,sections,true,true);
     }
@@ -895,6 +912,11 @@ final class LegacyProtoCompletion {
         for(String key:List.of("below_zero_retrogen","carving_mask"))if(f.containsKey(key))return false;
         if(!emptyList(f.get("entities"))||!retainedBlockEntities(doc,dim.minY(),dim.sections(),allowPacked))return false;
         if(!tickRows(doc)||!SavedPostProcessing.supported(doc,dim.minY(),dim.sections()))return false;
+        return litSections(doc,dim,strictReached);
+    }
+
+    private static boolean litSections(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim,boolean strictReached){
+        var f=doc.tag().children();
         if(!(f.get("Heightmaps") instanceof CompoundTag maps))return false;
         var reg=VanillaWorldRegistries.v26_4_1();
         var heights=new WorldChunk(dim.minY(),dim.sections(),ChunkProperties.vanilla26_4_1());

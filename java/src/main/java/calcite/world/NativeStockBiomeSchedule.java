@@ -14,14 +14,15 @@ import java.util.Set;
 /**
  * The native single-worker cold Generator.full order with bounded existing ring waits.
  * PEEK readiness here is purely mathematical: the caller has admitted a
- * detached all-fresh cut. No storage, holder, demand or ticket is acquired.
+ * detached fresh cut or supplied one canonical retained document. No extra
+ * storage read, holder, demand or ticket is acquired.
  * STARTS are empty markers only for the structure-free owner; the
  * structured owner executes each actual admitted block. BIOMES are
  * complete aligned tables, including the pure
  * halo beyond the existing TERRAIN set. No new terrain/decor jobs are admitted.
  */
 final class NativeStockBiomeSchedule {
-    enum Kind { FINISH, DECORATE, TERRAIN, BIOMES, STARTS, PEEK, RING }
+    enum Kind { FINISH, DECORATE, TERRAIN, BIOMES, STARTS, PEEK, RING, READ }
     record Job(Kind kind,ChunkPos pos,int ringIndex){
         Job(Kind kind,ChunkPos pos){this(kind,pos,-1);}
     }
@@ -35,11 +36,13 @@ final class NativeStockBiomeSchedule {
         Node(Job job){this.job=job;}
     }
     private final Map<Job,Node> nodes=new HashMap<>();
-    private final Set<ChunkPos> fresh=new HashSet<>();
+    private final Set<ChunkPos> peeked=new HashSet<>();
     private final List<ArrayDeque<Node>> queues=new ArrayList<>();
 
     private final StructurePlacements.RingStages rings;
-    private NativeStockBiomeSchedule(StructurePlacements.RingStages rings){
+    private final Set<ChunkPos> retained;
+    private NativeStockBiomeSchedule(StructurePlacements.RingStages rings,Set<ChunkPos> retained){
+        this.retained=Set.copyOf(retained);
         this.rings=rings;
         for(var ignored:Kind.values())queues.add(new ArrayDeque<>());
     }
@@ -48,7 +51,10 @@ final class NativeStockBiomeSchedule {
         return plan(center,terrain,decorate,null);
     }
     static List<Job> plan(ChunkPos center,List<ChunkPos> terrain,List<ChunkPos> decorate,StructurePlacements.RingStages rings){
-        var builder=new NativeStockBiomeSchedule(rings);
+        return plan(center,terrain,decorate,rings,Set.of());
+    }
+    static List<Job> plan(ChunkPos center,List<ChunkPos> terrain,List<ChunkPos> decorate,StructurePlacements.RingStages rings,Set<ChunkPos> retained){
+        var builder=new NativeStockBiomeSchedule(rings,retained);
         var end=new Job(Kind.FINISH,center);
         builder.need(end);
         var out=new ArrayList<Job>();
@@ -58,11 +64,12 @@ final class NativeStockBiomeSchedule {
         while(!builder.nodes.get(end).done){
             var peek=builder.queues.get(Kind.PEEK.ordinal()).pollFirst();
             if(peek!=null){
-                builder.fresh.add(peek.job.pos);
+                builder.peeked.add(peek.job.pos);
                 builder.complete(peek);
                 continue;
             }
-            Node next=builder.queues.get(Kind.RING.ordinal()).pollFirst();
+            Node next=builder.queues.get(Kind.READ.ordinal()).pollFirst();
+            if(next==null)next=builder.queues.get(Kind.RING.ordinal()).pollFirst();
             for(int k=0;k<Kind.PEEK.ordinal()&&next==null;k++)next=builder.queues.get(k).pollFirst();
             if(next==null)throw new IllegalStateException("cold stock dependency deadlock");
             var job=next.job;
@@ -78,7 +85,8 @@ final class NativeStockBiomeSchedule {
             out.add(job);
             builder.complete(next);
         }
-        if(!actualTerrain.equals(Set.copyOf(terrain))||!actualDecorate.equals(Set.copyOf(decorate)))
+        var expected=new HashSet<>(decorate);expected.removeAll(retained);
+        if(!actualTerrain.equals(Set.copyOf(terrain))||!actualDecorate.equals(expected))
             throw new UnsupportedOperationException("native cold order would change admitted mutable closure");
         return List.copyOf(out);
     }
@@ -90,12 +98,12 @@ final class NativeStockBiomeSchedule {
         n=new Node(j);
         nodes.put(j,n);
         if(j.kind==Kind.PEEK){
-            if(fresh.contains(j.pos)){n.done=true;return true;}
+            if(peeked.contains(j.pos)){n.done=true;return true;}
             queues.get(j.kind.ordinal()).addLast(n);
             return false;
         }
-        if(j.kind==Kind.RING){
-            queues.get(Kind.RING.ordinal()).addLast(n);
+        if(j.kind==Kind.RING||j.kind==Kind.READ){
+            queues.get(j.kind.ordinal()).addLast(n);
             return false;
         }
         // Native need(STARTS) waits for every unresolved overlapping ring
@@ -111,7 +119,7 @@ final class NativeStockBiomeSchedule {
             if(n.missing>0)return false;
         }
         expand(n);
-        return false;
+        return n.done;
     }
 
     private void expand(Node n){
@@ -121,7 +129,11 @@ final class NativeStockBiomeSchedule {
             n.missing++;
             nodes.get(d).dependents.add(n);
         }
-        if(n.missing==0)queues.get(n.job.kind.ordinal()).addLast(n);
+        if(n.missing==0){
+            // Native nothing_to_do: an already final terrain column is never decorated again.
+            if(n.job.kind==Kind.DECORATE&&retained.contains(n.job.pos)&&peeked.contains(n.job.pos))complete(n);
+            else queues.get(n.job.kind.ordinal()).addLast(n);
+        }
     }
 
     private void complete(Node n){
@@ -154,15 +166,21 @@ final class NativeStockBiomeSchedule {
                     peek(out,new ChunkPos(x+dx,z+dz));
             }
             case TERRAIN -> {
-                if(!fresh.contains(p)){peek(out,p);break;}
-                for(var q:FeatureDependencyPlan.window(p,1))peek(out,q);
+                if(!peeked.contains(p)){peek(out,p);break;}
+                if(retained.contains(p))out.add(new Job(Kind.READ,p));
+                else{
+                    for(var q:FeatureDependencyPlan.window(p,1))peek(out,q);
+                    if(out.isEmpty())for(var q:FeatureDependencyPlan.window(p,1))
+                        if(retained.contains(q))out.add(new Job(Kind.READ,q));
+                }
                 // Native still enqueues STARTS/BIOMES even when the surrounding
                 // fresh-check PEEK nodes were not all known.
                 blocks(out,Kind.STARTS,p,8);
                 blocks(out,Kind.BIOMES,p,1);
             }
             case DECORATE -> {
-                if(!fresh.contains(p)){peek(out,p);break;}
+                if(!peeked.contains(p)){peek(out,p);break;}
+                if(retained.contains(p))break;
                 for(var q:FeatureDependencyPlan.window(p,2))peek(out,q);
                 if(!out.isEmpty())break;
                 int order=FeatureDependencyPlan.rank(p);
@@ -170,12 +188,12 @@ final class NativeStockBiomeSchedule {
                     if(FeatureDependencyPlan.rank(q)<order)out.add(new Job(Kind.DECORATE,q));
                 for(var q:FeatureDependencyPlan.window(p,1))out.add(new Job(Kind.TERRAIN,q));
             }
-            case PEEK,RING -> throw new IllegalStateException("leaf has no dependencies");
+            case PEEK,RING,READ -> throw new IllegalStateException("leaf has no dependencies");
         }
         return out;
     }
 
-    private void peek(List<Job> out,ChunkPos p){if(!fresh.contains(p))out.add(new Job(Kind.PEEK,p));}
+    private void peek(List<Job> out,ChunkPos p){if(!peeked.contains(p))out.add(new Job(Kind.PEEK,p));}
     private static void blocks(List<Job> out,Kind k,ChunkPos p,int radius){
         for(int bz=(p.z()-radius)>>2;bz<=((p.z()+radius)>>2);bz++)
             for(int bx=(p.x()-radius)>>2;bx<=((p.x()+radius)>>2);bx++)

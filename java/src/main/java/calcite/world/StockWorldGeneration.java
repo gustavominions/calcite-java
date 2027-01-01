@@ -788,6 +788,51 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                 structureAssets==null?null:structureAssets.templates()).ordinarySource(this).ordinaryUnstructuredFullOrder(true);
     }
 
+    /** Ordered section-only effect of one native decoration. Not a block
+     * update, a save command, or permission to write the physical neighbour. */
+    public record RetainedSectionSet(int x,int y,int z,int state){}
+    public record RetainedDecorationSets(ChunkPos decoration,List<RetainedSectionSet> sets){
+        public RetainedDecorationSets{sets=List.copyOf(sets);}
+    }
+    public static final class DetachedRetained{
+        private final ChunkNbtDocument source;
+        private final Map<ChunkPos,FreshStockDecoration.Column> columns;
+        private final List<RetainedDecorationSets> edits;
+        DetachedRetained(ChunkNbtDocument source,Map<ChunkPos,FreshStockDecoration.Column> columns,List<RetainedDecorationSets> edits){
+            this.source=source;this.columns=Map.copyOf(columns);this.edits=List.copyOf(edits);
+        }
+        public Map<ChunkPos,FreshStockDecoration.Column> columns(){return columns;}
+        public List<RetainedDecorationSets> edits(){return edits;}
+        public ChunkPos retainedPosition(){return source.position();}
+        public boolean matchesSource(ChunkNbtDocument now)throws IOException{
+            return now!=null&&source.position().equals(now.position())&&java.util.Arrays.equals(source.bytes(),now.bytes());
+        }
+    }
+    /** A real, independently driven worker; neither a caller nor the generic
+     * Cohort interface can take its FINISH without its pending level effects.
+     * It uses only the supplied saved document, with no underlying world IO. */
+    public static final class RetainedWorker{
+        private final FreshStockDecoration body;
+        private RetainedWorker(FreshStockDecoration body){this.body=body;}
+        public ChunkPos nextDecoration(){return body.nextDecoration();}
+        public boolean advance(){return body.advance();}
+        public Optional<DetachedRetained> take(){return body.takeRetained();}
+        FreshStockDecoration body(){return body;}
+    }
+
+    /** Detached ordinary source phase with its required ordered level effects.
+     * Returning the columns alone is disallowed; ticketed publication stays on
+     * its existing path until the level owns these section changes. */
+    public RetainedWorker beginDetachedRetained(ChunkPos pos,ChunkNbtDocument saved)throws IOException{
+        var neighbors=List.of(Objects.requireNonNull(saved));
+        if(!guardedPreTerrainOwner()||!source.stockNearestSource(noise))
+            throw new UnsupportedOperationException("ordinary retained stock source required");
+        var result=begin(pos,neighbors);
+        if(!(result instanceof FreshStockDecoration fresh)||!fresh.scheduleRetainedWholes())
+            throw new UnsupportedOperationException("retained source requires unsupported materialization");
+        return new RetainedWorker(fresh);
+    }
+
     @Override public Cohort begin(ChunkPos pos) throws IOException {
         Objects.requireNonNull(pos);
         return switch(kind) {

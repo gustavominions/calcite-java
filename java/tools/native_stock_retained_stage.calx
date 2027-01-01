@@ -32,7 +32,8 @@ fn word(out:mut List<u8>,v:u32){for i in 0..4u32{out.push(u8.wrap(v>>(8*i)))}}
 
 pub fn main(){
     let arg=args()
-    assert(arg.len()==5,"pinned jar, supplied retained FULL, unlit FULL, lit FULL and packet")
+    let report_sets=arg.len()==6 and arg[5]=="--section-sets"
+    assert(arg.len()==5 or report_sets,"pinned jar, supplied retained FULL, unlit FULL, lit FULL and packet [--section-sets]")
     var logs=List<Entry>()
     let jar=vanilla_jar(arg[0].copy())!
     let regs=load_registries(vanilla_only(jar.copy()),none,mut logs)!
@@ -98,6 +99,13 @@ pub fn main(){
         if let Made.Starts(_,_,rows,problems,rebuilt)=made{
             assert(rows.len()==16 and problems.is_empty() and rebuilt.is_empty(),"actual fresh structure block")
             for row in rows{assert(row.is_empty(),"structure-free start should be empty");empty_rows+=1usize}
+        }
+        if report_sets {
+            if let Made.Decorated(d,problems)=made{
+                assert(problems.is_empty(),"retained source decoration warnings")
+                assert(d.block_entities.is_empty(),"no changed dungeon BE")
+                for (sx,sy,sz,state) in d.sets {println("E|{d.x}|{d.z}|{sx}|{sy}|{sz}|{state}")}
+            }
         }
         s.take(made)
     }

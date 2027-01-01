@@ -122,7 +122,7 @@ final class FeatureRegion {
         private final NarrowRegionBlocks narrow;
         final List<List<Integer>> post=new ArrayList<>();
         final int[][] finalHeights=new int[WorldChunk.Heightmap.values().length][];
-        boolean imposter;
+        boolean imposter,retainedWhole;
         List<RuntimePalette> savedBiomes;
         boolean savedHeights;
         final Map<Pos,BlockEntity> blockEntities=new HashMap<>();
@@ -180,9 +180,16 @@ final class FeatureRegion {
             restoreSaved(document,readOnly,false);
         }
 
-        /** The structured old active cut receives separately verified,
-         * complete physical FULL imposters; native FULL owns the block
-         * biome palette, not the transient generation noise palette. */
+        /** Native saved_block_entity enters a typed row into the imposter's
+         * pending map even when its on-disk keepPacked byte is zero. */
+        void putRetainedPacked(CompoundTag row){
+            if(!imposter||!savedInput)throw new IllegalStateException("not a physical retained whole");
+            var r=row.children();
+            var p=new Pos(((IntTag)r.get("x")).value(),((IntTag)r.get("y")).value(),((IntTag)r.get("z")).value());
+            if(blockEntities.putIfAbsent(p,new BlockEntity(row,false))!=null)throw new IllegalStateException("duplicate retained block entity");
+            putPending(p);
+        }
+        /** Read the physical FULL's block-biome palettes, not transient noise biomes. */
         void restoreStructuredFullImposter(ChunkNbtDocument document){
             restoreSaved(document,true,true);
         }
@@ -614,11 +621,19 @@ final class FeatureRegion {
         return occupied;
     }
 
+    private List<StockWorldGeneration.RetainedSectionSet> retainedSets;
+    void collectRetainedSets(List<StockWorldGeneration.RetainedSectionSet> sets){retainedSets=java.util.Objects.requireNonNull(sets);}
     void direct(Pos p,int state) {
         if(!writableY(p.y))return;
         var c=chunk(p.x,p.z);
         if(c!=null&&!outside(p.y)){
-            if(c.imposter)throw new UnsupportedOperationException("saved terrain requires a live imposter section write");
+            if(c.imposter){
+                if(!c.retainedWhole||retainedSets==null)throw new UnsupportedOperationException("saved terrain requires a live imposter section write");
+                // Worker changes its private section and hands the level each effect,
+                // in placement order; never mutate a caller-owned MCA/held body.
+                if(retainedSets.size()>=65536)throw new UnsupportedOperationException("retained decoration effect budget exceeded");
+                retainedSets.add(new StockWorldGeneration.RetainedSectionSet(p.x,p.y,p.z,state));
+            }
             refuseSharedWrite();
             c.store(p,state);
         }
@@ -687,7 +702,16 @@ final class FeatureRegion {
 
     boolean blockEntity(Pos p,String block) {
         var c=resolve(p.x,p.z);
-        return c!=null&&c.blockEntities.containsKey(p)&&FeatureFacts.block(state(p)).equals(block);
+        if(c==null||!c.blockEntities.containsKey(p)||!FeatureFacts.block(state(p)).equals(block))return false;
+        var be=c.blockEntities.get(p);
+        if(c.retainedWhole&&!be.real&&be.data instanceof CompoundTag row&&row.children().containsKey("keepPacked")){
+            // Source load_packed moves a validated stock instance from pending
+            // to the private real map; the live block's contents are not changed.
+            var data=new LinkedHashMap<>(row.children());data.remove("keepPacked");
+            c.blockEntities.put(p,new BlockEntity(new CompoundTag(data),true));
+            c.removePending(p);c.putReal(p);
+        }
+        return true;
     }
 
     int comparatorOutput(Pos p) {
@@ -716,6 +740,7 @@ final class FeatureRegion {
         if(!writableY(p.y))return;
         var c=resolve(p.x,p.z);
         if(c==null||!c.blockEntities.containsKey(p)) return;
+        if(c.imposter&&c.retainedWhole)throw new UnsupportedOperationException("retained block entity needs live change receipt");
         refuseImposterWrite(c);
         refuseSharedWrite();
         fields.putIfAbsent("components",new CompoundTag(Map.of()));

@@ -123,6 +123,9 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private List<NativeStockBiomeSchedule.Job> nativeBiomeSchedule;
     private boolean liveNativeBiomeSchedule,liveNativeStarts;
     private Map<Integer,List<ChunkPos>> nativeBiomeRelease=Map.of();
+    private final List<StockWorldGeneration.RetainedDecorationSets> retainedChanges=new ArrayList<>();
+    private Map<ChunkPos,RetainedStockWhole> retainedReads=Map.of();
+    private final Map<ChunkPos,List<RuntimePalette>> readReady=new HashMap<>();
     private int nativeBiomeNext,nativeBiomeBlocks,nativeStartBlocks;
     private StockWorldGeneration ordinarySource;
     private FreshStockBiomeDependencies.Lease biomeLease;
@@ -203,6 +206,30 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         cohort.liveNativeBiomeSchedule=true;
         cohort.skipEmptyNativeMarkers();
         return cohort;
+    }
+
+    /** The caller already holds these physical FULL inputs, outside the final
+     * publication halo. A READ binds saved quarts before adjacent TERRAIN;
+     * the same bounded terrain uses the saved blocks and pending BE rows. */
+    boolean scheduleRetainedWholes(){
+        if(saved.size()!=1||structureCheck!=null||!biomes.stockBlockEligible()||!NativeStockBiomeSchedule.blockBounds(terrainPlan))return false;
+        var selected=new HashMap<ChunkPos,RetainedStockWhole>();
+        for(var entry:saved.entrySet()){
+            if(outputPositions.contains(entry.getKey())||!terrainPlan.contains(entry.getKey()))return false;
+            var whole=RetainedStockWhole.read(entry.getValue(),level);
+            if(whole==null)return false;
+            selected.put(entry.getKey(),whole);
+        }
+        List<NativeStockBiomeSchedule.Job> plan;
+        try{plan=NativeStockBiomeSchedule.plan(center,terrainPlan,decorationPlan,null,selected.keySet());}
+        catch(UnsupportedOperationException otherCut){return false;}
+        retainedReads=Map.copyOf(selected);nativeBiomeSchedule=plan;
+        nativeBiomeRelease=NativeStockBiomeSchedule.pureHaloRelease(plan,terrainPlan);
+        liveNativeBiomeSchedule=true;nativeUnstructuredFullOrder=true;
+        // The saved FULL's decorator is already done: no new job or mutation.
+        for(var p:decorationPlan)if(selected.containsKey(p))decorationNext++;
+        skipEmptyNativeMarkers();
+        return true;
     }
 
     /** The ordinary canonical all-fresh structured cohort already
@@ -871,6 +898,12 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                         nativeBiomeStepDone();
                         return true;
                     }
+                    case READ -> {
+                        var whole=retainedReads.get(nativeJob.pos());
+                        if(whole==null||readReady.putIfAbsent(nativeJob.pos(),SavedTerrainColumns.quarts(whole.doc,level))!=null)
+                            throw new IllegalStateException("invalid retained read");
+                        nativeBiomeStepDone();return true;
+                    }
                     case PEEK -> throw new IllegalStateException("mathematical peek escaped planning");
                     default -> {}
                 }
@@ -898,7 +931,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                     base=admitted.terrain();
                 }else if(savedTerrain||document!=null&&(SavedTerrainColumns.full(document)||lateInputs.contains(pos))) {
                     base=SavedTerrainColumns.terrain(document,level);
-                } else if(saved.isEmpty()) {
+                } else if(saved.isEmpty()||!retainedReads.isEmpty()) {
                     if(sharedFresh&&sharedBasis.positiveStructures()){
                         var proven=structureCheck.provenTerrain(pos);base=proven.terrain();structureProof=proven.proof();
                         provedStructureBases++;if(structureProof.adapted())adaptedBases++;
@@ -919,7 +952,8 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 if(sharedFresh)sharedBases.put(pos,new BaseSnapshot(base,structureProof));
                 var body=narrowFreshBodies&&(nativeJob==null||liveNativeBiomeSchedule)
                         &&(stockBiomeJobs==null||!stockBiomeJobs.hasBlocks())?FeatureRegion.Chunk.freshStock(base):new FeatureRegion.Chunk(base);
-                if(ordinaryFullInputs.contains(pos))
+                if(retainedReads.containsKey(pos))retainedReads.get(pos).install(body);
+                else if(ordinaryFullInputs.contains(pos))
                     body.restoreStructuredFullImposter(document);
                 else if(savedTerrain)body.restoreSaved(document,!pos.equals(center));
                 else if(strictFullHalo&&!pos.equals(center))body.restoreSaved(document,true);
@@ -959,6 +993,8 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 // Vanilla's WorldGenRegion permits writes only from -64 to -1.
                 if(retrogen(prior)&&!LegacyProtoCompletion.preFeaturesTargetRetrogen(prior))region.withBelowZeroWrites();
                 if(strictFullHalo)region.withStrictImposterWrites();
+                var gathered=retainedReads.isEmpty()?null:new ArrayList<StockWorldGeneration.RetainedSectionSet>();
+                if(gathered!=null)region.collectRetainedSets(gathered);
                 if(sharedFresh)region.withSharedReadOnly();
                 var placement=placesStructures()?structureCheck.placement(pos,templates,facts,region,decorator.catalog()):null;
                 var localQuarts=neighbors.stream().map(this::quart).toList();
@@ -966,6 +1002,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 if(saved.isEmpty()&&!sharedFresh&&!positiveGap&&!strictFullHalo)
                     decorator.decorateFresh(region,pos.x(),pos.z(),seed,localQuarts,stepOwner);
                 else decorator.decorateRetained(region,pos.x(),pos.z(),seed,localQuarts,stepOwner);
+                if(gathered!=null&&!gathered.isEmpty())retainedChanges.add(new StockWorldGeneration.RetainedDecorationSets(pos,gathered));
                 decorationNext++;
                 if(nativeJob!=null)nativeBiomeStepDone();
                 return true;
@@ -1005,7 +1042,18 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     }
 
     /** Obtain the center 3×3 once every dependency has decorated. */
-    public Optional<Map<ChunkPos,Column>> take() {return take(false,null);}
+    public Optional<Map<ChunkPos,Column>> take() {
+        if(!retainedReads.isEmpty())return Optional.empty(); // never drop outstanding live section edits
+        return take(false,null);
+    }
+    Optional<StockWorldGeneration.DetachedRetained> takeRetained(){
+        if(retainedReads.isEmpty())return Optional.empty();
+        return take(false,null).map(columns->{
+            var source=retainedReads.values().iterator().next().doc;
+            var result=new StockWorldGeneration.DetachedRetained(source,columns,retainedChanges);
+            retainedChanges.clear();readReady.clear();return result;
+        });
+    }
     /** Private managed cold PREGEN: return actual raw proto rows rather than the
      * final LevelChunk projection. No saved/foreign input or structure owner. */
     Optional<Map<ChunkPos,Column>> takeManagedPartWay(){return takeManaged(false);}
@@ -1084,6 +1132,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
 
     List<RuntimePalette> quart(ChunkPos pos) {
         if(nativeBiomeSchedule!=null){
+            if(!readReady.isEmpty()){var retained=readReady.get(pos);if(retained!=null)return retained;}
             var row=quarts.get(pos);
             if(row==null)throw new IllegalStateException("native biome input was not ready: "+pos);
             return row;

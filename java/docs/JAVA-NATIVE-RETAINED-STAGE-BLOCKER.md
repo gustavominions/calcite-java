@@ -1,4 +1,6 @@
-# Actual native retained-stage receipt; Java owner still refused
+# Original native retained-stage receipt
+
+The follow-up [detached Java worker and native section-change proof](JAVA-NATIVE-RETAINED-WORKER.md) closes the read, private imposter, ordered section edits and FINISH below. This page records the earlier source cut. Online level mutation remains unbound.
 
 Pinned native source 0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0,
 Calx ff3db0faa92327a95489169732761d34c24ce9a7, official 26.4.1
