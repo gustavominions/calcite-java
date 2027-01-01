@@ -1092,7 +1092,12 @@ public final class LiveItemEntities {
                 frameMapObservation.accept(-1,false); // unobserved nested rows: fail coexistence closed
         }
     }
-    private final Map<UUID,Item> items = new LinkedHashMap<>();
+    private final ResidentOwnerStore<UUID,Item> items=new ResidentOwnerStore<>(i->i.uuid,Item::column,
+            i->unlinkedResidentRoot(i.original));
+    static boolean unlinkedResidentRoot(CompoundTag original){
+        var f=original.children();
+        return !selectorNestedRoot(f)&&!f.containsKey("leash")&&!f.containsKey("Leash");
+    }
     /** The existing column owner keeps its arrival view for save/tick
      * consumers and the native packed-Y section entries for spatial reads.
      * Both views own the same actual Item objects and retire together. */
@@ -1170,7 +1175,7 @@ public final class LiveItemEntities {
         if(from.equals(destination)){
             column.leaveSection(item);item.pushAdmission=nextPushAdmission();item.position=to;column.enterSection(item);
         }else{
-            leave(item,from);item.pushAdmission=nextPushAdmission();item.position=to;enter(item,destination);
+            leave(item,from);item.pushAdmission=nextPushAdmission();item.position=to;enter(item,destination);items.moved(item.uuid);
         }
     }
 
@@ -3317,13 +3322,15 @@ public final class LiveItemEntities {
     public void projectileImpact(java.util.function.Predicate<ProjectileImpact> gate){
         check();ordinaryProjectileImpact=java.util.Objects.requireNonNull(gate);snowballs.impactGate(gate);
     }
-    // The existing published layout is also the only owner-directory
-    // input to the explicit foreign read cut. No ordinary tick captures it.
+    void residentHomeBarrier(RegionLayout.Snapshot layout,int dimension){
+        check();items.barrier(layout,dimension);mobs.homeBarrier(layout,dimension);
+    }
+    // Only the explicit foreign reader captures a before-image.
     private RegionLayout.Snapshot residentReadLayout;
     private int residentReadDimension;
     private ResidentForeignSpatialCut residentForeignRead;
     void publishSpawnRegionCut(RegionLayout.Snapshot layout,int dimension){
-        check();residentReadLayout=layout;residentReadDimension=dimension;residentForeignRead=null;
+        check();residentHomeBarrier(layout,dimension);residentReadLayout=layout;residentReadDimension=dimension;residentForeignRead=null;
         if(spawning!=null)spawning.publishRegionCut(layout,dimension,java.util.concurrent.ForkJoinPool.commonPool());
     }
     /** Explicit, owner-local, read-only comparison cut. The existing
@@ -3363,7 +3370,8 @@ public final class LiveItemEntities {
         // not a guessed empty result for an opaque or unsaved resident.
         if(physical.size()!=rows.size())return Optional.empty();
         for(var row:rows)if(!new PhysicalRoot(row.type(),row.column()).equals(physical.remove(row.uuid())))return Optional.empty();
-        try{residentForeignRead=new ResidentForeignSpatialCut(layout,dim,scope,visible,rows);return Optional.of(residentForeignRead);}
+        try{residentForeignRead=new ResidentForeignSpatialCut(layout,dim,scope,visible,rows,
+                    r->r.kind()==ResidentForeignSpatialCut.ITEMS?items.owner(r.uuid()):mobs.homeOf(r.id()));return Optional.of(residentForeignRead);}
         catch(IllegalArgumentException outside){return Optional.empty();}
     }
     Optional<List<ResidentForeignSpatialCut.Row>> residentForeignIn(ResidentForeignSpatialCut cut,long reader,Aabb area,int except,int kinds){
@@ -4650,7 +4658,7 @@ public final class LiveItemEntities {
         var listed=cut.listed;
         var active=cut.active;
         relistLooseTurns(relisted);
-        var turn=turns.snapshot(items,relisted,Item::column,i->ResidentTurns.section(i.position.y()));
+        var turn=turns.snapshot(items.tickView(),relisted,Item::column,i->ResidentTurns.section(i.position.y()));
         boolean mixed=mixedLooseOrderKnown(!includeNatural||spawning==null);
         boolean mixedOrbs=mixed&&orbs.hasResidents();
         boolean mixedRockets=mixed&&!fireworks.residents().isEmpty();

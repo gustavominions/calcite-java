@@ -45,13 +45,13 @@ final class ResidentForeignSpatialCut {
             .thenComparingInt(r->ResidentTurns.section(r.value.feet().y())).thenComparingLong(r->r.value.arrival());
     private static int floorSection(double n){return ((int)Math.floor(n))>>4;}
     private static boolean finite(Aabb a){return Double.isFinite(a.minX())&&Double.isFinite(a.maxX())&&Double.isFinite(a.minY())&&Double.isFinite(a.maxY())&&Double.isFinite(a.minZ())&&Double.isFinite(a.maxZ());}
-    ResidentForeignSpatialCut(RegionLayout.Snapshot layout,int dimension,Columns scope,Set<ChunkPos> visible,List<Value> values){
+    ResidentForeignSpatialCut(RegionLayout.Snapshot layout,int dimension,Columns scope,Set<ChunkPos> visible,List<Value> values,java.util.function.ToLongFunction<Value> home){
         this.layout=Objects.requireNonNull(layout);this.dimension=dimension;this.scope=Objects.requireNonNull(scope);
         var ids=new HashSet<Integer>();var uuids=new HashSet<UUID>();var arrivals=new HashSet<Long>();var ordered=new ArrayList<Row>();
         for(var row:values){var col=row.column();
             if(!scope.contains(col)||!visible.contains(col)||!ids.add(row.id())||!uuids.add(row.uuid())||!arrivals.add(row.arrival()))
                 throw new IllegalArgumentException("unowned or duplicate resident spatial row");
-            long owner=layout.owner(dimension,col.x(),col.z());
+            long owner=home.applyAsLong(row);
             if(!layout.regionsIn(dimension).contains(owner))throw new IllegalArgumentException("resident outside fixed regional owners");
             ordered.add(new Row(owner,row));
         }

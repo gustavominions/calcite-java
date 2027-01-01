@@ -1542,6 +1542,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             var loads=new java.util.HashMap<Long,Long>();collectWeatherLoads(layout,0,loads);return loads;
         }));
     }
+    @Override public void completeResidentHomes(RegionLayout.Snapshot layout){check();if(items!=null)items.residentHomeBarrier(layout,0);}
     @Override public void publishRegionCut(RegionLayout.Snapshot layout){check();publishDimensionRegionCut(layout,0);}
     private void publishDimensionRegionCut(RegionLayout.Snapshot layout,int dimension){
         level.publishRegionCut(layout,dimension);
@@ -3265,6 +3266,13 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 return loads;
             });
             for(var world:dimensions.values())world.simulation.publishWeatherWorkCut(cut);
+        }
+        @Override public void completeResidentHomes(RegionLayout.Snapshot layout){
+            check();int dimension=0;
+            for(var world:dimensions.values()){
+                if(world.items!=null)world.items.residentHomeBarrier(layout,dimension);
+                dimension++;
+            }
         }
         @Override public void publishRegionCut(RegionLayout.Snapshot layout){
             check();int dimension=0;

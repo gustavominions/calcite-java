@@ -519,7 +519,10 @@ final class LiveResidentMobs {
     private final java.util.function.Supplier<UUID> uuids;
     private final Set<ChunkPos> dirty;
     private final Map<UUID,Mob> mobs=new LinkedHashMap<>();
-    private final Map<Integer,Mob> byId=new HashMap<>();
+    private final ResidentOwnerStore<Integer,Mob> byId=new ResidentOwnerStore<>(m->m.id,Mob::column,
+            m->m.rabbit==null&&!m.jockey&&LiveItemEntities.unlinkedResidentRoot(m.original));
+    void homeBarrier(RegionLayout.Snapshot layout,int dim){byId.barrier(layout,dim);}
+    long homeOf(int id){return byId.owner(id);}
     private final Map<String,KinSections> kinSections=new HashMap<>();
     // Same live section rows used for kin admission/removal; all seven
     // admitted resident types are represented for local carry isolation.
@@ -5011,6 +5014,7 @@ final class LiveResidentMobs {
         if(!mob.pos.equals(at)){mob.retireSavedAmbient();mob.retireCactus();mob.retireFreeze();mob.voidRandom=null;mob.blazeAir=null;}
         long before=kinKey(mob.pos),after=kinKey(at);
         if(before!=after){leaveKin(mob,before);enterKin(mob,after);mob.pushAdmission=pushAdmission.getAsLong();}
+        if((before>>>20)!=(after>>>20))byId.moved(mob.id);
         mob.pos=at;
     }
     // CAL-2820: search only when the goal asks, through the sections and species it can see.

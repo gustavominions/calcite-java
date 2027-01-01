@@ -96,11 +96,15 @@ public final class StockItemMergeOrderOwnerTest {
                     var physics=new LiveItemPhysics(level,shapes,-64,320,play,false,true);physics.residentFluids(new LiveFluidCurrents(play,fluids));
                     var items=new LiveItemEntities(physics,disk,new StockEntityIds(),UUID::randomUUID);
                     items.bindNativeSavedConstructorReservations(new StockConstructorReservations(new RegionCounters.Seeds(3051L,0),0));items.bindResidentIdleAmbient(sounds::add);
+                    var placement=level.regionPlacement(0);var topology=new RegionLayout();
+                    topology.update(placement.players(),placement.tickets());var layout=topology.snapshot();
+                    eq(layout.regionsIn(0).size(),1);items.publishSpawnRegionCut(layout,0);
                     for(var p:groups.keySet())items.activate(p);
                     sim.bindRandomTicks(()->0,new Random(0));sim.tickAt(false,time.get(),0);
 
                     for(int tick=1;tick<=40;tick++){
                         time.set(tick);sim.tickAt(false,tick,0);items.tick(scenario==8&&tick==1?List.of(ChunkPos.containing(POINTS[8][0].x(),POINTS[8][0].z())):List.copyOf(groups.keySet()),tick,2);
+                        items.residentHomeBarrier(layout,0);
                         if(tick<40)eq(items.views().size(),3);
                     }
                     check(items.pendingTransfers(),"real transfer must request durable save");
@@ -112,6 +116,7 @@ public final class StockItemMergeOrderOwnerTest {
                     for(var p:groups.keySet())items.unload(p);eq(items.views().size(),0);
                     var coldDisk=new ItemEntityAnvil(dir.resolve("entity"));
                     var reopened=new LiveItemEntities(physics,coldDisk,new StockEntityIds(),UUID::randomUUID);
+                    reopened.publishSpawnRegionCut(layout,0);
                     for(var p:groups.keySet())reopened.activate(p);
                     eq(reopened.views().size(),2);checkNative(records(coldDisk,groups.keySet()),expected);
                     var liveIds=reopened.views().stream().map(v->v.uuid().getLeastSignificantBits()).sorted().toList();

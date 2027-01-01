@@ -588,6 +588,9 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             @Override public void publishRegionCut(calcite.runtime.RegionLayout.Snapshot layout){
                 if(stockSelectorOwner&&scheduling.parallelRegions())world.publishRegionCut(layout);
             }
+            @Override public void completeResidentHomes(calcite.runtime.RegionLayout.Snapshot layout){
+                if(stockSelectorOwner&&scheduling.parallelRegions())world.completeResidentHomes(layout);
+            }
             @Override public void publishWeatherWorkCut(calcite.runtime.RegionLayout.Snapshot layout,long tick){
                 if(stockSelectorOwner&&scheduling.parallelRegions())world.publishWeatherWorkCut(layout,tick);
             }

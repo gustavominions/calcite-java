@@ -69,12 +69,13 @@ public final class StockResidentForeignCutTest {
         public void save(ChunkPos p,ChunkNbtDocument before,ChunkNbtDocument after,AtomicBoolean permit)throws IOException{physical.save(p,before,after,permit);}
         public Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos p,FreshStockLighting.Generated g,AtomicBoolean permit){throw new AssertionError("generation");}
     }
-    static LiveItemEntities admit(TicketedStockLevel level,LiveItemPhysics physics,ItemEntityAnvil disk,AtomicLong time,RegionLayout.Snapshot layout)throws IOException{
+    static LiveItemEntities admit(TicketedStockLevel level,LiveItemPhysics physics,ItemEntityAnvil disk,AtomicLong time,RegionLayout.Snapshot layout,boolean publishFirst)throws IOException{
         var o=new LiveItemEntities(physics,disk,new AtomicInteger()::incrementAndGet,UUID::randomUUID);
         o.bindBodySeeds(new RegionCounters.Seeds(1866L,0),time::get);
+        if(publishFirst)o.publishSpawnRegionCut(layout,0);
         for(var p:DATA){eq(level.entityAccessibleFull(p),true);o.activate(p);}
         for(var pos:level.fullDemand())if(level.entityAccessibleFull(pos))o.activate(pos);
-        o.publishSpawnRegionCut(layout,0);return o;
+        if(!publishFirst)o.publishSpawnRegionCut(layout,0);return o;
     }
     private static String bit(double n){return Long.toUnsignedString(Double.doubleToRawLongBits(n));}
     static void checkQueries(int phase,LiveItemEntities owner,ResidentForeignSpatialCut cut,long west,long east,List<String> expected,List<String> seen){
@@ -117,7 +118,7 @@ public final class StockResidentForeignCutTest {
                 },new Random(0),1,2,false,false,false);
                 bref[0]=new LiveBlockUpdates(play,n->R.blockStates().decode(new StringTag(n)),fluids,512);
                 var physics=new LiveItemPhysics(level,shapes,-64,320,play,false,true);physics.residentFluids(new LiveFluidCurrents(play,fluids));
-                var items=admit(level,physics,disk,clock,published);sim.bindRandomTicks(()->0,new Random(0));sim.tickAt(false,0,0);
+                var items=admit(level,physics,disk,clock,published,false);sim.bindRandomTicks(()->0,new Random(0));sim.tickAt(false,0,0);
                 var holders=items.loadedColumns();var demand=Set.copyOf(level.fullDemand());items.flush(0,()->{});
                 var cut=items.captureResidentForeignRead(SCOPE).orElseThrow();checkQueries(0,items,cut,west,east,expected,seen);
                 eq(items.residentForeignIn(cut,west,new Aabb(-300,-24,-20,300,70,20),-1,9),Optional.empty());
@@ -129,11 +130,27 @@ public final class StockResidentForeignCutTest {
                 items.closeResidentForeignRead(cut);var oldItems=items;stale(()->oldItems.residentForeignIn(cut,east,box(0),-1,9));
                 var fresh=items.captureResidentForeignRead(SCOPE).orElseThrow();checkQueries(2,items,fresh,west,east,expected,seen);
                 items.closeResidentForeignRead(fresh);eq(seen,expected);eq(items.loadedColumns(),holders);eq(Set.copyOf(level.fullDemand()),demand);
-                for(var at:holders)items.unload(at);disk=new ItemEntityAnvil(root.resolve("entities"));items=admit(level,physics,disk,clock,published);
+                // Exercise dense-slot retirement: removing a middle row must not
+                // strand the item/cow moved into its old bucket slot.
+                var remaining=new HashSet<>(DATA);int lookups=0;
+                for(var at:DATA){
+                    items.unload(at);remaining.remove(at);
+                    items.residentHomeBarrier(published,0); // same completed layout, no topology churn
+                    for(var s:SPECS){
+                        boolean retained=remaining.contains(s.column());
+                        eq(items.embeddedArrowOwnerEntity(s.uuid()),retained?s.id():0);
+                        var state=items.entityState(s.id());
+                        eq(state.map(LiveItemEntities.EntityState::uuid),retained?Optional.of(s.uuid()):Optional.empty());
+                        lookups+=2;
+                    }
+                }
+                for(var at:holders)if(!DATA.contains(at))items.unload(at);
+                eq(lookups,72);
+                disk=new ItemEntityAnvil(root.resolve("entities"));items=admit(level,physics,disk,clock,published,true);
                 var cold=items.captureResidentForeignRead(SCOPE).orElseThrow();
                 var coldRows=new ArrayList<>(expected.subList(0,217));checkQueries(2,items,cold,west,east,expected,coldRows);eq(coldRows,expected);
                 items.closeResidentForeignRead(cold);eq(items.loadedColumns(),holders);eq(Set.copyOf(level.fullDemand()),demand);
-                System.out.println("324 exact native foreign queries (frozen/post-turn/fresh), 108 fresh queries after physical cold reopen; 9 static rows, 2 actual forced regions, unchanged holder set");
+                System.out.println("324 exact native foreign queries (frozen/post-turn/fresh), 108 fresh queries after physical cold reopen; 72 live retirement lookups, both admit-before-layout and layout-before-admit; 9 static rows, 2 actual forced regions, unchanged holder set");
             }
         }finally{try(var files=Files.walk(root)){for(var path:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(path);}}
     }
