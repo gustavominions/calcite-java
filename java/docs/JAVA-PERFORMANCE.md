@@ -210,3 +210,76 @@ Current native contiguous layer plan represented by private immutable array rath
 ### Rejected: replicated gradient permutation lookup
 
 A private exact candidate used the same seeded 256-byte shuffle and exported 256-byte native table, internally repeated to 512 bytes to mask x/y/z once and remove inner corner permutation masks. No arithmetic or order change. TerrainNoise golden 3,675 values, native five-grid891,648 raw f32,84 native sky full frames,14 independent native plan bytes all exact. Same two native pre-surface probes, CPU8, ABBAAB fresh JVMs100 warm/50 measurement,1,824 binary frames exact: p50 52.072→58.891 ms, p95 105.030→111.648 ms, median process CPU54.6→70.4 ms. Two of three paired elapsed/CPU comparisons worsened. Candidate rejected; no default change and no repeated variant.
+
+### Isolated three-way pre-surface comparison (2027-01-01)
+
+The lost local benchmark runner was independently reconstructed from the
+documented protocol and sealed two-frame input. This is a new measurement,
+not a repeat of the same executable runner or a cross-session speedup claim.
+
+- Native Calcite: `0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0`,
+  Calx `ff3db0faa92327a95489169732761d34c24ce9a7`, LLVM 23.1.5, release.
+  Rebuilt adapter SHA-256:
+  `563b285fe6f16610276dcaa3ee4611f5108a5b4f60f8444bb73c74d87da1a51d`.
+- Performance: `87ae848d0017d90c000c54e49215c930f1593f9b`
+  (tree `d98995c31ee3e8b5a0b71bae4bf1742b1fbc8042`).
+- Correctness: `69bd1c36f17754a9f1b21273da8eb4a26b0b0f62`
+  (tree `f3bebc06e7a3bfad41d32d8532656ca2b4fcdf02`).
+- Debian OpenJDK 21.0.13.1+2, `-Xms512m -Xmx512m`, default strict math;
+  driver and all adapters on logical CPU 8, other project builds/tests halted.
+  The underlying cloud host is still shared.
+- Inputs `terrain/amplified-origin`, then `terrain/overworld-origin`
+  (747 framed input bytes, SHA-256
+  `cb4ce3c101468928fb50fb31ab488b2bc897f0b044f99f26e9d863bfdb758321`).
+  Each sweep returns 56,976 binary bytes. Native sealed hashes, structured
+  result metadata and every binary blob matched both Java revisions.
+- Nine fresh processes, order A/J/C/C/J/A/A/C/J (A=performance,
+  J=correctness, C=Calx). Each verifies one sweep before warming, runs
+  300 warmup and 100 measured sweeps, then verifies once more.
+  All 7,236 protocol frames matched, plus six separate preflight frames.
+  Timing covers the complete two-frame adapter round trip; equality checks
+  run after timing. CPU is the median of three per-fork mean process CPU
+  deltas per measured sweep, not a per-round CPU median.
+
+| revision | pooled p50 | pooled p95 | median process CPU / sweep |
+|---|---:|---:|---:|
+| Calx | 10.847 ms | 14.652 ms | 11.5 ms |
+| perf-hot-paths | 19.593 ms | 40.447 ms | 22.4 ms |
+| java-port | 32.506 ms | 43.815 ms | 34.3 ms |
+
+Per-fork p50/p95/mean process CPU (ms):
+
+| revision | fork 1 | fork 2 | fork 3 |
+|---|---:|---:|---:|
+| Calx | 11.570/12.929/11.5 | 10.796/17.349/11.8 | 10.488/11.605/10.9 |
+| perf-hot-paths | 18.871/39.004/21.6 | 19.658/39.656/22.4 | 20.474/45.766/23.7 |
+| java-port | 33.427/41.212/34.3 | 31.551/39.812/32.9 | 32.482/48.987/34.4 |
+
+Perf is 1.806x native elapsed (8.745 ms slower); correctness is 2.997x
+native elapsed. Perf is 1.659x faster than correctness on this workload.
+Neither Java branch has met native timing. This measures only the raw
+pre-surface `TerrainOracle` stone chunk/column path and adapter framing,
+not full chunk generation, live server TPS, startup or overall parity.
+
+Reproduction: use isolated checkouts of the three revisions above.
+The official compiler/toolchain pair came from
+[Calx CI run 51581977117](https://github.com/ellipog/calx/actions/runs/51581977117),
+artifact `release-linux-x64` (ID 17768600600, archive SHA-256
+`5abec52ed8f452e596a51646b671f4319f84a99d7fde0f04093e93ce69302f52`).
+Verify both packaged checksums and the compiler version; build
+`calx build --release src/rig/adapter.calx -o <adapter>` from the native
+checkout. Use the official 26.4.1 server bundle (SHA-1
+`20079a472e74225dc17f924ae69eb7710b372f58`) in its ignored
+`oracle/jars/server-26.4.1.jar` path. Produce shared projections with
+`java/tools/extract-surface-materials.py` and
+`java/tools/extract-carver-assets.py`; their gzip SHA-256 hashes are
+`3b1e7dd617ecdbdc98d708afaa17fe57fc1de03fef321c8f1018d3543027f65b`
+and `8f9bb1d5b39ffc1355b2072b5733c6209e0d1666cb61928a0b7a3eb6369b5c8e`.
+Build each Java revision independently with Java 21 and include its own
+`java/src/main/resources` on the classpath. Launch
+`calcite.oracle.Main --surface-assets <surface.gz> --carver-assets <carvers.gz>`
+with the same heap settings; use `bench_oracle.py`'s framing helpers for
+the two cases in the order above and compare each result with the actual
+native response and sealed golden hash. Pin the driver, preserve the
+nine-fork order, collect wall round trips and adapter process CPU separately,
+and report the complete sample without claiming whole-server speed.
