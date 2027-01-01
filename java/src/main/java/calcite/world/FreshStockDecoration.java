@@ -80,6 +80,11 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private StockBiomeDemandOwner stockBiomeJobs;
     private boolean stageStockBiomeJobs;
     private int stagedBiomeBlocks,stagedBiomeScalars;
+    // Explicit cold native reference only. This is not a live scheduler,
+    // and its aligned immutable quart rows never authorize a terrain body.
+    private List<NativeStockBiomeSchedule.Job> nativeBiomeSchedule;
+    private int nativeBiomeNext,nativeBiomeBlocks;
+
     private StructurePlacements.RingStages roomRings;
     private final Map<ChunkPos,ChunkNbtDocument> saved;
     private final boolean savedTerrain, savedRetroDecorated;
@@ -123,6 +128,27 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         cohort.stageStockBiomeJobs=cohort.stockBiomeJobs.hasBlocks();
         return cohort;
     }
+
+    /** Cold structure-free mathematical reference: native BIOMES jobs in
+     * exact scheduler order, before each dependent terrain's surface.
+     * The admitted TERRAIN and DECORATE sets cannot change. No public
+     * runtime, retained/saved, provider or ticket path selects this lane. */
+    static FreshStockDecoration withNativeStockBiomeSchedule(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
+            ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,Path facts,StockStructureTemplates templates)throws IOException{
+        var cohort=withoutStructures(center,name,seed,level,source,surfaces,carvers,facts,templates);
+        if(!cohort.narrowFreshBodies||!cohort.biomes.stockBlockEligible())
+            throw new UnsupportedOperationException("native stock cold biome schedule required");
+        cohort.nativeBiomeSchedule=NativeStockBiomeSchedule.plan(center,cohort.terrainPlan,cohort.decorationPlan);
+        return cohort;
+    }
+    List<NativeStockBiomeSchedule.Job> nativeBiomeOrder(){
+        return nativeBiomeSchedule==null?List.of():nativeBiomeSchedule;
+    }
+    NativeStockBiomeSchedule.Job nextNativeBiomeJob(){
+        return nativeBiomeSchedule==null||failed||taken||nativeBiomeNext>=nativeBiomeSchedule.size()
+                ?null:nativeBiomeSchedule.get(nativeBiomeNext);
+    }
+    int nativeBiomeBlocks(){return nativeBiomeBlocks;}
 
     int stockBiomeBlockSteps(){return stockBiomeJobs==null?0:stockBiomeJobs.blocksDone();}
     int stagedBiomeBlocks(){return stagedBiomeBlocks;}
@@ -520,6 +546,10 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     }
 
     @Override public ChunkPos nextDecoration(){
+        if(nativeBiomeSchedule!=null){
+            var job=nextNativeBiomeJob();
+            return job!=null&&job.kind()==NativeStockBiomeSchedule.Kind.DECORATE?job.pos():null;
+        }
         if(failed||taken||terrainNext<terrainPlan.size()||decorationNext>=decorationPlan.size()||nextStagedBiomeDemand()!=null)return null;
         var pos=decorationPlan.get(decorationNext);
         var prior=saved.get(pos);
@@ -542,6 +572,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
 
     /** Read by the owning worker only; a retained pass is still a real cursor step. */
     public boolean hasPendingStage(){
+        if(nativeBiomeSchedule!=null)return nextNativeBiomeJob()!=null;
         return !failed&&!taken&&(terrainNext<terrainPlan.size()||decorationNext<decorationPlan.size());
     }
 
@@ -550,8 +581,31 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         if(failed||taken) return false;
         try {
             if(roomRings!=null&&roomRings.pending()){roomRings.advance();return true;}
-            if(terrainNext<terrainPlan.size()) {
-                var pos=terrainPlan.get(terrainNext);
+            var nativeJob=nextNativeBiomeJob();
+            if(nativeBiomeSchedule!=null){
+                if(nativeJob==null)return false;
+                switch(nativeJob.kind()){
+                    case STARTS, FINISH -> { // empty starts / final readiness, never actual publication
+                        nativeBiomeNext++;
+                        return true;
+                    }
+                    case BIOMES -> {
+                        NativeStockBiomeSchedule.fillBlock(biomes,level,quarts,nativeJob.pos());
+                        nativeBiomeBlocks++;
+                        nativeBiomeNext++;
+                        return true;
+                    }
+                    case PEEK -> throw new IllegalStateException("mathematical peek escaped planning");
+                    default -> {}
+                }
+            }
+            if(nativeJob!=null?nativeJob.kind()==NativeStockBiomeSchedule.Kind.TERRAIN:terrainNext<terrainPlan.size()) {
+                var pos=nativeJob==null?terrainPlan.get(terrainNext):nativeJob.pos();
+                if(nativeJob!=null){
+                    // Before the first surface lookup, every native 3x3
+                    // input table must already have been handed over.
+                    for(var near:FeatureDependencyPlan.window(pos,1))quart(near);
+                }
                 if(!positiveGap&&structureCheck!=null&&templates==null&&structureCheck.hasStructureInfluence(pos))
                     throw new UnsupportedOperationException("structure placement is required at "+pos);
                 var document=saved.get(pos);
@@ -573,6 +627,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                         var proven=structureCheck.provenTerrain(pos);base=proven.terrain();structureProof=proven.proof();
                         provedStructureBases++;if(structureProof.adapted())adaptedBases++;
                     }else if(placesStructures()) base=structureCheck.filteredTerrain(pos,null);
+                    else if(nativeJob!=null)base=terrain.decorationChunk(pos.x(),pos.z(),level,null,this::biome);
                     else base=terrain.chunk(pos.x(),pos.z(),level);
                 } else {
                     var old=neighbors(pos);
@@ -585,7 +640,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 }
                 if(suppliedBases.isEmpty())generatedTerrain++;
                 if(sharedFresh)sharedBases.put(pos,new BaseSnapshot(base,structureProof));
-                var body=narrowFreshBodies&&(stockBiomeJobs==null||!stockBiomeJobs.hasBlocks())?FeatureRegion.Chunk.freshStock(base):new FeatureRegion.Chunk(base);
+                var body=narrowFreshBodies&&nativeJob==null&&(stockBiomeJobs==null||!stockBiomeJobs.hasBlocks())?FeatureRegion.Chunk.freshStock(base):new FeatureRegion.Chunk(base);
                 if(ordinaryFullInputs.contains(pos))
                     body.restoreStructuredFullImposter(document);
                 else if(savedTerrain)body.restoreSaved(document,!pos.equals(center));
@@ -593,9 +648,10 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 else if(lateInputs.contains(pos))body.restoreSaved(document,false);
                 chunks.put(pos,body);
                 terrainNext++;
+                if(nativeJob!=null)nativeBiomeNext++;
                 return true;
             }
-            if(decorationNext<decorationPlan.size()) {
+            if(nativeJob!=null?nativeJob.kind()==NativeStockBiomeSchedule.Kind.DECORATE:decorationNext<decorationPlan.size()) {
                 // Native block work leaves neither a mutable region claim nor
                 // a partially handed-over row. Preserve the old scalar edge
                 // prefix before the next aligned job, one demand per turn.
@@ -610,7 +666,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 // A known positive structure never enters the observational
                 // union. Its mutable placement/feature cuts are independent.
                 if(sharedFresh&&sharedBasis.positiveStructures())throw new FeatureRegion.SharedWriteRequired();
-                var pos=decorationPlan.get(decorationNext);
+                var pos=nativeJob==null?decorationPlan.get(decorationNext):nativeJob.pos();
                 var prior=saved.get(pos);
                 if(alreadyDecorated(pos,prior)) {
                     decorationNext++;
@@ -633,6 +689,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                     decorator.decorateFresh(region,pos.x(),pos.z(),seed,localQuarts,stepOwner);
                 else decorator.decorateRetained(region,pos.x(),pos.z(),seed,localQuarts,stepOwner);
                 decorationNext++;
+                if(nativeJob!=null)nativeBiomeNext++;
                 return true;
             }
             return false;
@@ -682,7 +739,8 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         return take(true,finished?center:null);
     }
     private Optional<Map<ChunkPos,Column>> take(boolean managedPartWay,ChunkPos fullCenter) {
-        if(failed||taken||terrainNext!=terrainPlan.size()||decorationNext!=decorationPlan.size()) return Optional.empty();
+        if(failed||taken||terrainNext!=terrainPlan.size()||decorationNext!=decorationPlan.size()
+                ||nativeBiomeSchedule!=null&&nativeBiomeNext!=nativeBiomeSchedule.size()) return Optional.empty();
         try {
             for(var chunk:chunks.values()) if(templates==null&&chunk.hasRealBlockEntities()
                     ||(sharedFresh||positiveGap)&&(!chunk.blockEntities.isEmpty()||!chunk.entities.isEmpty()||!chunk.savedPois().isEmpty())) {
@@ -718,7 +776,12 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     @Override public List<StockWorldGeneration.LateDecoration> lateDecorations(){return late;}
     @Override public List<LegacyTerrainBlender.PackedReceipt> blended(){return taken?blendRegion.packedReceipts():List.of();}
 
-    public List<ChunkPos> decorationOrder() { return decorationPlan; }
+    public List<ChunkPos> decorationOrder() {
+        if(nativeBiomeSchedule!=null)return nativeBiomeSchedule.stream()
+                .filter(j->j.kind()==NativeStockBiomeSchedule.Kind.DECORATE)
+                .map(NativeStockBiomeSchedule.Job::pos).toList();
+        return decorationPlan;
+    }
 
     private List<ChunkNbtDocument> neighbors(ChunkPos pos) {
         if(saved.isEmpty()) return List.of();
@@ -735,6 +798,11 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
             "minecraft:sulfur_caves","minecraft:ice_caves");
 
     List<RuntimePalette> quart(ChunkPos pos) {
+        if(nativeBiomeSchedule!=null){
+            var row=quarts.get(pos);
+            if(row==null)throw new IllegalStateException("native biome input was not ready: "+pos);
+            return row;
+        }
         return stockBiomeJobs==null?scalarQuart(pos):stockBiomeJobs.request(pos,this::scalarQuart);
     }
 

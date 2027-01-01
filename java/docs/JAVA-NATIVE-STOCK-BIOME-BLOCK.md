@@ -114,3 +114,62 @@ ordinary default scalar resolver, retained/provider paths and the
 previous performance decision remain unchanged. The wider native
 scheduler's actual pre-terrain block ordering and its interaction with
 stateful biome tie history remain unported.
+
+## cold native scheduler and pre-terrain tables
+
+`withNativeStockBiomeSchedule` is a separate explicit structure-free
+ordinary stock reference. It ports the pinned native single-worker
+`Generator.full` cold job ordering (`Scheduler.need/expand/complete`,
+`needs_into`, `next`) and consumes the resulting retained biome
+tables before the dependent terrain's surface. The mathematical
+all-fresh readiness nodes are local planning data, not storage
+lookups. Native FINISH asks for its 3x3 decorations X-major; DECORATE
+first depends on lower-ranked overlapping passes and its 3x3 terrain;
+TERRAIN first sees the neighboring fresh flags, then 8-chunk STARTS
+and 1-chunk BIOMES block ranges. The ready FIFO queues and dependent
+completion order are the native cold single-worker order.
+
+The Java planner proves its TERRAIN and DECORATE sets equal the
+already admitted cut before any work begins. STARTS have no
+structures here and FINISH is only the terminal readiness marker.
+BIOMES are complete aligned 4x4 mathematical tables; rows outside
+the existing terrain set never create a terrain/chunk body, holder,
+ticket, demand, provider or disk read. Each block is validated before
+installation, and every terrain requires its nine retained tables
+before using the existing surface/carver path. Missing rows refuse
+rather than falling back to a new resolver query. There is no
+live scheduling, saved/blended/structured/provider path change,
+whole-world publication, or default performance change.
+
+Actual `java/tools/native_stock_biome_schedule.calx` runs the
+native Worker and Scheduler at Calx `0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0`
+with official compiler `ff3db0faa92327a95489169732761d34c24ce9a7`
+and the verified Mojang 26.4.1 stock bundle (seed 0, center 3,1).
+It records every actual job and block's raw little-endian ID digest,
+then exports the actual native FULL. Build it as a sibling module in
+the pinned source checkout, then run
+`native_stock_biome_schedule /path/to/server-26.4.1.jar /tmp/native-full.nbt > /tmp/native-schedule.txt`.
+
+`NativeStockBiomeScheduleTest` can take the new trace and FULL
+paths, or use the sealed trace and existing native FULL resource
+(`--order` only checks the plan, without asset dependencies).
+With the verified stock assets its real Java cohort checked:
+
+- 409 exact ordered jobs: 25 BIOMES, 64 empty STARTS, 225 terrain,
+  94 decoration and one finish-readiness marker. Existing mutable
+  closure unchanged. All 25 native block digests matched (400
+  tables / 614,400 quart IDs, 175 tables outside the 225 terrains).
+- Every dependent terrain consumed retained tables; no scalar
+  fallback or premature whole-cut handoff.
+- 47,684 byte-identical native FULL center, SHA-256
+  `63e86c81d69ec45a9f56f20196203e5ccf939e4d932ae839ae2deff556322fa6`.
+- Nine real FULL/INIT_LIGHT output columns cold-reopened physically
+  from Anvil, retaining the prior complete digest
+  `bd5b62bf9b26307872101f4c0f313422af2d1da8bd3cfd2ed0d61dcbdd006208`.
+- Sealed native trace SHA-256
+  `d58887a693c83cd6185a46e5d74050d5aaf8dc45dc2f0a5097082352ce631cf4`.
+
+This closes the missing **cold stock reference** stage ordering and
+pre-terrain table use; it does not prove the general native
+urgent/forward/multi-worker/provider scheduler, nor alter live
+generation authority or the earlier no-default optimization decision.

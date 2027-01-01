@@ -1,0 +1,174 @@
+package calcite.world;
+
+// Calcite worldgen/scheduler.calx::need, expand, complete, needs_into and next
+// (MIT). Copyright (c) 2026 Aaen Studios. See META-INF/LICENSE-CALCITE.txt.
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * The native single-worker, cold structure-free Generator.full order.
+ * PEEK readiness here is purely mathematical: the caller has admitted a
+ * detached all-fresh cut. No storage, holder, demand or ticket is acquired.
+ * STARTS are empty. BIOMES are complete aligned tables, including the pure
+ * halo beyond the existing TERRAIN set. No new terrain/decor jobs are admitted.
+ */
+final class NativeStockBiomeSchedule {
+    enum Kind { FINISH, DECORATE, TERRAIN, BIOMES, STARTS, PEEK }
+    record Job(Kind kind,ChunkPos pos){}
+    private static final int LIMIT=30_000_000>>4;
+    private static final int MAX_NODES=16384;
+    private static final class Node {
+        final Job job;
+        final ArrayList<Node> dependents=new ArrayList<>();
+        int missing;
+        boolean done;
+        Node(Job job){this.job=job;}
+    }
+    private final Map<Job,Node> nodes=new HashMap<>();
+    private final Set<ChunkPos> fresh=new HashSet<>();
+    private final List<ArrayDeque<Node>> queues=new ArrayList<>();
+
+    private NativeStockBiomeSchedule(){
+        for(var ignored:Kind.values())queues.add(new ArrayDeque<>());
+    }
+
+    static List<Job> plan(ChunkPos center,List<ChunkPos> terrain,List<ChunkPos> decorate){
+        var builder=new NativeStockBiomeSchedule();
+        var end=new Job(Kind.FINISH,center);
+        builder.need(end);
+        var out=new ArrayList<Job>();
+        var actualTerrain=new HashSet<ChunkPos>();
+        var actualDecorate=new HashSet<ChunkPos>();
+        var blocks=new HashSet<ChunkPos>();
+        while(!builder.nodes.get(end).done){
+            var peek=builder.queues.get(Kind.PEEK.ordinal()).pollFirst();
+            if(peek!=null){
+                builder.fresh.add(peek.job.pos);
+                builder.complete(peek);
+                continue;
+            }
+            Node next=null;
+            for(int k=0;k<Kind.PEEK.ordinal()&&next==null;k++)next=builder.queues.get(k).pollFirst();
+            if(next==null)throw new IllegalStateException("cold stock dependency deadlock");
+            var job=next.job;
+            if(job.kind==Kind.TERRAIN&&!actualTerrain.add(job.pos)
+                    ||job.kind==Kind.DECORATE&&!actualDecorate.add(job.pos))
+                throw new IllegalStateException("duplicate mutable stock job");
+            if(job.kind==Kind.BIOMES){
+                var p=job.pos;
+                if((long)p.x()*4< -LIMIT||(long)p.z()*4< -LIMIT
+                        ||(long)p.x()*4+3>=LIMIT||(long)p.z()*4+3>=LIMIT||!blocks.add(p))
+                    throw new UnsupportedOperationException("native biome block crosses stock boundary");
+            }
+            out.add(job);
+            builder.complete(next);
+        }
+        if(!actualTerrain.equals(Set.copyOf(terrain))||!actualDecorate.equals(Set.copyOf(decorate)))
+            throw new UnsupportedOperationException("native cold order would change admitted mutable closure");
+        return List.copyOf(out);
+    }
+
+    private boolean need(Job j){
+        Node n=nodes.get(j);
+        if(n!=null)return n.done;
+        if(nodes.size()>=MAX_NODES)throw new UnsupportedOperationException("cold stock closure too large");
+        n=new Node(j);
+        nodes.put(j,n);
+        if(j.kind==Kind.PEEK){
+            if(fresh.contains(j.pos)){n.done=true;return true;}
+            queues.get(j.kind.ordinal()).addLast(n);
+            return false;
+        }
+        expand(n);
+        return false;
+    }
+
+    private void expand(Node n){
+        var deps=needs(n.job);
+        n.missing=0;
+        for(var d:deps)if(!need(d)){
+            n.missing++;
+            nodes.get(d).dependents.add(n);
+        }
+        if(n.missing==0)queues.get(n.job.kind.ordinal()).addLast(n);
+    }
+
+    private void complete(Node n){
+        if(n.done)throw new IllegalStateException("duplicate completion");
+        n.done=true;
+        // Native complete() restores the popped dependents to FIFO order.
+        for(var waiting:n.dependents)if(--waiting.missing==0)expand(waiting);
+        n.dependents.clear();
+    }
+
+    private List<Job> needs(Job j){
+        var p=j.pos;
+        var out=new ArrayList<Job>();
+        switch(j.kind){
+            case FINISH -> {
+                // Native requests the final 3x3 X-major here, not Z-major.
+                for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++)
+                    out.add(new Job(Kind.DECORATE,at(p,dx,dz)));
+                out.add(new Job(Kind.TERRAIN,p));
+            }
+            case STARTS -> {
+                int x=p.x()<<2,z=p.z()<<2;
+                for(int dz=0;dz<4;dz++)for(int dx=0;dx<4;dx++)
+                    peek(out,new ChunkPos(x+dx,z+dz));
+            }
+            case BIOMES -> {
+                // HEIGHT_CHUNKS + 1 == 8. No real peek is performed.
+                int x=p.x()<<2,z=p.z()<<2;
+                for(int dz=-8;dz<12;dz++)for(int dx=-8;dx<12;dx++)
+                    peek(out,new ChunkPos(x+dx,z+dz));
+            }
+            case TERRAIN -> {
+                if(!fresh.contains(p)){peek(out,p);break;}
+                for(var q:FeatureDependencyPlan.window(p,1))peek(out,q);
+                // Native still enqueues STARTS/BIOMES even when the surrounding
+                // fresh-check PEEK nodes were not all known.
+                blocks(out,Kind.STARTS,p,8);
+                blocks(out,Kind.BIOMES,p,1);
+            }
+            case DECORATE -> {
+                if(!fresh.contains(p)){peek(out,p);break;}
+                for(var q:FeatureDependencyPlan.window(p,2))peek(out,q);
+                if(!out.isEmpty())break;
+                int order=FeatureDependencyPlan.rank(p);
+                for(var q:FeatureDependencyPlan.window(p,2))
+                    if(FeatureDependencyPlan.rank(q)<order)out.add(new Job(Kind.DECORATE,q));
+                for(var q:FeatureDependencyPlan.window(p,1))out.add(new Job(Kind.TERRAIN,q));
+            }
+            case PEEK -> throw new IllegalStateException("peek has no dependencies");
+        }
+        return out;
+    }
+
+    private void peek(List<Job> out,ChunkPos p){if(!fresh.contains(p))out.add(new Job(Kind.PEEK,p));}
+    private static void blocks(List<Job> out,Kind k,ChunkPos p,int radius){
+        for(int bz=(p.z()-radius)>>2;bz<=((p.z()+radius)>>2);bz++)
+            for(int bx=(p.x()-radius)>>2;bx<=((p.x()+radius)>>2);bx++)
+                out.add(new Job(k,new ChunkPos(bx,bz)));
+    }
+    private static ChunkPos at(ChunkPos p,int x,int z){return new ChunkPos(p.x()+x,p.z()+z);}
+
+    static void fillBlock(ClimateBiomeSource.Resolver resolver,NoiseTerrain.Level level,
+                          Map<ChunkPos,List<RuntimePalette>> ready,ChunkPos block){
+        var rows=resolver.quartBlock4x4(block,level.minY(),level.height()).orElseThrow(
+                ()->new IllegalStateException("verified complete native biome block declined"));
+        if(rows.size()!=16)throw new IllegalStateException("incomplete native biome block");
+        // No partially published aligned job and no writable terrain outside it.
+        for(int i=0;i<16;i++){
+            var p=new ChunkPos((block.x()<<2)+(i&3),(block.z()<<2)+(i>>2));
+            if(ready.containsKey(p)||rows.get(i).size()!=level.height()/16)
+                throw new IllegalStateException("overlapping or incomplete retained biome table");
+        }
+        for(int i=0;i<16;i++)ready.put(new ChunkPos((block.x()<<2)+(i&3),(block.z()<<2)+(i>>2)),rows.get(i));
+    }
+}

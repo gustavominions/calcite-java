@@ -5,49 +5,39 @@ package calcite.world;
 
 import calcite.world.SceneCamera.Point;
 import calcite.world.SceneCamera.Ray;
-import java.io.*;
 import java.util.*;
-import java.security.*;
-import java.util.zip.InflaterInputStream;
 
 /** Exact pinned outline shapes, clamped to their block as the native picture does. */
 final class SceneOutline {
-    static final int NONE=0,WHOLE=1,THIN=65536,SHAPES=866,STATES=37840;
-    static final String SHA256="f54315c8a5d0a26cbfad087f0a7784e0b2951c9e64d97b921a5adb20e6eadaed";
+    static final int NONE=0,WHOLE=1,THIN=65536,SHAPES=StockSelectionGeometry.SHAPES,STATES=StockSelectionGeometry.STATES;
     private static final String[] PLANTS={"short_grass","tall_grass","fern","large_fern","dead_bush","bush","firefly_bush",
             "short_dry_grass","tall_dry_grass","sunflower","lilac","rose_bush","peony","pitcher_plant","sapling",
             "mangrove_propagule","sugar_cane","crimson_roots","warped_roots","nether_sprouts","hanging_roots","pale_hanging_moss",
             "cobweb","cave_vines","cave_vines_plant","twisting_vines","twisting_vines_plant","weeping_vines","weeping_vines_plant","spore_blossom","coral"};
     record Box(Point low,Point high){}
     record Hit(double at,int side,double until){}
-    private final int[] shapes,starts;
-    private final byte[] fluids;
+    private final StockSelectionGeometry source;
+    private final int[] starts;
     private final Box[] boxes;
-    private SceneOutline(int[] shapes,int[] starts,byte[] fluids,Box[] boxes){this.shapes=shapes;this.starts=starts;this.fluids=fluids;this.boxes=boxes;}
+    private SceneOutline(StockSelectionGeometry source,int[] starts,Box[] boxes){this.source=source;this.starts=starts;this.boxes=boxes;}
     private static final class Data {static final SceneOutline STOCK=load();}
     static SceneOutline stock(){return Data.STOCK;}
-    int ofState(int state){return shapes[state];}
-    int fluid(int state){return fluids[state]&255;}
+    int ofState(int state){return source.shapeId(state);}
+    int fluid(int state){return source.fluid(state);}
     int boxCount(){return boxes.length;}
     static boolean thin(String name){for(String plant:PLANTS)if(name.equals(plant)||name.endsWith("_"+plant))return true;return false;}
     private static SceneOutline load(){
-        try(var file=Objects.requireNonNull(SceneOutline.class.getResourceAsStream("outline-scene-26.4.1.b64"))){
-            byte[] packed=Base64.getMimeDecoder().decode(file.readAllBytes());
-            byte[] raw;
-            try(var in=new InflaterInputStream(new ByteArrayInputStream(packed))){raw=in.readNBytes(256*1024);}
-            if(!HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(raw)).equals(SHA256))throw new IOException("scene outline digest differs");
-            var in=new DataInputStream(new ByteArrayInputStream(raw));
-            if(in.readInt()!=0x53434e31||in.readInt()!=STATES||in.readInt()!=SHAPES)throw new IOException("outline table schema");
-            int[] shapes=new int[STATES],starts=new int[SHAPES+1];
-            for(int i=0;i<shapes.length;i++){shapes[i]=in.readUnsignedShort();if(shapes[i]>=SHAPES)throw new IOException("shape index");}
-            byte[] fluids=in.readNBytes(STATES);
-            for(int i=0;i<starts.length;i++){starts[i]=in.readUnsignedShort();if(i>0&&starts[i]<starts[i-1])throw new IOException("shape starts");}
-            var boxes=new Box[starts[SHAPES]];
-            for(int i=0;i<boxes.length;i++)boxes[i]=new Box(new Point(in.readDouble(),in.readDouble(),in.readDouble()),
-                    new Point(in.readDouble(),in.readDouble(),in.readDouble()));
-            if(boxes.length!=2434||in.read()!=-1)throw new IOException("outline box count");
-            return new SceneOutline(shapes,starts,fluids,boxes);
-        }catch(IOException|NoSuchAlgorithmException invalid){throw new ExceptionInInitializerError(invalid);}
+        var source=StockSelectionGeometry.stock();var starts=new int[SHAPES+1];
+        var boxes=new ArrayList<Box>(StockSelectionGeometry.BOXES);
+        // Native render.Shapes.part_of deliberately clamps the raw outline;
+        // do not apply the selection geometry's world-position offsets here.
+        for(int shape=0;shape<SHAPES;shape++){
+            starts[shape]=boxes.size();
+            for(var b:source.rawShape(shape))boxes.add(new Box(
+                    new Point(Math.max(0,b.minX()),Math.max(0,b.minY()),Math.max(0,b.minZ())),
+                    new Point(Math.min(1,b.maxX()),Math.min(1,b.maxY()),Math.min(1,b.maxZ()))));
+        }
+        starts[SHAPES]=boxes.size();return new SceneOutline(source,starts,boxes.toArray(Box[]::new));
     }
     Hit hit(int shape,int x,int y,int z,Ray ray){
         boolean thin=shape>=THIN;int number=thin?shape-THIN:shape;

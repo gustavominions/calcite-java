@@ -32,11 +32,15 @@ rounding produce RGBA. No GPU, gameplay light, textures or shadows.
 No world is started or modified; output PNG follows the existing atomic
 render output path.
 
-The bundled text resource `outline-scene-26.4.1.b64` contains exactly 37,840
-state shape/fluid entries, 866 distinct shape IDs and 2,434 boxes (2,396
-quantized + 38 exact), in native order after native unit conversion and
-clamping. The compiled reader verifies the payload SHA-256
-`f54315c8a5d0a26cbfad087f0a7784e0b2951c9e64d97b921a5adb20e6eadaed`.
+The bundled text resource `outline-scene-26.4.1.b64` now contains the shared
+native **raw** outline geometry: exactly 37,840 state shape/fluid entries,
+866 distinct shape IDs, 2,434 boxes (2,396 quantized + 38 exact), and the
+native moved-state/offset profiles. The reader verifies the payload SHA-256
+`11d96a110f1e8b4a8a50b81cd18fb20f88b3860abfb0337ba97ca042fd3dd697`.
+The actual renderer still clamps its own projection without applying positional
+offsets. This reproduces the former entire clamped payload SHA-256
+`f54315c8a5d0a26cbfad087f0a7784e0b2951c9e64d97b921a5adb20e6eadaed`
+byte-for-byte. See [stock selection geometry](JAVA-STOCK-SELECTION-GEOMETRY.md).
 Regenerate deterministically from a local pinned native checkout:
 
 ```sh
@@ -45,8 +49,7 @@ python3 java/tools/export-scene-outline.py /path/to/calcite \
 ```
 
 The exporter verifies `0a95712650` native `outline_shapes.calx` and
-`block_facts.calx` source digests; no game download is needed. A repeat export
-was byte-identical.
+`block_facts.calx`, `block_flags.calx` and `fluid_faces.calx` source digests; no game download is needed. The previous raw clamped resource can still be reproduced with `--legacy-render`.
 
 Validation on JDK 21, actual read-only Anvil fixtures:
 - 96 literal native camera fit combinations and 768 corner rays, plus eight

@@ -1,0 +1,73 @@
+/// Exact single-worker cold stock Scheduler job order, aligned biome receipts and FULL output.
+/// No provider, saved source, or structure generation.
+module native_stock_biome_schedule
+import json.tree.{parse}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import world.pos.{ChunkPos}
+import worldgen.generator.{GenSetup,Worker,Job,Made}
+import worldgen.scheduler.{Scheduler,Saved}
+import storage.chunk.{ChunkFormat,ChunkData}
+import std.env.{args}
+import std.fs.{write}
+import std.hash.{sha256}
+
+fn hex(b:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var s=String();for v in b{s.push(digits[usize(v/16)]);s.push(digits[usize(v%16)])};return s
+}
+fn word(out:mut List<u8>,v:u32){for i in 0..4u32{out.push(u8.wrap(v>>(8*i)))}}
+
+pub fn main(){
+    let arg=args()
+    assert(arg.len()==2,"pinned jar and output FULL file")
+    var logs=List<Entry>()
+    let jar=vanilla_jar(arg[0].copy())!
+    let regs=load_registries(vanilla_only(jar.copy()),none,mut logs)!
+    let blocks=regs.builtin[regs.find_builtin(String("block"))!].copy()
+    let fluids=regs.builtin[regs.find_builtin(String("fluid"))!].copy()
+    let biomes=regs.synced[regs.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier{namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let table=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let format=ChunkFormat.new(regs)!
+    let setup=GenSetup{settings:"minecraft:overworld",blocks:blocks.copy(),fluids:fluids.copy(),biomes:biomes.copy(),table:table.copy(),uncarvable:blocks.tag_values(String("uncarvable")),seed:0i64,source:parse(String(#"{"type":"minecraft:multi_noise","preset":"minecraft:overworld"}"#)),min_y:-64,height:384,sky_light:true,structures:false}
+    var worker=Worker.new(Data.of_zip(jar.copy()),setup)!
+    var s=Scheduler.new(worker.structures(),worker.ring_searches())
+    s.set_level(worker.level());s.set_blend_tables(worker.blend_tables());s.set_retained(worker.retained_biomes())
+    let at=ChunkPos{x:3,z:1}
+    s.want(at.x,at.z)
+    while not s.is_finished(at.x,at.z){
+        if let (x,z)=s.next_peek(){s.peeked(x,z,Saved.Nothing);continue}
+        assert(s.next_read()==none,"no saved whole")
+        let job=s.next() ?? panic("native cold scheduler stuck")
+        match job{
+            Job.Starts(x,z,_,_,_)=>println("S|{x}|{z}"),
+            Job.Terrain(t)=>println("T|{t.x}|{t.z}"),
+            Job.Decorate(d)=>println("D|{d.x}|{d.z}"),
+            Job.Finish(f)=>println("F|{f.x}|{f.z}"),
+            Job.Biomes(_,_,_)=>{},
+            _=>panic("unexpected search in structure-free run"),
+        }
+        let made=worker.run(job)
+        if let Made.Biomes(bx,bz,lists,problems)=made{
+            assert(lists.len()==16 and problems.is_empty(),"exact ordinary block")
+            var raw=List<u8>()
+            for row in lists{
+                assert(row.len()==1536,"complete quart row")
+                for id in row{word(mut raw,u32.wrap(id))}
+            }
+            println("B|{bx}|{bz}|{hex(sha256(raw))}")
+        }
+        s.take(made)
+    }
+    let (x,z,chunk,rest)=s.take_finished() ?? panic("missing FULL")
+    assert(x==at.x and z==at.z,"requested center")
+    var raw=List<u8>();ChunkData.generated_for_save(format,at,chunk,rest).write_bytes(format,mut raw)!
+    println("FULL|{raw.len()}|{hex(sha256(raw.copy()))}")
+    write(arg[1].copy(),raw)!
+}

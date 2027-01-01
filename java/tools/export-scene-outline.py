@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Export the exact pinned Calx 26.4.1 scene outline and fluid state tables.
+"""Export the exact pinned Calx 26.4.1 raw outline, offset and fluid state tables.
 
 Input is a local original Calcite checkout; no runtime or downloadable assets.
-Only the generated tables needed by render.shapes and render.world are packed.
+Raw selection geometry is shared with render.shapes; rendering still clamps its own projection.
 """
 import argparse
 import base64
@@ -48,6 +48,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("upstream", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--legacy-render", action="store_true", help="reproduce the former sealed clamped renderer payload")
     args = parser.parse_args()
     outlines = args.upstream / "src/world/outline_shapes.calx"
     facts = args.upstream / "src/world/block_facts.calx"
@@ -65,7 +66,7 @@ def main():
     exact_boxes = arr(function(text, "exact_boxes"), "return", True)
     if (len(starts),len(boxes),len(exact),len(exact_boxes),max(shape)) != (867,2396*6,4,38*6,865):
         raise ValueError("unexpected outline table")
-    # The same order and clamping as render.shapes.Shapes.new.
+    # Native Outlines.state_boxes order, without the renderer's deliberate clamping.
     packed_starts=[0]
     parts=[]
     for idx in range(866):
@@ -76,12 +77,30 @@ def main():
                 combined += [tuple(exact_boxes[6*i:6*i+6])
                              for i in range(exact_starts[e], exact_starts[e+1])]
         for box in combined:
-            parts.extend(max(0.0,v) if k<3 else min(1.0,v) for k,v in enumerate(box))
+            parts.extend((max(0.0,v) if k<3 else min(1.0,v)) if args.legacy_render else v for k,v in enumerate(box))
         packed_starts.append(len(parts)//6)
-    raw = struct.pack('>III',0x53434e31,37840,866)
+    raw = struct.pack('>III',0x53434e31 if args.legacy_render else 0x53434e32,37840,866)
     raw += struct.pack('>'+'H'*len(shape),*shape) + bytes(fluid)
     raw += struct.pack('>'+'H'*len(packed_starts),*packed_starts)
     raw += struct.pack('>'+'d'*len(parts),*parts)
+    if not args.legacy_render:
+        flags = args.upstream / "src/world/block_flags.calx"
+        offsets = args.upstream / "src/world/fluid_faces.calx"
+        if digest(flags) != "ee1ab31b0976b0de3787bfffa3b684f445fd5cd9518dd3f3ab3a69af8a8b009f" or digest(offsets) != "92e22e7f16d085ccc6b41520e1b46c83cad5d9d018b68de94088d55d24d7365b":
+            raise ValueError("expected pinned native offset and flag tables")
+        moved = arr(function(text, "moved_states"), "return")
+        flag_values = states(flags.read_text(), "state_flags", 89)
+        # Native Outlines only asks Facts.offset for these states; Facts.offset
+        # in turn requires OFFSET and the block's authored profile.
+        if len(moved) != 110 or any(not (flag_values[state] & 2048) for state in moved):
+            raise ValueError("unexpected outline moved-state facts")
+        rows = arr(function(offsets.read_text(), "offset_blocks"), "return")
+        if len(rows) != 39*4:
+            raise ValueError("unexpected offset profile table")
+        raw += struct.pack('>H',len(moved)) + struct.pack('>'+'H'*len(moved),*moved)
+        raw += struct.pack('>H',len(rows)//4)
+        for k in range(0,len(rows),4):
+            raw += struct.pack('>HBII',*rows[k:k+4])
     encoded = base64.b64encode(zlib.compress(raw,9)).decode()
     args.output.write_text('\n'.join(encoded[i:i+100] for i in range(0,len(encoded),100))+'\n')
     print(len(shape), "states", len(parts)//6, "boxes; payload sha256", hashlib.sha256(raw).hexdigest())

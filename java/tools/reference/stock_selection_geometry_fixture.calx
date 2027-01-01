@@ -1,0 +1,30 @@
+/// Actual native stock outline + interaction geometry; no live block or actor owner.
+module test.stock_selection_geometry_fixture
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates}
+import worldgen.facts.{Facts}
+import world.movement.{MovementStates}
+import world.collision.{Aabb}
+fn registry(index: usize, name: str) -> Registry {
+    var r=Registry.new(Identifier{namespace:"minecraft",path:String(name)},false)
+    for e in builtin_entries(index) {r.add(Identifier{namespace:"minecraft",path:e.copy()},none)}
+    return r
+}
+fn boxes(parts: List<Aabb>) {
+    print(" {parts.len()}")
+    for b in parts { print(" {b.min_x.to_bits()} {b.min_y.to_bits()} {b.min_z.to_bits()} {b.max_x.to_bits()} {b.max_y.to_bits()} {b.max_z.to_bits()}") }
+    println("")
+}
+pub fn main() {
+    let f=Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1))!
+    let m=MovementStates.new(f)
+    for state in 0u32..37840u32 {
+        print("I {state}");boxes(m.interaction_boxes(state))
+        for (x,z) in [(0,0),(-17,16),(15,-33),(1048575,-1048576),(-30000000,29999999)] {
+            print("O {state} {x} {z}");boxes(m.outline_boxes(f,state,x,z))
+        }
+    }
+}
