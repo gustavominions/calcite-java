@@ -195,3 +195,8 @@ the previous unsupported active-parent boundary. The older
 cooldown frames and ResidentTurns suite all pass. This is an
 ordinary passive source-lifetime owner, not complete #1785 or
 whole-server parity/performance.
+
+The subsequent exact active same-species parent/young pair is
+documented in [JAVA-STOCK-FARM-ACTIVE-PARENT.md](JAVA-STOCK-FARM-ACTIVE-PARENT.md).
+Only that closed two-body native goal lifetime supplements the
+independent distinct-species and all-adult cohort above.

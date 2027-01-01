@@ -3285,7 +3285,7 @@ final class LiveResidentMobs {
      * passive cohort sees the real changed shape in the same holder;
      * a lost or foreign owner retains its original version refusal. */
     void passiveFarmShapeChanged(LiveItemEntities.PassiveFarmShape edit,LiveItemEntities owner){
-        if(mobs.isEmpty()||mobs.size()>5||uncertainCarryPeers!=0||!players.isEmpty()||!nearbyPlayers.isEmpty()||!naturalPlayers.isEmpty()
+        if(mobs.isEmpty()||mobs.size()>5||ordinaryActiveKinRoster()||uncertainCarryPeers!=0||!players.isEmpty()||!nearbyPlayers.isEmpty()||!naturalPlayers.isEmpty()
                 ||!world.headlessFrameAudienceFree()||!world.beginPassiveFarmDispatch())return;
         try{
             var from=new ChunkPos(edit.at().x()>>4,edit.at().z()>>4);
@@ -3352,6 +3352,34 @@ final class LiveResidentMobs {
         if(current==null||!current.farmNeutral())return null;
         nav.recomputed(path,time);return current;
     }
+    /**
+     * Native FollowParent holds the actual same-species adult body. Its
+     * current position comes from the ordinary ordered entity list, not
+     * a parked target snapshot. One existing historical young stream
+     * and one precise active same-species adult stream may share
+     * the closed same-column cohort. The common candidate sweep still
+     * checks every actual earlier/later body, not an invented push.
+     */
+    private boolean ordinaryActiveKinRoster(){
+        if(mobs.size()!=2)return false;
+        Mob child=null;
+        for(var peer:mobs.values())if(peer.nativeParent!=null){
+            if(child!=null)return false;
+            child=peer;
+        }
+        if(child==null||child.growth==null||child.growth.age()>=-1)return false;
+        for(var peer:mobs.values())if(!peer.name.equals(child.name))return false;
+        var prior=child.nativeParent;
+        if(prior.recalc()<0||prior.recalc()>5||prior.requests()<0
+                ||!java.util.Objects.equals(child.parent,prior.parent())
+                ||child.parentRecalc!=prior.recalc()||child.parentRequests!=prior.requests())return false;
+        if(prior.parent()!=null){
+            var parent=mobs.get(prior.parent());
+            if(parent==null||parent==child||parent.nativeParent!=null||parent.growth==null||parent.baby()
+                    ||parent.health<=0)return false;
+        }
+        return true;
+    }
     /** A small cohort of already admitted ordinary farm bodies
      * may retain each private source stream in the existing tick-list
      * order. This proves only one current same-column, same-height
@@ -3366,6 +3394,7 @@ final class LiveResidentMobs {
                 ||!owner.snowballViews().isEmpty()||!owner.blazeFireballViews().isEmpty()||!owner.embeddedArrowViews().isEmpty())return false;
         boolean mixedAge=false;
         for(var peer:mobs.values())if(peer.nativeParent!=null){mixedAge=true;break;}
+        boolean activeKin=mixedAge&&ordinaryActiveKinRoster();
         int speciesSeen=0;
         for(var peer:mobs.values()){
             // A lost receipt, unknown/airborne or other-height body,
@@ -3377,14 +3406,15 @@ final class LiveResidentMobs {
                     ||!savedAmbientDefault(peer.original.children().get("CanPickUpLoot"),new ByteTag((byte)0))
                     ||peer.original.children().containsKey("LoveCause")
                     ||peer.growth.saved().forcedAge()!=0||peer.growth.saved().loveCause()!=null
-                    ||peer.target!=null||peer.parent!=null||peer.mate!=null||peer.tempt.player()!=null
+                    ||peer.target!=null||peer.parent!=null&&!(activeKin&&peer.nativeParent!=null)
+                    ||peer.mate!=null||peer.tempt.player()!=null
                     ||peer.panicTicks!=0||peer.wanderTarget!=null||peer.movementEmissionLost
                     ||peer.farmTempt||peer.farmLookRoster!=null||peer.look==null||inRain(peer))return false;
-            // In a mixed-age active cohort there is no compatible
-            // kin at all, even when another young body matures. Keep
-            // the separate native FollowParent goal/kin owner instead
-            // of guessing a target or sharing another body's path.
-            if(mixedAge){
+            // Independent mixed-age bodies still have no compatible
+            // kin, unless the actual closed active-kins roster carries
+            // exactly one young source and its ordinary adult stream.
+            // Neither branch guesses a target or shares another path.
+            if(mixedAge&&!activeKin){
                 int speciesBit=switch(peer.name){
                     case "minecraft:cow" -> 1;case "minecraft:mooshroom" -> 2;
                     case "minecraft:pig" -> 4;case "minecraft:chicken" -> 8;
@@ -3394,7 +3424,7 @@ final class LiveResidentMobs {
                 speciesSeen|=speciesBit;
             }
             if(peer.nativeParent!=null){
-                if(!canonicalParentBody(peer)||peer.nativeParent.parent()!=null||peer.nativeParent.requests()!=0||peer.nativeParent.recalc()!=0
+                if(!canonicalParentBody(peer)||!activeKin&&(peer.nativeParent.parent()!=null||peer.nativeParent.requests()!=0||peer.nativeParent.recalc()!=0)
                         ||!(peer.original.children().get("Age") instanceof IntTag young)||young.value()>=0
                         ||peer.growth.age()<young.value()||peer.growth.age()>0
                         ||peer.name.equals("minecraft:sheep")&&world.mobGriefing())return false;

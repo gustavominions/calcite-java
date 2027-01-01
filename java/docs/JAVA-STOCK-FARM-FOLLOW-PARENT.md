@@ -119,3 +119,8 @@ growth with shifted feet/other colliders or retained paths, and
 dynamic terrain/path invalidation remain separate. The native fixture
 is a real native entity/goal adapter over neutral grass, not
 a full server or performance benchmark.
+
+The subsequent active moving parent owner is documented in
+[JAVA-STOCK-FARM-ACTIVE-PARENT.md](JAVA-STOCK-FARM-ACTIVE-PARENT.md).
+It independently proves the actual current parent target and
+path lifetime in a closed same-column active parent/young pair.

@@ -215,17 +215,22 @@ pub fn main(){
     let repath=carry and (argv[5]=="repath" or node_probe)
     let first_edit=if repath and argv.len()>6{i32.parse(argv[6])!}else{1}
     let profile=i32.parse(argv[0])!;let start_id=i32.parse(argv[1])!;let base=i64.parse(argv[2])!;let cold=i32.parse(argv[3])!;let length=i32.parse(argv[4])!
-    let species: List<str>=if profile==0{["pig","pig"]}else if profile==1{["cow","sheep"]}else if profile==2 or profile==5 or profile==7 or profile==9{["cow","mooshroom","pig","chicken","sheep"]}else if profile==4{["cow","sheep"]}else if profile==8{["pig","cow"]}else{["chicken","mooshroom","pig"]}
+    let active_kin=profile>=10
+    let kind_names:List<str>=["cow","mooshroom","pig","chicken","sheep"]
+    let kin_name=if active_kin{kind_names[usize.wrap((profile-10)%5)]}else{"cow"}
+    let child_slot=if profile<15{0}else{1}
+    let species: List<str>=if active_kin{[kin_name,kin_name]}else if profile==0{["pig","pig"]}else if profile==1{["cow","sheep"]}else if profile==2 or profile==5 or profile==7 or profile==9{["cow","mooshroom","pig","chicken","sheep"]}else if profile==4{["cow","sheep"]}else if profile==8{["pig","cow"]}else{["chicken","mooshroom","pig"]}
     let count=i32.wrap(species.len());var es=Entities.new();var seeds=Seeds{base:some(base)};es.mob_drops=false;es.mob_griefing=false
     var lines=List<Entry>();var id=start_id
     for j in 0..count{
         var kind=0u32
         let name=species[usize.wrap(j)]
         for (i,entry) in builtin_entries(7).enumerate(){if entry==name{kind=u32.wrap(i);break}}
-        let (x,z)=if profile==8{(if j==0{5.5}else{8.3},8.5)}else if profile==0 or profile==1 or profile==4{(if j==0{4.5}else{11.5},8.5)}
+        let (x,z)=if profile==8{(if j==0{5.5}else{8.3},8.5)}else if active_kin or profile==0 or profile==1 or profile==4{(if j==0{4.5}else{11.5},8.5)}
             else if profile==2 or profile==5 or profile==7 or profile==9{if j==0{(3.5,3.5)}else if j==1{(12.5,3.5)}else if j==2{(3.5,12.5)}else if j==3{(12.5,12.5)}else{(8.0,8.0)}}
             else{if j==0{(4.5,4.5)}else if j==1{(11.5,4.5)}else{(8.5,12.5)}}
-        let age=if profile==8 and j==0{-1}
+        let age=if active_kin and j==child_slot{-6000}
+            else if profile==8 and j==0{-1}
             else if profile==4 and j==0{-5}
             else if profile==9{if j==0{-6000}else if j==4{-1247}else if j==2{-7}else{0}}
             else if profile==5{if j==0 or j==4{-6000}else if j==2{-7}else{0}}
@@ -355,16 +360,20 @@ pub fn main(){
             let a=es.mob(id+j);let nav=a.live_navigation()
             var running=false;var sx=0.0;var sy=0.0;var sz=0.0;var eating=false;var eat_clock=0;var start=0
             var around=false;var look_time=0;var rx=0.0;var rz=0.0
+            var parent_id=-1;var parent_recalc=0;var following=false
             for (_,active,g) in a.live_goals().debug_entries(){
                 if let Goal.Breed(s)=g{if active or s.partner!=none{panic("partner")}}
-                if let Goal.FollowParent(s)=g{if active or s.parent!=none{panic("parent")}}
+                if let Goal.FollowParent(s)=g{
+                    if not active_kin and (active or s.parent!=none){panic("parent")}
+                    parent_id=s.parent??-1;parent_recalc=s.recalc;following=active
+                }
                 if let Goal.Stroll(s)=g{running=active;sx=s.wanted_x;sy=s.wanted_y;sz=s.wanted_z}
                 if let Goal.EatBlock(s)=g{eating=active;eat_clock=s.tick}
                 if let Goal.LookAround(s)=g{around=active;look_time=s.look_time;rx=s.rel_x;rz=s.rel_z}
             }
             for who in starts{if who==id+j{start+=1}}
             print("P {profile} {start_id} {base} {cold} {turn} {id+j} {j} {species[usize.wrap(j)]} {a.living.body.x.to_bits()} {a.living.body.y.to_bits()} {a.living.body.z.to_bits()} {a.living.body.vx.to_bits()} {a.living.body.vy.to_bits()} {a.living.body.vz.to_bits()} {a.living.body.y_rot.to_bits()} {a.living.body.x_rot.to_bits()} {a.living.y_head_rot.to_bits()} {a.living.body.on_ground} {a.living.body.fall.to_bits()} {a.living.body.random.raw_seed()} {a.no_action_time} {a.age} {a.in_love} {running} {sx.to_bits()} {sy.to_bits()} {sz.to_bits()} {nav.next} {nav.paths_made()} {eating} {eat_clock} {start} {a.sheared()} {a.egg_time} {around} {look_time} {rx.to_bits()} {rz.to_bits()}")
-            if carry{
+            if carry or active_kin{
                 if not repath{assert(not nav.waits(),"same-shape delayed recompute")}
                 let (tx,ty,tz)=nav.target_block()??(0,0,0)
                 print(" {nav.path_id()??0i64} {nav.is_done()} {nav.stuck_countdown()} {nav.max_distance_to_waypoint().to_bits()} {tx} {ty} {tz}")
@@ -373,6 +382,7 @@ pub fn main(){
                     for k in nav.next..path.nodes.len(){let n=path.nodes[k];print(" {n.x} {n.y} {n.z}")}
                 }else{print(" 0")}
                 if repath{print(" {nav.snapshot_for_test()}")}
+                if active_kin{print(" {parent_id} {parent_recalc} {following}")}
             }
             println("")
         }
