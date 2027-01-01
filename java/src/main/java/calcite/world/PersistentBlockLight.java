@@ -18,13 +18,17 @@ public final class PersistentBlockLight {
     private final LightStates states;
 
     public PersistentBlockLight(LightStates states, FixedBlockLight.StateSource blocks) {
+        this(states,blocks,false);
+    }
+
+    PersistentBlockLight(LightStates states,FixedBlockLight.StateSource blocks,boolean nativePairs){
         Objects.requireNonNull(blocks, "block states");
         this.states = Objects.requireNonNull(states, "light states");
         engine = new FixedBlockLight(states, blocks, new FixedBlockLight.Backing() {
             public boolean stores(BlockPos pos) { return store.stores(pos); }
             public int level(BlockPos pos) { return store.storedLevel(pos); }
             public void level(BlockPos pos, int value) { store.setStoredLevel(pos, value); }
-        });
+        },nativePairs);
     }
 
     public void updateSectionStatus(Section section, boolean empty) { store.updateSectionStatus(section, empty); }

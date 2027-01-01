@@ -1,0 +1,4 @@
+native pair FIFO: 18529 ordered pairs, retained and dropped ring capacities
+native pair light mode 0: init 0, seed 332270, edits 99168 149524 93199 80927, nine saved columns
+native pair light mode 1: init 0, seed 18342, edits 60257 144839 92299 60238, nine saved columns
+native pair light: 3178222 bytes, SHA-256 1a15dc3e228c81655600b87df16d707edc624f2dd53cbcbc89b5e72d905d73ca

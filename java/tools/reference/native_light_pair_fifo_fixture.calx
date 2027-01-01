@@ -1,0 +1,308 @@
+/// Pure FIFO grow/wrap/shrink witness. PairRingQueue definition copied verbatim
+/// from pinned src/world/light.calx; physical cuts use actual native Light.
+module test.native_light_pair_fifo_fixture
+import protocol.play.{LightData}
+import protocol.wire.{Writer}
+import std.env.{args}
+import std.fs.{write}
+import std.bytes.{hex}
+import std.hash.{sha256}
+import world.chunk.{BlockStates,Chunk}
+import world.light.{Layer,Light,LightChunks,LightStates,SkySources,light_sources}
+const MIN:i32=-64
+const SECTIONS:i32=24
+const CX:i32=-32
+const CZ:i32=0
+const OPEN_Y:[i32;6]=[-64,-48,0,64,160,240]
+const ROOF:[i32;9]=[-16,96,48,128,-64,160,32,64,112]
+const HEIGHT:[i32;14]=[-33,-17,-16,-1,0,15,16,31,32,47,64,95,96,160]
+const STATES:[u32;6]=[1u32,294u32,16005u32,16003u32,661u32,89u32]
+fn key(x:i32,z:i32)->i64{return (i64(x)<<32)|(i64(z)&0xFFFFFFFF)}
+struct World{
+    table:BlockStates
+    states:LightStates
+    chunks:Map<i64,Chunk> = Map<i64,Chunk>()
+    sources:Map<i64,SkySources> = Map<i64,SkySources>()
+}
+impl LightChunks for World{
+    fn light_state(self,x:i32,y:i32,z:i32)->u32?{
+        let at=key(x>>4,z>>4)
+        if not self.chunks.contains(at){return none}
+        return some(self.chunks[at].block(x&15,y,z&15))
+    }
+    fn lowest_sky_source(self,x:i32,z:i32)->i32?{
+        let at=key(x>>4,z>>4)
+        if not self.sources.contains(at){return none}
+        return some(self.sources[at].lowest_source_y(x&15,z&15))
+    }
+    fn highest_sky_source(self,chunk_x:i32,chunk_z:i32)->i32?{
+        let at=key(chunk_x,chunk_z)
+        if not self.sources.contains(at){return none}
+        return some(self.sources[at].highest_lowest_source_y())
+    }
+    fn light_sources_in(self,chunk_x:i32,chunk_z:i32)->List<i64>{
+        let at=key(chunk_x,chunk_z)
+        if not self.chunks.contains(at){return []}
+        return light_sources(self.chunks[at],self.states,chunk_x,chunk_z)
+    }
+}
+fn terrain(world:World,scene:i32,dx:i32,dz:i32)->Chunk{
+    let index=(dx+1)*3+dz+1
+    var chunk=Chunk.new(world.table,MIN,SECTIONS,0u32)
+    for x in 0..16{
+        for z in 0..16{
+            if scene==0{
+                let k=(x*3+z*5+(dx+1)*7+(dz+1)*9)%13
+                if k<6{_=chunk.set_block(world.table,x,OPEN_Y[usize.wrap(k)],z,661u32)}
+            }else{
+                _=chunk.set_block(world.table,x,MIN,z,1u32)
+                if scene==1{
+                    if index!=4{_=chunk.set_block(world.table,x,ROOF[usize.wrap(index)],z,1u32)}
+                }else{
+                    let k=(x*5+z*3+(dx+1)*11+(dz+1)*7)%14
+                    if (x+z+dx+dz+2)%3!=0{
+                        _=chunk.set_block(world.table,x,HEIGHT[usize.wrap(k)],z,STATES[usize.wrap((k+x+2*z)%6)])
+                    }
+                }
+            }
+        }
+    }
+    if scene==0{_=chunk.set_block(world.table,8,0,8,4926u32)}
+    else if index!=4{_=chunk.set_block(world.table,if dx<0{15}else{0},72,8,9099u32)}
+    return chunk
+}
+fn i32be(out:mut List<u8>,v:i32){
+    for shift in [24u32,16u32,8u32,0u32]{out.push(u8.wrap(u32.wrap(v)>>shift))}
+}
+fn packet(out:mut List<u8>,data:LightData){
+    var writer=Writer.new()
+    data.write(mut writer)
+    let bytes=writer.into_bytes()
+    i32be(mut out,i32.wrap(bytes.len()))
+    out.extend(bytes)
+}
+fn observe(out:mut List<u8>,light:Light,count:i32){
+    i32be(mut out,count)
+    for dx in -1..2{
+        for dz in -1..2{packet(mut out,light.light_data(CX+dx,CZ+dz))}
+    }
+}
+
+// Flat power-of-2 ring buffer for (node, entry) pairs in decrease/increase queues.
+struct PairRingQueue {
+    nodes: List<i64> = List<i64>()
+    entries: List<i64> = List<i64>()
+    head: usize = 0
+    tail: usize = 0
+    mask: usize = 0
+}
+
+impl PairRingQueue {
+    @inline
+    fn is_empty(self) -> bool {
+        return self.head == self.tail
+    }
+
+    fn push(mut self, node: i64, entry: i64) {
+        if self.tail - self.head == self.nodes.len() {
+            self.grow()
+        }
+        let idx = self.tail & self.mask
+        unsafe {
+            self.nodes.as_mut_ptr().add(idx).write(node)
+            self.entries.as_mut_ptr().add(idx).write(entry)
+        }
+        self.tail += 1
+    }
+
+    @inline
+    fn pop(mut self) -> (i64, i64) {
+        let idx = self.head & self.mask
+        let n = unsafe { self.nodes.as_ptr().add(idx).read() }
+        let e = unsafe { self.entries.as_ptr().add(idx).read() }
+        self.head += 1
+        return (n, e)
+    }
+
+    fn shrink_if_large(mut self) {
+        if self.head == self.tail {
+            self.head = 0
+            self.tail = 0
+            if self.nodes.len() > 4096usize {
+                self.nodes = List<i64>()
+                self.entries = List<i64>()
+                self.mask = 0
+            }
+        }
+    }
+
+    fn grow(mut self) {
+        let old_cap = self.nodes.len()
+        let new_cap = if old_cap == 0 { 512usize } else { old_cap * 2 }
+        var next_nodes: List<i64> = [0i64; new_cap]
+        var next_entries: List<i64> = [0i64; new_cap]
+        let len = self.tail - self.head
+        if len > 0 {
+            unsafe {
+                let sn = self.nodes.as_ptr()
+                let se = self.entries.as_ptr()
+                let dn = next_nodes.as_mut_ptr()
+                let de = next_entries.as_mut_ptr()
+                let m = self.mask
+                for i in 0..len {
+                    let at = (self.head + i) & m
+                    dn.add(i).write(sn.add(at).read())
+                    de.add(i).write(se.add(at).read())
+                }
+            }
+        }
+        self.nodes = next_nodes
+        self.entries = next_entries
+        self.head = 0
+        self.tail = len
+        self.mask = new_cap - 1
+    }
+}
+
+
+fn i64be(out:mut List<u8>,v:i64){
+    for shift in [56u32,48u32,40u32,32u32,24u32,16u32,8u32,0u32]{out.push(u8.wrap(u64.wrap(v)>>shift))}
+}
+fn fifo_push(queue:mut PairRingQueue,serial:mut i32,count:i32){
+    for _ in 0..count{
+        let i=serial
+        let value=if i%5==0{0i64}else if i%2==0{i64(i)*1274123456789}else{-i64(i)*1274123456789}
+        queue.push(value,i64((i*37)&4095))
+        serial+=1
+    }
+}
+fn fifo_pop(queue:mut PairRingQueue,out:mut List<u8>,count:i32){
+    for _ in 0..count{
+        assert(not queue.is_empty(),"pair FIFO underflow")
+        let (node,entry)=queue.pop()
+        i64be(mut out,node)
+        i64be(mut out,entry)
+    }
+    i32be(mut out,i32.wrap(queue.nodes.len()))
+}
+fn fifo_drain(queue:mut PairRingQueue,out:mut List<u8>){
+    while not queue.is_empty(){
+        let (node,entry)=queue.pop()
+        i64be(mut out,node)
+        i64be(mut out,entry)
+    }
+    queue.shrink_if_large()
+    i32be(mut out,i32.wrap(queue.nodes.len()))
+}
+fn fifo_proof(out:mut List<u8>){
+    var queue=PairRingQueue{}
+    var serial=0
+    fifo_push(mut queue,mut serial,512)
+    fifo_pop(mut queue,mut out,317)
+    fifo_push(mut queue,mut serial,700)
+    fifo_pop(mut queue,mut out,600)
+    fifo_push(mut queue,mut serial,1300)
+    fifo_drain(mut queue,mut out)
+    fifo_push(mut queue,mut serial,9000)
+    fifo_pop(mut queue,mut out,4000)
+    fifo_push(mut queue,mut serial,7000)
+    fifo_drain(mut queue,mut out)
+    fifo_push(mut queue,mut serial,17)
+    fifo_drain(mut queue,mut out)
+    println("native pair FIFO: {serial} ordered pairs, retained and dropped ring capacities")
+}
+const EDIT_X:[i32;6]=[0,15,8,0,15,7]
+const EDIT_Y:[i32;6]=[15,16,32,63,64,80]
+const EDIT_Z:[i32;6]=[15,0,8,0,15,7]
+fn target(phase:i32,i:i32)->u32{
+    if phase==0{return if i%2==0{9099u32}else{1u32}}
+    if phase==1{return if i%3==0{0u32}else{4926u32}}
+    if phase==2{return 0u32}
+    return if i%2==0{9099u32}else{0u32}
+}
+pub fn main(){
+    assert(args().len()==1,"binary pair light output path")
+    var out=List<u8>()
+    fifo_proof(mut out)
+    for mode in 0..2{
+        let has_sky=mode==0
+        let scene=if has_sky{2}else{1}
+        var world=World{table:BlockStates.new([],[],1),states:LightStates.new()}
+        var positions=List<(i32,i32)>()
+        for dx in -1..2{
+            for dz in -1..2{
+                let cx=CX+dx
+                let cz=CZ+dz
+                positions.push((cx,cz))
+                let chunk=terrain(world,scene,dx,dz)
+                var sources=SkySources.new(MIN)
+                sources.fill_from(chunk,world.states)
+                world.chunks.insert(key(cx,cz),chunk)
+                world.sources.insert(key(cx,cz),sources)
+            }
+        }
+        var light=Light.new(MIN,SECTIONS*16,has_sky)
+        for (cx,cz) in positions{light.set_here(cx,cz,true)}
+        light.retain_data(CX,CZ,true)
+        light.queue_section_data(false,CX,-5,CZ,some(Layer.of([0u8;2048])))
+        if has_sky{
+            var bytes=List<u8>()
+            for i in 0..2048{bytes.push(u8.wrap(37*i+13*(i>>3)+scene))}
+            light.queue_section_data(true,CX,0,CZ,some(Layer.of(bytes)))
+            light.queue_section_data(true,CX,-4,CZ,some(Layer.filled(3)))
+        }
+        for (cx,cz) in positions{
+            let chunk=world.chunks[key(cx,cz)].copy()
+            for section in 0..chunk.section_count(){
+                if not chunk.section_only_air(section){light.update_section_status(cx,(MIN>>4)+i32.wrap(section),cz,false)}
+            }
+        }
+        let initialized=light.run(world.states,world)
+        i32be(mut out,initialized)
+        for (cx,cz) in positions{
+            light.set_light_enabled(world,cx,cz,false)
+            light.retain_data(cx,cz,false)
+            light.propagate_light_sources(world.states,world,cx,cz)
+        }
+        let seeded=light.run(world.states,world)
+        observe(mut out,light,seeded)
+        var counts=List<i32>()
+        for phase in 0..4{
+            for (cx,cz) in positions{
+                let at=key(cx,cz)
+                var chunk=world.chunks[at].copy()
+                var sources=world.sources[at].copy()
+                for i in 0..6{
+                    let x=EDIT_X[usize.wrap(i)]
+                    let y=EDIT_Y[usize.wrap(i)]
+                    let z=EDIT_Z[usize.wrap(i)]
+                    let old=chunk.block(x,y,z)
+                    let next=target(phase,i)
+                    let was_empty=chunk.section_only_air(usize.wrap((y-MIN)>>4))
+                    i32be(mut out,i32.wrap(old))
+                    if old!=next{
+                        _=chunk.set_block(world.table,x,y,z,next)
+                        _=light.block_set(world.states,chunk,mut sources,cx,cz,x,y,z,old,next,was_empty)
+                    }
+                }
+                world.chunks.insert(at,chunk)
+                world.sources.insert(at,sources)
+            }
+            let count=light.run(world.states,world)
+            counts.push(count)
+            observe(mut out,light,count)
+        }
+        assert(not light.has_work(),"native pair light left queued work")
+        for (cx,cz) in positions{
+            var saved=light.saved_data(cx,cz)
+            saved.empty_sky_mask=[]
+            saved.empty_block_mask=[]
+            packet(mut out,saved)
+        }
+        println("native pair light mode {mode}: init {initialized}, seed {seeded}, edits {counts[0]} {counts[1]} {counts[2]} {counts[3]}, nine saved columns")
+    }
+    let hash=hex(sha256(out.copy()))
+    let len=out.len()
+    write(args()[0].copy(),out)!
+    println("native pair light: {len} bytes, SHA-256 {hash}")
+}

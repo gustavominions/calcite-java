@@ -37,18 +37,29 @@ public final class FixedBlockLight {
     private final Map<Section, NibbleLayer> tracked;
     private final Backing backing;
     private final Set<ChunkPos> lit = new HashSet<>();
-    private final ArrayDeque<Work> dec = new ArrayDeque<>(), inc = new ArrayDeque<>();
+    private final ArrayDeque<Work> dec,inc;
+    private final LightPairQueue decPairs,incPairs;
     private final PendingChecks checks = new PendingChecks();
 
     public FixedBlockLight(LightStates states, StateSource blocks, Collection<Section> sections) {
-        this(states, blocks, initialSections(sections), null);
+        this(states,blocks,sections,false);
+    }
+
+    FixedBlockLight(LightStates states,StateSource blocks,Collection<Section> sections,boolean nativePairs){
+        this(states,blocks,initialSections(sections),null,nativePairs);
     }
 
     FixedBlockLight(LightStates states, StateSource blocks, Backing dynamicBacking) {
-        this(states, blocks, null, Objects.requireNonNull(dynamicBacking, "dynamic backing"));
+        this(states,blocks,dynamicBacking,false);
     }
 
-    private FixedBlockLight(LightStates states, StateSource blocks, Map<Section, NibbleLayer> tracked, Backing dynamic) {
+    FixedBlockLight(LightStates states,StateSource blocks,Backing dynamicBacking,boolean nativePairs){
+        this(states,blocks,null,Objects.requireNonNull(dynamicBacking,"dynamic backing"),nativePairs);
+    }
+
+    private FixedBlockLight(LightStates states, StateSource blocks, Map<Section, NibbleLayer> tracked, Backing dynamic,boolean nativePairs) {
+        dec=nativePairs?null:new ArrayDeque<>();inc=nativePairs?null:new ArrayDeque<>();
+        decPairs=nativePairs?new LightPairQueue():null;incPairs=nativePairs?new LightPairQueue():null;
         this.states = Objects.requireNonNull(states, "light states");
         this.blocks = Objects.requireNonNull(blocks, "block state reader");
         this.tracked = tracked;
@@ -92,13 +103,13 @@ public final class FixedBlockLight {
             if (!source.chunk().equals(column)) throw new IllegalArgumentException("source is not in the chunk");
             if (!backing.stores(source)) continue;
             int emit = emission(source);
-            if (emit > 0) inc.addLast(new Work(source.pack(), emit, ALL, true));
+            if (emit > 0) enqueue(true,source.pack(),emit,ALL,true);
         }
     }
 
     /** Schedules a block check after the external state accessor was changed. */
     public void checkBlock(BlockPos pos) { checks.add(pos.pack()); }
-    public boolean hasLightWork() { return !checks.isEmpty() || !dec.isEmpty() || !inc.isEmpty(); }
+    public boolean hasLightWork() { return !checks.isEmpty()||(decPairs==null?!dec.isEmpty()||!inc.isEmpty():!decPairs.isEmpty()||!incPairs.isEmpty()); }
 
     public int level(BlockPos pos) {
         return backing.level(pos);
@@ -114,8 +125,24 @@ public final class FixedBlockLight {
     public int runUpdates() {
         checks.drain(this::checkNode);
         int count = 0;
-        while (!dec.isEmpty()) { decrease(dec.removeFirst()); count++; }
-        while (!inc.isEmpty()) { increase(inc.removeFirst()); count++; }
+        if(decPairs==null){
+            while(!dec.isEmpty()){
+                Work w=dec.removeFirst();decrease(w.key,w.level,w.directions);count++;
+            }
+            while(!inc.isEmpty()){
+                Work w=inc.removeFirst();increase(w.key,w.level,w.directions,w.emission);count++;
+            }
+        }else{
+            while(!decPairs.isEmpty()){
+                decPairs.pop();long e=decPairs.entry();decrease(decPairs.node(),LightPairQueue.level(e),LightPairQueue.ways(e));count++;
+            }
+            decPairs.shrinkIfLarge();
+            while(!incPairs.isEmpty()){
+                incPairs.pop();long e=incPairs.entry();
+                increase(incPairs.node(),LightPairQueue.level(e),LightPairQueue.ways(e),LightPairQueue.has(e,LightPairQueue.EMISSION));count++;
+            }
+            incPairs.shrinkIfLarge();
+        }
         return count;
     }
 
@@ -125,45 +152,45 @@ public final class FixedBlockLight {
         int emit = emission(p), was = level(p);
         if (emit < was) {
             level(p, 0);
-            dec.addLast(new Work(key, was, ALL, false));
+            enqueue(false,key,was,ALL,false);
         } else {
             // Pull surviving light from all adjacent blocks into a newly transparent block.
-            dec.addLast(new Work(key, 1, ALL, false));
+            enqueue(false,key,1,ALL,false);
         }
-        if (emit > 0) inc.addLast(new Work(key, emit, ALL, true));
+        if (emit > 0) enqueue(true,key,emit,ALL,true);
     }
 
-    private void decrease(Work from) {
-        BlockPos p = BlockPos.unpack(from.key);
+    private void decrease(long key,int fromLevel,int fromDirections) {
+        BlockPos p = BlockPos.unpack(key);
         for (int dir = 0; dir < 6; dir++) {
-            if ((from.directions & 1 << dir) == 0) continue;
+            if ((fromDirections & 1 << dir) == 0) continue;
             BlockPos to = step(p, dir);
             if (!backing.stores(to)) continue;
             int old = level(to);
             if (old == 0) continue;
             int opposite = 1 << (dir ^ 1);
-            if (old > from.level - 1) {
-                inc.addLast(new Work(to.pack(), old, opposite, false));
+            if (old > fromLevel - 1) {
+                enqueue(true,to.pack(),old,opposite,false);
                 continue;
             }
             int emit = emission(to);
             level(to, 0);
-            if (emit < old) dec.addLast(new Work(to.pack(), old, ALL ^ opposite, false));
-            if (emit > 0) inc.addLast(new Work(to.pack(), emit, ALL, true));
+            if (emit < old) enqueue(false,to.pack(),old,ALL^opposite,false);
+            if (emit > 0) enqueue(true,to.pack(),emit,ALL,true);
         }
     }
 
-    private void increase(Work from) {
-        BlockPos p = BlockPos.unpack(from.key);
+    private void increase(long key,int fromLevel,int fromDirections,boolean fromEmission) {
+        BlockPos p = BlockPos.unpack(key);
         int was = level(p);
-        if (from.emission && was < from.level) {
-            level(p, from.level);
-            was = from.level;
+        if (fromEmission && was < fromLevel) {
+            level(p, fromLevel);
+            was = fromLevel;
         }
-        if (was != from.level || was <= 1) return;
+        if (was != fromLevel || was <= 1) return;
         int sender = blocks.get(p.x(), p.y(), p.z());
         for (int dir = 0; dir < 6; dir++) {
-            if ((from.directions & 1 << dir) == 0) continue;
+            if ((fromDirections & 1 << dir) == 0) continue;
             BlockPos target = step(p, dir);
             if (!backing.stores(target)) continue;
             int previous = level(target);
@@ -172,8 +199,13 @@ public final class FixedBlockLight {
             int after = was - Math.max(1, states.dampening(next));
             if (after <= previous || states.occluded(sender, next, dir)) continue;
             level(target, after);
-            if (after > 1) inc.addLast(new Work(target.pack(), after, ALL ^ (1 << (dir ^ 1)), false));
+            if (after > 1) enqueue(true,target.pack(),after,ALL^(1<<(dir^1)),false);
         }
+    }
+
+    private void enqueue(boolean increasing,long key,int level,int ways,boolean emission){
+        if(decPairs==null)(increasing?inc:dec).addLast(new Work(key,level,ways,emission));
+        else (increasing?incPairs:decPairs).push(key,LightPairQueue.entry(level,ways,emission?LightPairQueue.EMISSION:0));
     }
 
     private int emission(BlockPos p) {

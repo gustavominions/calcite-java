@@ -30,7 +30,8 @@ public final class PersistentSkyLight {
     private final boolean nativeSeedPass;
     private final SkyLightLayerStore store = new SkyLightLayerStore();
     private final FixedBlockLight.PendingChecks checks = new FixedBlockLight.PendingChecks();
-    private final ArrayDeque<Work> decreases = new ArrayDeque<>(), increases = new ArrayDeque<>();
+    private final ArrayDeque<Work> decreases,increases;
+    private final LightPairQueue decreasePairs,increasePairs;
 
     public PersistentSkyLight(LightStates states, FixedBlockLight.StateSource blocks, SourceChunks chunks) {
         this(states,blocks,chunks,false);
@@ -39,7 +40,13 @@ public final class PersistentSkyLight {
     /** Detached comparison of the same held engine with its native
      * source-seeding implementation; no default owner change yet. */
     PersistentSkyLight(LightStates states, FixedBlockLight.StateSource blocks, SourceChunks chunks,boolean nativeSeedPass) {
+        this(states,blocks,chunks,nativeSeedPass,false);
+    }
+
+    PersistentSkyLight(LightStates states,FixedBlockLight.StateSource blocks,SourceChunks chunks,boolean nativeSeedPass,boolean nativePairs){
         this.nativeSeedPass=nativeSeedPass;
+        decreases=nativePairs?null:new ArrayDeque<>();increases=nativePairs?null:new ArrayDeque<>();
+        decreasePairs=nativePairs?new LightPairQueue():null;increasePairs=nativePairs?new LightPairQueue():null;
         this.states = Objects.requireNonNull(states, "light states");
         this.blocks = Objects.requireNonNull(blocks, "block states");
         this.chunks = Objects.requireNonNull(chunks, "sky-source chunks");
@@ -60,7 +67,7 @@ public final class PersistentSkyLight {
     public Set<Section> visibleSections() { return store.visibleSections(); }
 
     public boolean hasLightWork() {
-        return !checks.isEmpty() || !decreases.isEmpty() || !increases.isEmpty() || store.hasPendingPublication();
+        return !checks.isEmpty()||(decreasePairs==null?!decreases.isEmpty()||!increases.isEmpty():!decreasePairs.isEmpty()||!increasePairs.isEmpty())||store.hasPendingPublication();
     }
 
     /** Turning an enabled column on pre-fills originally empty sections above all source heights. */
@@ -109,7 +116,7 @@ public final class PersistentSkyLight {
                     if (y != here && y >= highestNeighbor) continue;
                     int ways = (y == here ? 1 << DOWN : 0) | (y < north ? 1 << NORTH : 0)
                             | (y < south ? 1 << SOUTH : 0) | (y < west ? 1 << WEST : 0) | (y < east ? 1 << EAST : 0);
-                    enqueue(increases, new BlockPos(minX + x, y, minZ + z), 15, ways, false);
+                    enqueue(true, new BlockPos(minX + x, y, minZ + z), 15, ways, false);
                 }
                 sourcesBelow |= here < minY;
             }
@@ -197,10 +204,10 @@ public final class PersistentSkyLight {
             for(int y=Math.min(maxY,neighbor-1);y>=low;y--){
                 int ways=(y==here?1<<DOWN:0)|(y<north?1<<NORTH:0)|(y<south?1<<SOUTH:0)
                         |(y<west?1<<WEST:0)|(y<east?1<<EAST:0);
-                enqueue(increases,new BlockPos(minX+x,y,minZ+z),15,ways,false);
+                enqueue(true,new BlockPos(minX+x,y,minZ+z),15,ways,false);
             }
         }else if(here>=minY){
-            enqueue(increases,new BlockPos(minX+x,here,minZ+z),15,1<<DOWN,false);
+            enqueue(true,new BlockPos(minX+x,here,minZ+z),15,1<<DOWN,false);
         }
         return here<minY;
     }
@@ -210,8 +217,25 @@ public final class PersistentSkyLight {
         if(checked==null)checks.drain(this::checkNode);
         else checks.drain(key->{checked.add(BlockPos.unpack(key).chunk());checkNode(key);});
         int count = 0;
-        while (!decreases.isEmpty()) { decrease(decreases.removeFirst()); count++; }
-        while (!increases.isEmpty()) { increase(increases.removeFirst()); count++; }
+        if(decreasePairs==null){
+            while(!decreases.isEmpty()){
+                Work w=decreases.removeFirst();decrease(w.key,w.level,w.ways);count++;
+            }
+            while(!increases.isEmpty()){
+                Work w=increases.removeFirst();increase(w.key,w.level,w.ways,w.virtualAir);count++;
+            }
+        }else{
+            while(!decreasePairs.isEmpty()){
+                decreasePairs.pop();long e=decreasePairs.entry();
+                decrease(decreasePairs.node(),LightPairQueue.level(e),LightPairQueue.ways(e));count++;
+            }
+            decreasePairs.shrinkIfLarge();
+            while(!increasePairs.isEmpty()){
+                increasePairs.pop();long e=increasePairs.entry();
+                increase(increasePairs.node(),LightPairQueue.level(e),LightPairQueue.ways(e),LightPairQueue.has(e,LightPairQueue.EMPTY_SHAPE));count++;
+            }
+            increasePairs.shrinkIfLarge();
+        }
         if(checked!=null)store.dropChangedSaveOnly(checked);
         return new Run(count, store.publish());
     }
@@ -226,12 +250,12 @@ public final class PersistentSkyLight {
         }
         if (!stores(pos)) return;
         if (pos.y() >= lowest) {
-            enqueue(decreases, pos, 15, WITHOUT_UP, false);
-            enqueue(increases, pos, 15, WITHOUT_UP, false);
+            enqueue(false, pos, 15, WITHOUT_UP, false);
+            enqueue(true, pos, 15, WITHOUT_UP, false);
         } else {
             int old = store.storedLevel(pos);
             if (old > 0) store.setStoredLevel(pos, 0);
-            enqueue(decreases, pos, Math.max(1, old), ALL, false);
+            enqueue(false, pos, Math.max(1, old), ALL, false);
         }
     }
 
@@ -245,7 +269,7 @@ public final class PersistentSkyLight {
                 var pos = new BlockPos(x, y, z);
                 if (store.storedLevel(pos) != 15) return;
                 store.setStoredLevel(pos, 0);
-                enqueue(decreases, pos, 15, y == start ? ALL : WITHOUT_UP, false);
+                enqueue(false, pos, 15, y == start ? ALL : WITHOUT_UP, false);
             }
         }
     }
@@ -264,39 +288,39 @@ public final class PersistentSkyLight {
                 var pos = new BlockPos(x, y, z);
                 if (store.storedLevel(pos) == 15) return;
                 store.setStoredLevel(pos, 15);
-                if (y == threshold || y < neighbor) enqueue(increases, pos, 15, WITHOUT_UP, false);
+                if (y == threshold || y < neighbor) enqueue(true, pos, 15, WITHOUT_UP, false);
             }
         }
     }
 
-    private void decrease(Work from) {
-        BlockPos p = BlockPos.unpack(from.key);
+    private void decrease(long key,int fromLevel,int fromWays) {
+        BlockPos p = BlockPos.unpack(key);
         int gap = countGapBelowEdge(p);
         for (int dir = 0; dir < 6; dir++) {
-            if ((from.ways & 1 << dir) == 0) continue;
+            if ((fromWays & 1 << dir) == 0) continue;
             BlockPos to = step(p, dir);
             if (!stores(to)) continue;
             int previous = store.storedLevel(to);
             if (previous == 0) continue;
             int opposite = 1 << (dir ^ 1);
-            if (previous > from.level - 1) {
-                enqueue(increases, to, previous, opposite, false);
+            if (previous > fromLevel - 1) {
+                enqueue(true, to, previous, opposite, false);
                 continue;
             }
             store.setStoredLevel(to, 0);
-            enqueue(decreases, to, previous, ALL ^ opposite, false);
+            enqueue(false, to, previous, ALL ^ opposite, false);
             propagateFromGap(to, dir, previous, false, gap);
         }
     }
 
-    private void increase(Work from) {
-        BlockPos p = BlockPos.unpack(from.key);
+    private void increase(long key,int fromLevel,int fromWays,boolean virtualAir) {
+        BlockPos p = BlockPos.unpack(key);
         int level = store.storedLevel(p);
-        if (level != from.level || level <= 1) return;
+        if (level != fromLevel || level <= 1) return;
         int gap = countGapBelowEdge(p);
-        int sender = from.virtualAir ? 0 : state(p);
+        int sender = virtualAir ? 0 : state(p);
         for (int dir = 0; dir < 6; dir++) {
-            if ((from.ways & 1 << dir) == 0) continue;
+            if ((fromWays & 1 << dir) == 0) continue;
             BlockPos to = step(p, dir);
             if (!stores(to)) continue;
             int previous = store.storedLevel(to);
@@ -305,7 +329,7 @@ public final class PersistentSkyLight {
             int next = level - Math.max(1, states.dampening(receiver));
             if (next <= previous || states.occluded(sender, receiver, dir)) continue;
             store.setStoredLevel(to, next);
-            if (next > 1) enqueue(increases, to, next, ALL ^ (1 << (dir ^ 1)), false);
+            if (next > 1) enqueue(true, to, next, ALL ^ (1 << (dir ^ 1)), false);
             propagateFromGap(to, dir, next, true, gap);
         }
     }
@@ -341,7 +365,7 @@ public final class PersistentSkyLight {
                 BlockPos pos = new BlockPos(target.x(), y, target.z());
                 store.setStoredLevel(pos, increase ? level : 0);
                 if (!increase || level > 1)
-                    enqueue(increase ? increases : decreases, pos, level, mask, increase);
+                    enqueue(increase, pos, level, mask, increase);
             }
         }
     }
@@ -353,8 +377,9 @@ public final class PersistentSkyLight {
         return source == null ? missing : source.lowestSourceY(x & 15, z & 15);
     }
 
-    private static void enqueue(ArrayDeque<Work> queue, BlockPos p, int level, int ways, boolean air) {
-        queue.addLast(new Work(p.pack(), level, ways, air));
+    private void enqueue(boolean increasing,BlockPos p,int level,int ways,boolean air){
+        if(decreasePairs==null)(increasing?increases:decreases).addLast(new Work(p.pack(),level,ways,air));
+        else (increasing?increasePairs:decreasePairs).push(p.pack(),LightPairQueue.entry(level,ways,air?LightPairQueue.EMPTY_SHAPE:0));
     }
 
     private static BlockPos step(BlockPos pos, int dir) {

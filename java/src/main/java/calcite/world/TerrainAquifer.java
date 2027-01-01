@@ -57,6 +57,15 @@ final class TerrainAquifer {
     private int gridX=Integer.MIN_VALUE,gridY,gridZ;
     private double barrier;
     private boolean marked;
+    private static final boolean NATIVE_SPAN=Boolean.getBoolean("calcite.referenceNativeAquiferSpan");
+    private final boolean safeSpanOwner;
+    private int safeX=Integer.MIN_VALUE,safeZ=Integer.MIN_VALUE,safeLow=1,safeHigh=0,safeLevel=Integer.MIN_VALUE,safeFluid;
+    private int nearMinY;
+    // Native RECIP_2DY: conservative floor reciprocal, valid for the
+    // actual bounded 3-band location span (at most 32 vertical units).
+    private static final int[] RECIP_2DY={0,32768,16384,10922,8192,6553,5461,4681,4096,3640,3276,2978,
+            2730,2520,2340,2184,2048,1927,1820,1724,1638,1560,1489,1424,1365,1310,1260,1213,
+            1170,1129,1092,1057,1024,992,963,936};
 
     TerrainAquifer(TerrainDensity fields,long seed,int sea,int air,int water,int lava,int solid,
                    int minX,int minY,int minZ,int maxX,int maxY,int maxZ) {
@@ -106,6 +115,8 @@ final class TerrainAquifer {
         bandState=bands?new byte[cells]:null;
         bandLevel=bands?new int[cells]:null;
         bandFluid=bands?new Status[cells]:null;
+        safeSpanOwner=NATIVE_SPAN&&bands&&chunkCut&&!preseeded&&!fields.legacyRandom();
+        safeFluid=air;
         if (preseeded) {
             if (blend!=null || sx!=3 || sz!=3 || given.layout().cellCount()!=cells)
                 throw new IllegalArgumentException("incompatible filled aquifer");
@@ -242,27 +253,116 @@ final class TerrainAquifer {
 
     int skyAbove(){return Math.max(sea,skipAbove+1);}
 
+    /** The source-defined single-column span is a proved nonpositive
+     * density result with no flow mark, never an arbitrary cached point.
+     * It may be reused only inside this aquifer's original ordinary cut. */
+    record SafeSpan(int x,int z,int low,int high,int level,int fluid){
+        boolean contains(int x,int y,int z){return this.x==x&&this.z==z&&y>=low&&y<=high;}
+    }
+    SafeSpan safeSpan(){return new SafeSpan(safeX,safeZ,safeLow,safeHigh,safeLevel,safeFluid);}
+    private void rememberSpan(int x,int y,int z,int bottom,int level,int fluid){
+        int lo=Math.max(cutY,bottom);
+        if(lo<y){safeX=x;safeZ=z;safeLow=lo;safeHigh=y;safeLevel=level;safeFluid=fluid;}
+    }
+
+    /** Native integer vertical dominance: d_k(y-s)-d_i(y-s)
+     * is affine after the y^2 terms cancel. Keep its conservative
+     * fixed-point reciprocal, never substitute approximate noise. */
+    static int spanOne(int[] nearY,int[] keys,int nearMin,int i1,int d1,int threshold,int length){
+        if(length<=0)return 0;
+        int yi=nearY[i1];
+        if(yi>nearMin){
+            int base=d1+threshold;
+            for(int k=0;k<12;k++)if(nearY[k]<yi){
+                int dy=yi-nearY[k],gap=(keys[k]>>4)-base,step=dy<<1;
+                if(dy>=RECIP_2DY.length||gap<step)return 0;
+                if(gap<length*step)length=(gap*RECIP_2DY[dy])>>16;
+            }
+        }
+        return length;
+    }
+    /** Native equal-status two-cell dominance, margin 45.
+     * The first branch checks the initial margin of every competitor;
+     * the second already established diff23>=45. */
+    static int spanPair(int[] nearY,int[] keys,int nearMin,int i1,int i2,int d2,int length,boolean checkAll){
+        if(length<=0)return 0;
+        int hi=Math.max(nearY[i1],nearY[i2]),base=d2+45;
+        if(checkAll||hi>nearMin)for(int k=0;k<12;k++)if(k!=i1&&k!=i2){
+            int gap=(keys[k]>>4)-base;
+            if(checkAll&&gap<0)return 0;
+            int dy=hi-nearY[k];
+            if(dy>0){
+                int step=dy<<1;
+                if(dy>=RECIP_2DY.length||gap<step)return 0;
+                if(gap<length*step)length=(gap*RECIP_2DY[dy])>>16;
+            }
+        }
+        return length;
+    }
+    /** Native dry two-cell dominance, margin 25, independently
+     * constrain each top cell and its competitors. */
+    static int spanDry(int[] nearY,int[] keys,int nearMin,int i1,int i2,int d1,int d2,int length){
+        if(length<=0)return 0;
+        int y1=nearY[i1],y2=nearY[i2],hi=Math.max(y1,y2),base1=d1+25,base2=d2+25;
+        if(hi>nearMin)for(int k=0;k<12;k++)if(k!=i1&&k!=i2&&nearY[k]<hi){
+            int dk=keys[k]>>4,dy=y1-nearY[k];
+            if(dy>0){
+                int step=dy<<1,gap=dk-base1;
+                if(dy>=RECIP_2DY.length||gap<step)return 0;
+                if(gap<length*step)length=(gap*RECIP_2DY[dy])>>16;
+            }
+            dy=y2-nearY[k];
+            if(dy>0){
+                int step=dy<<1,gap=dk-base2;
+                if(dy>=RECIP_2DY.length||gap<step)return 0;
+                if(gap<length*step)length=(gap*RECIP_2DY[dy])>>16;
+            }
+        }
+        return length;
+    }
+
     /** Return the block at a signed density, setting the last block's post-process flag. */
     int substance(int x,int y,int z,float density) {
         marked=false;
         if (density>0f) return solid;
+        boolean span=safeSpanOwner&&x>=cutX&&x<cutX+16&&z>=cutZ&&z<cutZ+16&&y>=cutY&&y<cutTop;
+        if(span&&x==safeX&&z==safeZ&&y>=safeLow&&y<=safeHigh)return y<safeLevel?safeFluid:air;
         if (y>skipAbove) return global(y).at(y,air);
-        if (y<Math.min(-54,sea)) return lava;
+        int guard=Math.min(-54,sea);
+        if (y<guard) return lava;
 
         int gx=(x-5)>>4, gy=Math.floorDiv(y+1,12), gz=(z-5)>>4;
+        int yBandLow=Math.max(gy*12-1,guard);
         if(bandState!=null&&bandInBounds(gx,gy,gz)) {
             int bi=index(gx,gy,gz);
             byte state=bandState[bi];
             if(state==0) bandState[bi]=1; // native: classify on the second hit
             else {
-                if(state==1) state=classifyBand(gx,gy,gz,bi);
+                boolean newBand=state==1;
+                if(newBand) state=classifyBand(gx,gy,gz,bi);
                 if(state==3) {
-                    int result=bandFluid[bi].at(y,air);
+                    Status st=bandFluid[bi];int result=st.at(y,air);
                     // Preserve the real water-over-lava scheduling edge.
-                    if(result!=water || y-1>=Math.min(-54,sea)) return result;
+                    if(result!=water || y-1>=guard){
+                        if(span){
+                            int lo=yBandLow;
+                            // Native known uniform band can descend
+                            // across already-learned identical statuses.
+                            // A newly classified band stays in its own Y band.
+                            if(!newBand){
+                                int stride=sizeX*sizeZ,cy=gy,idx=bi;
+                                while(cy-1>minGY&&lo>guard){
+                                    int next=idx-stride;
+                                    if(bandState[next]!=3||bandLevel[next]!=st.level||!st.equals(bandFluid[next]))break;
+                                    cy--;idx=next;lo=Math.max(cy*12-1,guard);
+                                }
+                            }
+                            rememberSpan(x,y,z,st.block==water?Math.max(lo,guard+1):lo,st.level,st.block);
+                        }
+                        return result;
+                    }
                 } else if(y>=bandLevel[bi]+5) {
-                    // All neighbouring statuses at least five blocks below:
-                    // both pressure and flow tests are non-positive.
+                    if(span)rememberSpan(x,y,z,Math.max(yBandLow,bandLevel[bi]+5),Integer.MIN_VALUE,air);
                     return air;
                 }
             }
@@ -276,31 +376,63 @@ final class TerrainAquifer {
             }
             cachedX=x;cachedZ=z;horizontalValid=true;
         }
-        // Native terrain_fast.aquifer_nearest12 finds the two closest
-        // first, retaining the packed keys for the optional later queries.
-        // A larger source index wins an equal-distance tie (15-i).
         long pair=nearestKeys(nearY,horizontalSquared,y,distanceKeys);
         int k1=(int)pair,k2=(int)(pair>>32);
-        int d1=k1>>4,d2=k2>>4;
-        Status a=learn(nearby[15-(k1&15)]);
+        int d1=k1>>4,d2=k2>>4,i1=15-(k1&15),i2=15-(k2&15);
+        Status a=learn(nearby[i1]);
         int result=a.at(y,air);
         int diff12=d2-d1;
-        if (diff12>=45) return result;
+        if (diff12>=45){
+            if(span){
+                int len=spanOne(nearY,distanceKeys,nearMinY,i1,d1,45,y-yBandLow);
+                if(len>0)rememberSpan(x,y,z,y-len,a.level,a.block);
+            }
+            return result;
+        }
         if (diff12>=25) {
-            if(result!=air) marked=!a.equals(learn(nearby[15-(k2&15)]));
+            if(result==air){
+                if(span){
+                    int len=spanOne(nearY,distanceKeys,nearMinY,i1,d1,25,y-Math.max(yBandLow,a.level));
+                    if(len>0)rememberSpan(x,y,z,y-len,Integer.MIN_VALUE,air);
+                }
+                return air;
+            }
+            Status b=learn(nearby[i2]);marked=!a.equals(b);
+            if(span&&!marked){
+                int floor=a.block==water?Math.max(yBandLow,guard+1):yBandLow;
+                int len=spanPair(nearY,distanceKeys,nearMinY,i1,i2,d2,y-floor,true);
+                if(len>0)rememberSpan(x,y,z,y-len,a.level,a.block);
+            }
             return result;
         }
         if (result==water && global(y-1).at(y-1,air)==lava) {
             marked=true;
             return result;
         }
-        Status b=learn(nearby[15-(k2&15)]);
+        Status b=learn(nearby[i2]);
+        int k3=0,d3=0,diff13=0,diff23=0;
+        if(span){
+            k3=nextKey(distanceKeys,k2);d3=k3>>4;diff13=d3-d1;diff23=d3-d2;
+            // Native dry two-cell and equal-status two-cell fast paths,
+            // before any barrier noise is needed.
+            if(result==air&&diff23>=25&&y>=a.level+5&&y>=b.level+5){
+                int floor=Math.max(yBandLow,Math.max(a.level+5,b.level+5));
+                int len=spanDry(nearY,distanceKeys,nearMinY,i1,i2,d1,d2,y-floor);
+                if(len>0)rememberSpan(x,y,z,y-len,Integer.MIN_VALUE,air);
+                return air;
+            }
+            if(a.equals(b)&&diff23>=45){
+                int floor=a.block==water?Math.max(yBandLow,guard+1):yBandLow;
+                int len=spanPair(nearY,distanceKeys,nearMinY,i1,i2,d2,y-floor,false);
+                if(len>0)rememberSpan(x,y,z,y-len,a.level,a.block);
+                return result;
+            }
+        }
         double similarity=similarity(diff12);
         barrier=Double.NaN;
         if (!a.equals(b)&&density+similarity*pressure(x,y,z,a,b)>0.0) return solid;
 
-        int k3=nextKey(distanceKeys,k2);
-        int d3=k3>>4,diff13=d3-d1,diff23=d3-d2;
+        if(!span){k3=nextKey(distanceKeys,k2);d3=k3>>4;diff13=d3-d1;diff23=d3-d2;}
         if (diff13<45 || diff23<45) {
             Status c=learn(nearby[15-(k3&15)]);
             if (diff13<25&&!a.equals(c)&&density+similarity*similarity(diff13)*pressure(x,y,z,a,c)>0.0) return solid;
@@ -366,6 +498,7 @@ final class TerrainAquifer {
             Cell c=cell(gx+dx,gy+dy,gz+dz);
             nearby[i]=c;nearY[i++]=c.y;
         }
+        if(safeSpanOwner){nearMinY=nearY[0];for(int k=1;k<12;k++)nearMinY=Math.min(nearMinY,nearY[k]);}
         gridX=gx; gridY=gy; gridZ=gz;horizontalValid=false;
     }
 

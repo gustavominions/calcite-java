@@ -1,0 +1,60 @@
+/// Direct native stock aquifer safe-span and later carve trace.
+module native_safe_span_trace
+import json.tree.{Json}
+import pack.data.{Data}
+import pack.vanilla.{vanilla_jar,vanilla_only}
+import registry.load.{load_registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import world.chunk.{BlockStates}
+import world.states.{StateCodec}
+import worldgen.density.{Functions,data_json}
+import worldgen.terrain.{read_shape,precompile_shape,fill_noise_with_program,SurfaceLevels}
+import worldgen.sampler.{Context}
+import std.io.{write,flush}
+fn word(out: mut List<u8>,v: u32){for i in 0..4u32{out.push(u8.wrap(v>>(i*8)))}}
+pub fn main(){
+    var logs=List<Entry>()
+    let reg=load_registries(vanilla_only(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!),none,mut logs)!
+    let blocks=reg.builtin[reg.find_builtin(String("block"))!].copy()
+    let biomes=reg.synced[reg.find(String("worldgen/biome"))!].copy()
+    let motion=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap"})
+    let no_leaves=blocks.tag_ids(Identifier {namespace:"minecraft",path:"blocks_motion_in_heightmap_no_leaves"})
+    let states=BlockStates.new(motion,no_leaves,u32.wrap(biomes.entries.len()))
+    let data=Data.of_zip(vanilla_jar(String("oracle/jars/server-26.4.1.jar"))!)
+    var out=List<u8>()
+    for name in ["overworld","amplified","large_biomes"]{
+        let Json.Object(members)=data_json(data,"minecraft:{name}",String("noise_settings"))! else panic("missing stock shape")
+        for (seed,cx,cz) in [(0i64,-3,5),(42i64,75,-75),(7691288805808601729i64,1256,1257)]{
+            var functions=Functions.new(false,seed)
+            var s=read_shape(mut functions,data,members.copy(),StateCodec.new(blocks.copy()),states)!
+            precompile_shape(mut functions,mut s)
+            var ctx=Context.new(true)
+            let (_,fresh)=fill_noise_with_program(functions.program,s,states,mut ctx,cx,cz,s.min_y,s.height,SurfaceLevels.new(),none)!
+            var a=fresh
+            for lx in 0..16{
+                if lx%5!=0 {continue}
+                let x=(cx<<4)+lx
+                for lz in 0..16{
+                    if lz%5!=0 {continue}
+                    let z=(cz<<4)+lz
+                    var y=s.min_y+s.height-1
+                    while y>=s.min_y{
+                        let (px,pz,plo,phi,pl,pf)=a.safe_span()
+                        let state=a.carved(functions.program,mut ctx,s,x,y,z)! ?? s.default_block
+                        let mark=a.schedules()
+                        if px==x and pz==z and y>=plo and y<=phi{
+                            assert(not mark and state==(if y<pl {pf}else{0u32}),"native safe span changed")
+                        }
+                        word(mut out,state|(if mark {1u32<<31}else{0u32}))
+                        let (sx,sz,lo,hi,level,fluid)=a.safe_span()
+                        for n in [u32.wrap(sx),u32.wrap(sz),u32.wrap(lo),u32.wrap(hi),u32.wrap(level),fluid]{word(mut out,n)}
+                        y-=1
+                    }
+                }
+            }
+        }
+    }
+    write(out)
+    flush()
+}
