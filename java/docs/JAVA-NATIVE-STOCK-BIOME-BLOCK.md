@@ -274,3 +274,97 @@ a process with the other control order). All six matched the pinned
 the same full packet above, and six cold physical Anvil reopens.
 The raw outputs were compared byte-for-byte across all six fresh
 JVMs. These are correctness runs, not timing samples.
+
+## measured normal fresh stock cut (2027-01-01)
+
+The corrected strict-byte comparison at Java `a6bbefc5ee4f5cb41d87bdd661e92b9ac94315ba`
+used the same source/Finish for both variants: **A** generic fresh
+factory (319 actual stages), **B** normal admitted native-aligned
+factory (344 actual stages). Seed 0, center (3,1), stock Overworld
+without structures, unchanged nine-column closure. This is
+single-worker Java-vs-Java for a complete admitted generation cut,
+not Calx-vs-Java, a multi-worker throughput test or whole-server TPS.
+
+The run was CPU-isolated, pinned to CPU 8 (AMD EPYC 9V74,
+Linux 6.18.64), OpenJDK 21.0.13.1+2-1-deb13u1-Debian,
+`-Xms384m -Xmx768m -XX:ActiveProcessorCount=1`. Six new JVMs
+ABBAAB, three warm trials followed by three measured trials per
+fork. Asset loading/stock generator setup took place before timing;
+each trial constructed a fresh cohort, executed all generation
+stages and actual Finish, materialized FULL NBT and packet bytes.
+Process CPU includes JVM background work; main-thread CPU and
+allocated bytes are the measured worker's counters. Anvil
+compress/write/reopen is measured separately after generation
+and serialization. No default was changed by this experiment.
+
+All 36 warm and measured trials had byte-identical outputs in
+and across JVMs: 62,144-byte lit FULL SHA-256
+`8f7c813486204ce407d7065ac4b5a6caf7dba818a5cd86c25df894932ef222e0` and 52,770-byte packet SHA-256
+`48233205dd9ce4bb17dfd3c50cc25b9995e17618b121ed051c7dbaaf709c9013`. All 36 physical cold reopens matched
+the exact FULL bytes. The earlier b070758 run remains invalid;
+the strict raw equality gate was **not** weakened.
+
+### measured medians and pooled p95
+
+The pooled sample has nine measured trials per variant, so its
+empirical nearest-rank p95 is the largest observed value; this is
+a small bounded comparison, not a stable extreme-tail estimate.
+Allocation uses decimal MB of main-thread allocation.
+
+| metric | median of fork p50 A | B | pooled p50 A | B | pooled p95 A | B |
+|---|---:|---:|---:|---:|---:|---:|
+| wall ms | 3848.492 | 3296.670 | 3848.492 | 3290.494 | 4184.815 | 3430.857 |
+| process CPU ms | 3840.000 | 3300.000 | 3840.000 | 3300.000 | 4180.000 | 3430.000 |
+| main-thread CPU ms | 3033.077 | 2778.230 | 3033.077 | 2778.230 | 3194.735 | 2828.990 |
+| main-thread allocated MB | 1023.849 | 1039.143 | 1023.849 | 1039.490 | 1031.622 | 1040.432 |
+| separate cold ms | 7.043 | 9.325 | 7.043 | 8.505 | 11.012 | 10.675 |
+
+### adjacent paired forks
+
+Each cell is B/A percentage change, p50 then p95 within the
+adjacent pair (three measured trials per fork; p95 here is also
+the observed maximum). Negative is lower cost.
+
+| pair (A,B) | wall | process CPU | main CPU | allocation | separate cold |
+|---|---:|---:|---:|---:|---:|
+| 1,2 | -10.59% / -18.02% | -10.57% / -17.94% | -11.38% / -10.23% | +1.54% / +1.54% | +43.94% / +48.83% |
+| 4,3 | -16.34% / -19.05% | -16.54% / -18.92% | -8.40% / -12.79% | +1.52% / +0.77% | -10.23% / -32.14% |
+| 5,6 | -13.34% / -15.06% | -13.28% / -15.17% | -7.25% / -7.19% | +1.41% / +0.82% | +32.40% / +20.52% |
+
+The aligned normal cohort reduces the median wall time by **14.34%**
+(1.167x), process CPU by 14.06%, and main-thread CPU by 8.40%.
+All three adjacent fork pairs favor it on median wall/process/main
+CPU. Main-thread allocation increased 1.49% (the earlier pure-block
+allocation-only reduction must not be conflated with this complete
+generation measurement). Separate cold I/O has a higher median
+and mixed pair results: no storage speedup claim.
+
+### reproduction and raw evidence
+
+All 36 raw rows, including warm-up, are retained in
+[`native-stock-biome-cohort-java-ab.tsv`](evidence/native-stock-biome-cohort-java-ab.tsv).
+TSV SHA-256 `60b5355bfcf5a48f5332b54fdeac4d32d2e6469e1c3a903d3dc462870499b044`.
+
+Use production classes built from the exact Java revision above,
+including `java/src/main/resources`, and the verified Mojang
+26.4.1 server JAR SHA-1 `20079a472e74225dc17f924ae69eb7710b372f58`.
+The stock asset projections have SHA-256:
+
+- surface.json.gz: `3b1e7dd617ecdbdc98d708afaa17fe57fc1de03fef321c8f1018d3543027f65b`
+- carvers.json.gz: `8f9bb1d5b39ffc1355b2072b5733c6209e0d1666cb61928a0b7a3eb6369b5c8e`
+- features.gz: `7a35cb49b25da20239b9e54be7543bdf9cd90c3071ed205f8654cc082690bfe4`
+- structures.gz: `216f0bb8545af54ca8d950d7f5c25e674068b326492007ae2030ec2955e73fb1`
+
+On Linux with an isolated available CPU, compile the harness and run
+the driver (the output path must not already exist):
+
+```sh
+javac -cp "$CP" -d "$BENCH" java/tools/BenchmarkStockBiomeCohort.java
+python3 java/tools/bench_stock_biome_cohort.py \
+  --classpath "$BENCH:$CP" --assets "$ASSETS" --output "$OUTPUT" \
+  --cpu 8 --warm 3 --measured 3 --order ABBAAB
+```
+
+The driver preserves per-fork raw bodies/records and exits on any
+cross-process byte difference. No metrics from a failed parity
+run should be used as speed evidence.

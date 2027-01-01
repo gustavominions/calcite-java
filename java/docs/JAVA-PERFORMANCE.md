@@ -283,3 +283,89 @@ the two cases in the order above and compare each result with the actual
 native response and sealed golden hash. Pin the driver, preserve the
 nine-fork order, collect wall round trips and adapter process CPU separately,
 and report the complete sample without claiming whole-server speed.
+
+### Contemporaneous three-way raw terrain comparison (2027-01-01)
+
+Latest correctness `a6bbefc5ee4f5cb41d87bdd661e92b9ac94315ba`,
+perf-hot-paths `87ae848d0017d90c000c54e49215c930f1593f9b`, and native
+`0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0` with `ff3db0fa`, same
+release adapter SHA and official projections as above. All three lanes
+were sampled in the same isolated comparison on AMD EPYC 9V74, Linux
+6.18.64, logical CPU 8, Debian OpenJDK 21.0.13.1+2, `-Xms512m -Xmx512m`.
+Nine fresh adapters ran in order A/J/C/J/C/A/C/A/J, with 150 warmup and
+60 timed sweeps each (A=performance, J=correctness, C=Calx).
+
+| revision | pooled p50 | pooled p95 | median process CPU / sweep |
+|---|---:|---:|---:|
+| Calx | 10.943 ms | 11.931 ms | 11.000 ms |
+| perf-hot-paths | 19.510 ms | 33.854 ms | 21.833 ms |
+| java-port | 26.572 ms | 43.570 ms | 28.833 ms |
+
+Each sweep is two adapter frames: `terrain/amplified-origin` then
+`terrain/overworld-origin`, 747 framed input bytes (SHA-256
+`cb4ce3c101468928fb50fb31ab488b2bc897f0b044f99f26e9d863bfdb758321`).
+The result blobs total 56,976 bytes (SHA-256
+`746e934a740881f5a2b3a75c57cfcb940b33595bc42f725e207cd0885634b78e`).
+All 3,816 protocol frames, including warmups and start/end verification,
+plus six independent preflight frames matched the native metadata and
+raw blobs; preflight was also checked against the sealed reference.
+The pooled percentiles use 180 timed sweeps per lane, nearest-rank p95;
+CPU is the median of the three per-fork process-user+system means.
+
+Perf is 1.783x slower than native (8.567 ms behind); correctness is 2.428x
+slower than native. Perf is 7.062 ms ahead of correctness in this same
+run. This is pre-surface `TerrainOracle` stoneChunk/stoneColumn plus
+adapter framing, **not** whole stock generation, live TPS, throughput
+under multiplayer load, or the whole-server performance gate.
+
+[Full evidence](evidence/raw-terrain-a6bbefc.json) contains all 540 timed
+sweeps, startup, peak RSS, per-fork CPU, revisions, classpath fingerprints
+and asset hashes. It redacts the original local paths and host name only
+from the captured observations and retains the original report fingerprint.
+The [replay driver](evidence/raw-terrain-pinned.py) uses the existing
+`bench_oracle.py` framing and `bench_hot_paths.py` classpath hashing helpers,
+with only portable input paths and stock-asset identity checks added.
+It was not rerun to create this evidence.
+
+For a new run, use independent clean checkouts at the exact revisions
+above and the same release native build/bundle instructions from the
+previous comparison. In each Java checkout, run `java/build.sh build`
+with a full JDK 21 and then launch from the documentation checkout:
+
+```sh
+taskset -c 8 python3 java/docs/evidence/raw-terrain-pinned.py \
+  --native-source "$NATIVE_SOURCE" --native "$NATIVE_ADAPTER" \
+  --compiler "$CALX_HOME/bin/calx" \
+  --perf-source "$PERF_SOURCE" \
+  --perf-classes "$PERF_SOURCE/java/target/jdk-build/classes" \
+  --candidate-source "$JAVA_PORT_SOURCE" \
+  --candidate-classes "$JAVA_PORT_SOURCE/java/target/jdk-build/classes" \
+  --surface-assets "$SURFACE_ASSETS" --carver-assets "$CARVER_ASSETS" \
+  --report raw-terrain.json
+```
+
+The original correctness classpath consisted of seven compiled overlay
+roots (latest first) followed by its source resources; rerunning from a
+clean compilation is source-equivalent but produces a different
+root-indexed classpath fingerprint. For the original layout pass each
+`--candidate-classes` root in precedence order; resource paths are added
+by the driver. Keep machine, CPU affinity, JVM, native executable and
+assets fixed for all lanes. The script requires the recorded native
+binary and asset digests; a different build is not that binary even if
+it comes from the same source. Do not interpret cross-session differences
+on the shared host as improvements.
+
+## Complete ordinary fresh stock cohort, Java-vs-Java
+
+At `a6bbefc5ee4f5cb41d87bdd661e92b9ac94315ba`, the exact
+normal fresh native-aligned cohort reduced the scoped median
+complete generation time (through Finish, FULL and packet bytes)
+from 3848.492 ms to 3296.670 ms (14.34% lower), process CPU
+14.06% lower, and main-thread CPU 8.40% lower; main-thread
+allocated bytes increased 1.49%. Six interleaved pinned JVMs,
+36 exact FULL/packet and cold Anvil comparisons. See
+[JAVA-NATIVE-STOCK-BIOME-BLOCK.md](JAVA-NATIVE-STOCK-BIOME-BLOCK.md)
+for the full paired and pooled measurements, verified assets and
+reproduction. This is a Java-vs-Java single-worker complete
+stock cut; it is separate from the raw native terrain benchmark
+above and does not establish native speed/TPS parity.
