@@ -343,17 +343,77 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         }
         return false;
     }
-    /** Native unpack_loot notifies after each placed slot. Collapse only
-     * a fully known quiet ordinary neighborhood, never an unknown or
-     * actual comparator (including one behind a conductor). */
-    boolean quietStockChestLoot(BlockPos pos){
+    private record ChestComparator(BlockPos receiver,int state,Direction facing,int output,int priority){}
+    record ChestLootTick(int kind,BlockPos receiver,int priority){}
+    /** Native unpack_loot commits its markers, then sets each placed slot
+     * and runs output-signal notifications in N/E/S/W order. The admitted
+     * held comparator branch only schedules work, without changing blocks.
+     * Prepare those exact attempts on every intermediate private source row
+     * before saving the final chest; do not mutate its queue before receipt.
+     * Source and receiver remain in one held FULL column and ordinary stock
+     * comparator support/read boundaries must be explicit. */
+    java.util.List<ChestLootTick> stockChestLootNotices(BlockPos pos,StockPendingChestPreparation.Result prepared,LiveItemEntities items)throws IOException{
+        var receivers=new java.util.ArrayList<ChestComparator>();
         for(var d:HORIZONTAL){
-            var beside=d.move(pos);var next=state(beside);if(next.isEmpty()||is(next.getAsInt(),"comparator"))return false;
-            if(conductor(next.getAsInt(),beside)){
-                var far=state(d.move(beside));if(far.isEmpty()||is(far.getAsInt(),"comparator"))return false;
+            var beside=d.move(pos);var next=state(beside);if(next.isEmpty())return null;
+            BlockPos receiver;int s;
+            if(is(next.getAsInt(),"comparator")){
+                receiver=beside;s=next.getAsInt();
+            }else if(conductor(next.getAsInt(),beside)){
+                var far=state(d.move(beside));if(far.isEmpty())return null;
+                if(!is(far.getAsInt(),"comparator"))continue;
+                if(!is(next.getAsInt(),"stone")||!items.stockChestLootFrameClear(pos)||frames.apply(pos,d.opposite()).isPresent())return null;
+                receiver=d.move(beside);s=far.getAsInt();
+                // The conductor's six direct inputs must be known inert
+                // stock terrain, the chest or its own read-facing comparator.
+                for(var side:Direction.values()){
+                    var near=side.move(beside);var cell=state(near);
+                    if(cell.isEmpty()||!near.equals(pos)&&!near.equals(receiver)&&
+                            !is(cell.getAsInt(),"air")&&!is(cell.getAsInt(),"stone"))return null;
+                }
+                if(signals.signal(beside,d.opposite(),true)!=0)return null;
+            }else continue;
+            if(!ordinaryNotices||!receiver.chunk().equals(pos.chunk())||facing(s)!=d.opposite())return null;
+            var support=Direction.DOWN.move(receiver);
+            if(fluids.rigidSupport(support,state(support).orElse(-1))!=1)return null;
+            // Only existing known stock side signals and front diode priority;
+            // no other pending input owner, shape or uncertain block read.
+            Direction f=d.opposite();
+            for(var side:HORIZONTAL)if(side!=f){
+                var q=side.move(receiver);var cell=state(q);if(cell.isEmpty())return null;
+                int v=cell.getAsInt();
+                if(side==d){if(!is(v,"air")&&!is(v,"stone")&&!is(v,"repeater")&&!is(v,"comparator"))return null;}
+                else if(!is(v,"air")&&!is(v,"stone")&&!is(v,"redstone_wire")&&!is(v,"redstone_block"))return null;
+            }
+            var row=world.blockEntity(receiver);
+            if(row.isEmpty()||!world.uniqueBlockEntity(receiver,row.get()))return null;
+            var fields=row.get().children();
+            if(!java.util.Set.of("id","x","y","z","OutputSignal","keepPacked","components").containsAll(fields.keySet())||
+                    !new StringTag("minecraft:comparator").equals(fields.get("id"))||
+                    !(fields.get("OutputSignal") instanceof IntTag output)||output.value()<0||output.value()>15||
+                    fields.containsKey("keepPacked")&&!new calcite.wire.NbtCodec.ByteTag((byte)0).equals(fields.get("keepPacked"))||
+                    fields.containsKey("components")&&(!(fields.get("components") instanceof CompoundTag components)||!components.children().isEmpty()))return null;
+            if(!world.stockChestComparatorQueueReady(receiver))return null;
+            if(comparators.input(receiver,f)!=0)return null; // pending single chest, no other input
+            if(!world.willBlockTickThisTick(blockKind(s),receiver))
+                receivers.add(new ChestComparator(receiver,s,f,output.value(),diodePrioritized(receiver,f)?-1:0));
+        }
+        if(receivers.isEmpty())return java.util.List.of();
+        var slots=new java.util.TreeMap<Integer,calcite.wire.NbtCodec.Tag>();
+        var attempts=new java.util.ArrayList<ChestLootTick>();
+        // Native fill.placed() is insertion order, NOT final sorted Items.
+        for(var placement:prepared.fill().placed()){
+            var fields=new java.util.LinkedHashMap<>(calcite.world.StockItemData.toSavedPlay(placement.stack()).children());
+            fields.put("Slot",new calcite.wire.NbtCodec.ByteTag((byte)placement.slot()));
+            slots.put(placement.slot(),new CompoundTag(fields));
+            int input=analog.stockChestLootSignal(new calcite.wire.NbtCodec.ListTag(10,new java.util.ArrayList<>(slots.values())));
+            for(var receiver:receivers){
+                var value=comparators.calculateWithInput(receiver.receiver(),receiver.facing(),"subtract".equals(prop(receiver.state(),"mode")),input);
+                if(value.output()!=receiver.output()||value.powered()!=flag(receiver.state(),"powered"))
+                    attempts.add(new ChestLootTick(blockKind(receiver.state()),receiver.receiver(),receiver.priority()));
             }
         }
-        return true;
+        return java.util.List.copyOf(attempts);
     }
     private static final Direction[] SHAPE_ORDER={Direction.WEST,Direction.EAST,Direction.NORTH,Direction.SOUTH,Direction.DOWN,Direction.UP};
     void lidChanged(BlockPos pos,int state){

@@ -25,8 +25,13 @@ public final class ComparatorLogic {
 
     /** The facing points from the comparator toward its input block. */
     public Result calculate(BlockPos pos, Direction facing, boolean subtract) {
+        return calculateWithInput(pos,facing,subtract,input(pos,facing));
+    }
+
+    /** The same comparator side logic after a source owner has determined
+     * this exact intermediate analog input without changing the world. */
+    public Result calculateWithInput(BlockPos pos,Direction facing,boolean subtract,int input) {
         Direction clockwise = clockwise(facing);
-        int input = input(pos, facing);
         if (input == 0) return new Result(0, false);
         Direction other = clockwise.opposite();
         int side = Math.max(signals.control(clockwise.move(pos), clockwise, false, true),

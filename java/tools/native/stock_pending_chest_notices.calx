@@ -1,0 +1,87 @@
+module stock_pending_chest_notices
+import nbt.tag.{Tag}
+import nbt.snbt.{parse}
+import pack.vanilla.{vanilla_jar,vanilla_only,vanilla_language}
+import registry.load.{load_registries}
+import server.log.{Entry}
+import server.level.{Level,SPAWN_RADIUS}
+import server.chunk_jobs.{ChunkContext,Loaded}
+import storage.chunk.{ChunkFormat}
+import world.chunk.{BlockStates}
+import world.flat.{FlatBlocks,FlatWorld}
+import world.pos.{ChunkPos}
+import worldgen.facts.{Facts}
+import worldgen.providers.{GenContext}
+import worldgen.survive.{Env}
+import world.loot.{Loot,LootParams}
+import world.container_loot.{unpack_loot}
+import world.block_updates.{comparator_refresh}
+import std.env.{args}
+
+fn named(f:Facts,name:str)->u32{return f.default_state(f.named_block(String(name))!)}
+fn compare(f:Facts,i:usize)->u32{
+    let base=named(f,"comparator")
+    let oriented=f.with_name(base,String("facing"),[String("south"),String("west"),String("north"),String("east")][i].copy())!
+    let mode=f.with_name(oriented,String("mode"),if i==3{String("subtract")}else{String("compare")})!
+    return f.with_bool(mode,"powered",i==0 or i==3)!
+}
+pub fn main(){
+    let jar=vanilla_jar(args()[0].copy())!
+    var logs=List<Entry>()
+    let lang=vanilla_language(jar,mut logs)!
+    let regs=load_registries(vanilla_only(jar),some(lang),mut logs)!
+    let t=BlockStates.new([1],[1],1)
+    let f=Facts.new(regs.builtin[regs.find_builtin(String("block"))!].copy(),regs.builtin[regs.find_builtin(String("fluid"))!].copy(),t.copy())!
+    var level=Level.new(10,10)
+    var flat=FlatWorld.new(FlatBlocks{bedrock:88,dirt:10,grass_block:9,biome:0},t.copy())
+    level.ground(flat.take_chunk()!)
+    level.open(none,ChunkContext{format:ChunkFormat.new(regs.copy())!,table:t,min_section:-4,sections:24,sky_light:true},none)
+    let center=ChunkPos{x:0,z:0}
+    level.load_spawn(center)
+    let reach=SPAWN_RADIUS+1
+    for x in -reach..reach+1{for z in -reach..reach+1{assert(level.read_chunk(ChunkPos{x:x,z:z},[],Loaded.Generate,[]),"chunk")}}
+    level.set_env(Env{facts:f.copy(),ctx:GenContext{min_y:-64,depth:384,sea:-63},sky_light:true,gen_depth:384})
+    level.loot=some(Shared(Loot.new(Shared(regs.copy()))))
+    let chest=named(f,"chest")
+    let stone=named(f,"stone")
+    let positions=[(8,7),(9,8),(8,10),(7,8)]
+    let tables=[String("end_city_treasure"),String("jungle_temple"),String("stronghold_corridor"),String("stronghold_crossing"),String("stronghold_library"),String("trial_chambers/reward_rare")]
+    for n in 0..tables.len(){
+        let y=64+16*i32.wrap(n)
+        let seed=i64.wrap(n)+1
+        _=level.set_block(8,y-1,8,stone,16)
+        _=level.set_block(8,y,8,chest,16)
+        _=level.set_block(8,y,9,stone,16)
+        for i in 0usize..4{
+            let (x,z)=positions[i]
+            _=level.set_block(x,y-1,z,stone,16)
+            _=level.set_block(x,y,z,compare(f,i),16)
+            level.put_block_entity_tag(x,y,z,parse("\{id:\"minecraft:comparator\",x:{x},y:{y},z:{z},OutputSignal:{if i==0 or i==3{1}else{0}}\}")!)
+        }
+        let pending=parse("\{id:\"minecraft:chest\",x:8,y:{y},z:8,LootTable:\"minecraft:chests/{tables[n]}\",LootTableSeed:{seed}L\}")!
+        level.put_block_entity_tag(8,y,8,pending)
+        let k=f.block(stone)
+        level.schedule_block_tick(k,1,y,1,8,0)
+        let before=level.block_ticks_in((1,y,1),(1,y,1))[0].sub
+        assert(level.block_ticks_in((6,y,6),(10,y,11)).is_empty(),"fixture comparator queue already occupied")
+        assert(unpack_loot(f,mut level,chest,8,y,8,LootParams{})! != none,"unpack")
+        level.schedule_block_tick(k,2,y,1,8,0)
+        let after=level.block_ticks_in((2,y,1),(2,y,1))[0].sub
+        let Tag.Compound(saved)=level.saved_block_entity(8,y,8)! else panic("chest")
+        assert(not saved.contains("LootTable") and not saved.contains("LootTableSeed"),"not consumed")
+        let Tag.List(items)=saved["Items"].copy() else panic("items")
+        var line="{n}\t{after-before-1}\t{items.len()}"
+        let ts=level.block_ticks_in((6,y,6),(10,y,11))
+        var ordered=ts.copy()
+        ordered.sort_by(|a,b| a.sub.cmp(b.sub))
+        for tick in ordered{line.push_str("\t{tick.x},{tick.z},{tick.trigger},{tick.priority},{tick.sub-before-1}")}
+        line.push_str("\t|")
+        for i in 0usize..4{
+            let (x,z)=positions[i]
+            comparator_refresh(f,mut level,compare(f,i),x,y,z)!
+            let Tag.Compound(row)=level.saved_block_entity(x,y,z)! else panic("comparator")
+            line.push_str("\t{row["OutputSignal"].number_int()!}")
+        }
+        println("{line}")
+    }
+}

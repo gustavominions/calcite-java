@@ -100,6 +100,27 @@ public final class TicketedStockSimulation implements AutoCloseable {
     }
     public boolean scheduleBlock(Tick tick){check();return schedule(false,blocks,tick);}
     public boolean scheduleFluid(Tick tick){check();return schedule(true,fluids,tick);}
+    /** The exact accepted queue image for a held ordinary same-column
+     * stock chest's comparator schedule attempts. Existing live entries
+     * and pending saved delays precede these strictly younger attempts.
+     * No live queue is changed by this cut; its source publication must
+     * succeed before replay. Other/managed owners are not borrowed. */
+    SavedChunkTicks.Queues stockChestLootQueueAfter(ChunkPos at,long now,long firstOrder,
+            java.util.List<LiveBlockUpdates.ChestLootTick> attempts){
+        check();
+        if(hooks instanceof ManagedScheduledBlocks||now!=gameTime()||!adoptedQueueReady(at)||
+                !runningBlocks.isEmpty()||firstOrder<0||firstOrder>Long.MAX_VALUE-attempts.size())return null;
+        for(var prior:blocks.scheduled(at))if(prior.order()>=firstOrder)return null;
+        var b=new java.util.ArrayList<>(blocks.save(at,now).orElseThrow());
+        var f=fluids.save(at,now).orElseThrow();
+        var selected=new java.util.HashSet<RunningBlock>();
+        for(var tick:attempts){
+            if(!tick.receiver().chunk().equals(at))return null;
+            if(!blocks.has(tick.kind(),tick.receiver())&&selected.add(new RunningBlock(tick.kind(),tick.receiver())))
+                b.add(new ScheduledBlockTicks.Saved(tick.kind(),tick.receiver(),2,tick.priority()));
+        }
+        return new SavedChunkTicks.Queues(b,f);
+    }
     private boolean schedule(boolean fluid,ScheduledBlockTicks queue,Tick tick){
         if(!(hooks instanceof ManagedScheduledBlocks managed))return queue.schedule(tick);
         managed.verifySchedule(fluid,tick);

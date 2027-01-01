@@ -83,6 +83,9 @@ final class LiveAnalogOutputs {
         }
         return Math.max(1,Math.min(99,max));
     }
+    // Same native ascending-slot floating accumulation for an intermediate
+    // private chest image whose table and seed have already been consumed.
+    int stockChestLootSignal(ListTag items){return signal(fullness(Map.of("Items",items),27),27);}
     private int signal(float sum,int size) {
         float share=sum/size; return (int)Math.floor(share*14)+(share>0?1:0);
     }

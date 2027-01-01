@@ -2594,6 +2594,20 @@ public final class LiveItemEntities {
         }
         return completeSelectorCut(accessible,"cat");
     }
+    /** The conductor read may observe an attached frame. Unlike the
+     * ordinary analog index's no-signal fallback, this requires proof
+     * that no such source (including opaque frames) is held near the chest. */
+    boolean stockChestLootFrameClear(BlockPos at){
+        check();
+        var accessible=new LinkedHashSet<ChunkPos>();
+        // Native hanging.load_onto retains a saved anchor strictly less
+        // than 16 blocks from its floored body. Include that entire
+        // horizontal physical source range, not merely the obstruction cut.
+        for(int x=(at.x()-15)>>4;x<=(at.x()+15)>>4;x++)for(int z=(at.z()-15)>>4;z<=(at.z()+15)>>4;z++){
+            var p=new ChunkPos(x,z);if(!world.available(p))return false;accessible.add(p);
+        }
+        return completeSelectorCut(accessible,null,Set.of("item_frame","glow_item_frame"));
+    }
     private boolean completeSelectorCut(Set<ChunkPos> accessible,String family){
         return completeSelectorCut(accessible,family,null);
     }
@@ -2878,6 +2892,7 @@ public final class LiveItemEntities {
         }
     }
     List<LiveResidentMobs.View> mobViews(){check();return mobs.views();}
+    boolean residentBodyLent(int entity){check();return mobs.bodyLent(entity);}
     int plateResidentCount(Aabb box,java.util.function.Predicate<ChunkPos> listed){
         check();return mobs.plateCount(box,listed);
     }

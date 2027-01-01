@@ -805,8 +805,8 @@ public final class LiveBlockUseIngress {
                 !blockValid(pos,state)||!visible(pos)||protectedAt.test(pos)||!border.test(pos)||!world.stablePassiveSupport())return false;
         var above=world.state(pos.offset(0,1,0));
         if(above.isEmpty()||blocks.conductor(above.getAsInt(),pos.offset(0,1,0))||
-                !blocks.quietStockChestLoot(pos)||!items.stockChestCatClear(pos))return false;
-        return world.fillStockPendingChest(pos,state,seededPendingChestLoot);
+                !items.stockChestCatClear(pos))return false;
+        return world.fillStockPendingChest(pos,state,seededPendingChestLoot,blocks,items);
     }
     private boolean openStorage(BlockPos pos,int state)throws ProtocolException {
         var registry=VanillaWorldRegistries.v26_4_1();

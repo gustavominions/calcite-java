@@ -325,7 +325,7 @@ public final class LivePlayWorld {
     /** The quiet ordinary player-open source, not a generic loot or BE
      * mutation. Check the current holder and consume the exact pending
      * record in its existing durable column writer before the menu. */
-    boolean fillStockPendingChest(BlockPos pos,int expectedState,StockBlockLoot loot)throws IOException{
+    boolean fillStockPendingChest(BlockPos pos,int expectedState,StockBlockLoot loot,LiveBlockUpdates blocks,LiveItemEntities items)throws IOException{
         check();if(!stablePassiveSupport()||level.block(pos).orElse(-1)!=expectedState)return false;
         var at=new ChunkPos(pos.x()>>4,pos.z()>>4);var held=level.editable(at).orElse(null);
         var full=level.full(at).orElse(null);
@@ -344,8 +344,26 @@ public final class LivePlayWorld {
         if(updated==null||prior==null||prior.data()!=null||!prior.equals(FreshStockLighting.project(at,updated).orElse(null))||
                 full.packet().blockEntities().stream().filter(e->e.x()==(pos.x()&15)&&e.y()==pos.y()&&e.z()==(pos.z()&15)).count()!=1||
                 !full.packet().blockEntities().contains(prior))return false;
-        level.save(at,new FreshStockLighting.Full(full.packet(),full.ticks(),prepared.after()));
+        var notices=blocks.stockChestLootNotices(pos,prepared,items);
+        if(notices==null||level.full(at).orElse(null)!=full||!stablePassiveSupport())return false;
+        if(notices.isEmpty())level.save(at,new FreshStockLighting.Full(full.packet(),full.ticks(),prepared.after()));
+        else{
+            long now=simulation().gameTime();
+            var queues=simulation().stockChestLootQueueAfter(pos.chunk(),now,order,notices);
+            if(queues==null)return false;
+            var fields=new LinkedHashMap<>(prepared.after().tag().children());
+            fields.putAll(SavedChunkTicks.stockOwner().pack(now,queues).children());
+            // The same held physical column owns both the consumed chest
+            // and accepted receiver ticks. A cold reopen cannot lose work
+            // in the interval between its row receipt and menu exposure.
+            level.saveAt(at,new FreshStockLighting.Full(full.packet(),queues,prepared.after().withTag(new CompoundTag(fields))),now);
+            // Preserve native sub-tick advancement even for duplicate attempts.
+            for(var tick:notices)scheduleBlock(tick.kind(),tick.receiver(),2,tick.priority());
+        }
         return true;
+    }
+    boolean stockChestComparatorQueueReady(BlockPos receiver){
+        check();return (simulation!=null||simulationSource!=null)&&simulation().adoptedQueueReady(receiver.chunk());
     }
     /** Update an existing block entity without changing its position or block state. */
     public boolean blockEntityField(BlockPos pos, String field, Tag value) throws IOException {

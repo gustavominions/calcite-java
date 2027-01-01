@@ -143,6 +143,8 @@ final class LiveResidentMobs {
                   String scoreboardName,boolean inLevel) {}
     record SpawnDensity(String type,Vec3 position) {}
     private static final class Mob {
+        // Identity established on actual admission, not re-created for a turn.
+        MobSlot slot;
         final int id;final UUID uuid;final String name;final Type type;final CompoundTag original;
         // Tag tests are read-only today. Lazily validate the immutable
         // saved membership once for a selected body, not every command.
@@ -518,17 +520,86 @@ final class LiveResidentMobs {
     private final IntSupplier ids;
     private final java.util.function.Supplier<UUID> uuids;
     private final Set<ChunkPos> dirty;
-    private final Map<UUID,Mob> mobs=new LinkedHashMap<>();
-    private final ResidentOwnerStore<Integer,Mob> byId=new ResidentOwnerStore<>(m->m.id,Mob::column,
-            m->m.rabbit==null&&!m.jockey&&LiveItemEntities.unlinkedResidentRoot(m.original));
+    /** The unique live body location. All long-lived membership/order
+     * indexes retain this identity slot, not a second mutable Mob alias.
+     * A coordinator loan owns the real transient body until its post
+     * continuation settles. Local callbacks still see that same body. */
+    private static final class MobSlot {
+        final int id;final UUID uuid;
+        private Mob parked;
+        private PreparedMobTurn loan;
+        MobSlot(Mob body){id=body.id;uuid=body.uuid;parked=body;}
+        Mob read(){
+            if(parked!=null)return parked;
+            var borrowed=loan;
+            if(borrowed==null||borrowed.coordinator!=Thread.currentThread()||borrowed.body==null)
+                throw new IllegalStateException("resident body is outside its coordinator loan");
+            return borrowed.body;
+        }
+        Mob take(PreparedMobTurn turn){
+            if(parked==null||loan!=null||turn.coordinator!=Thread.currentThread())
+                throw new IllegalStateException("resident body already lent");
+            var body=parked;parked=null;loan=turn;return body;
+        }
+        void giveBack(PreparedMobTurn turn){
+            if(loan!=turn||parked!=null||turn.coordinator!=Thread.currentThread()||turn.body.slot!=this)
+                throw new IllegalStateException("foreign resident body receipt");
+            // A retired slot is no longer indexed. Returning the same
+            // captured identity there never re-admits it to the dimension.
+            parked=turn.body;loan=null;
+        }
+        ChunkPos column(){return read().column();}
+        boolean partitionable(){
+            var m=read();return m.rabbit==null&&!m.jockey&&LiveItemEntities.unlinkedResidentRoot(m.original);
+        }
+    }
+    private static final class MobRoster extends AbstractMap<UUID,Mob> {
+        final LinkedHashMap<UUID,MobSlot> slots=new LinkedHashMap<>();
+        @Override public Mob get(Object id){var slot=slots.get(id);return slot==null?null:slot.read();}
+        @Override public boolean containsKey(Object id){return slots.containsKey(id);}
+        @Override public boolean isEmpty(){return slots.isEmpty();}
+        @Override public int size(){return slots.size();}
+        private final Collection<Mob> values=new AbstractCollection<>(){
+            @Override public int size(){return slots.size();}
+            @Override public Spliterator<Mob> spliterator(){
+                return Spliterators.spliterator(iterator(),size(),Spliterator.ORDERED);
+            }
+            @Override public Iterator<Mob> iterator(){
+                var it=slots.values().iterator();
+                return new Iterator<>(){
+                    @Override public boolean hasNext(){return it.hasNext();}
+                    @Override public Mob next(){return it.next().read();}
+                };
+            }
+        };
+        @Override public Collection<Mob> values(){return values;}
+        @Override public Set<Map.Entry<UUID,Mob>> entrySet(){
+            return new AbstractSet<>(){
+                @Override public int size(){return slots.size();}
+                @Override public Iterator<Map.Entry<UUID,Mob>> iterator(){
+                    var it=slots.entrySet().iterator();
+                    return new Iterator<>(){
+                        @Override public boolean hasNext(){return it.hasNext();}
+                        @Override public Map.Entry<UUID,Mob> next(){var e=it.next();return Map.entry(e.getKey(),e.getValue().read());}
+                    };
+                }
+            };
+        }
+        void add(MobSlot slot){slots.put(slot.uuid,slot);}
+        void remove(MobSlot slot){slots.remove(slot.uuid,slot);}
+    }
+    private final MobRoster mobs=new MobRoster();
+    private final ResidentOwnerStore<Integer,MobSlot> byId=new ResidentOwnerStore<>(s->s.id,MobSlot::column,MobSlot::partitionable);
+    private Mob bodyById(int id){var slot=byId.get(id);return slot==null?null:slot.read();}
     void homeBarrier(RegionLayout.Snapshot layout,int dim){byId.barrier(layout,dim);}
     long homeOf(int id){return byId.owner(id);}
+    boolean bodyLent(int entity){var slot=byId.get(entity);return slot!=null&&slot.loan!=null;}
     private final Map<String,KinSections> kinSections=new HashMap<>();
     // Same live section rows used for kin admission/removal; all seven
     // admitted resident types are represented for local carry isolation.
     private final KinSections carrySections=new KinSections();
     private int uncertainCarryPeers;
-    private final ResidentTurns<Mob> turns=new ResidentTurns<>();
+    private final ResidentTurns<MobSlot> turns=new ResidentTurns<>();
     private final ArrayDeque<Death> deaths=new ArrayDeque<>();
     private record FarmLookRoster(UUID who,int entity,Vec3 position,long presence){}
     // The ordinary follower maps below are rebuilt each entity tick.
@@ -927,14 +998,14 @@ final class LiveResidentMobs {
         return out;
     }
     boolean nativePushEligible(LiveItemEntities owner,BlockPos source,int entity){
-        var m=byId.get(entity);
+        var m=bodyById(entity);
         return m!=null&&m.health>0&&m.death==0&&m.stuck==LiveItemEntities.ResidentStuck.NONE
                 &&simpleVerticalBody(m,owner,m.column())&&knownCarryPeer(m)&&m.invulnerableTime==0
                 &&Double.isFinite(m.fallDistance)&&m.fallDistance>=0
                 &&new ChunkPos(source.x()>>4,source.z()>>4).equals(m.column());
     }
     boolean pushNativeLid(LiveItemEntities owner,BlockPos source,int entity,Vec3 wanted){
-        Mob m=byId.get(entity);
+        Mob m=bodyById(entity);
         if(m==null||m.health<=0||m.death!=0||m.stuck!=LiveItemEntities.ResidentStuck.NONE
                 ||!simpleVerticalBody(m,owner,m.column())||!knownCarryPeer(m)||m.invulnerableTime!=0
                 ||!Double.isFinite(m.fallDistance)||m.fallDistance<0
@@ -950,7 +1021,7 @@ final class LiveResidentMobs {
     /** Existing ordinary resident body; piston effects consume this movement
      * immediately, separately from the next own Mob.inside_walk. */
     boolean pushNativePiston(LiveItemEntities owner,BlockPos source,ResidentPistonShape piston,List<Aabb> faces,int entity,int axis,int sign,long now){
-        Mob m=byId.get(entity);
+        Mob m=bodyById(entity);
         if(m==null||m.health<=0||m.death!=0||m.stuck!=LiveItemEntities.ResidentStuck.NONE
                 ||!simpleVerticalBody(m,owner,m.column())||!knownCarryPeer(m)||m.invulnerableTime!=0
                 ||!Double.isFinite(m.fallDistance)||m.fallDistance<0
@@ -1784,8 +1855,9 @@ final class LiveResidentMobs {
         var prepared=new PreparedMobTurn(phase);
         // A living phase can follow item merges and natural admissions:
         // capture its actual roster here, never at the earlier item phase.
-        var residentTurn=turns.snapshot(mobs,relisted,Mob::column,body->ResidentTurns.section(body.pos.y()));
-        for(var m:byId.phaseTurns(residentTurn)){
+        var residentTurn=turns.snapshot(mobs.slots,relisted,MobSlot::column,slot->ResidentTurns.section(slot.read().pos.y()));
+        for(var slot:byId.phaseTurns(residentTurn)){
+            var m=slot.read();
             m.growthParticles=List.of();
             m.eggSound=null;
             m.stockChickenGiftAt=null;
@@ -1795,9 +1867,16 @@ final class LiveResidentMobs {
                 if(!tickStaticRabbit(m,owner,from)){owner.returnSavedResident(from,m.save());remove(m);}
                 continue;
             }
-            prepared.open(m,from);
-            if(prepareMob(prepared))startPreparedMob(prepared);
-            prepared.close();
+            prepared.open(slot,from);
+            try{
+                if(prepareMob(prepared))startPreparedMob(prepared);
+                prepared.require(BodyStage.SETTLED);
+            }finally{
+                // Even an existing failed callback leaves the same mutated
+                // body available for the owner's established failure handling,
+                // never an empty live slot or a newly constructed actor.
+                prepared.release();
+            }
         }
         if(includeFireballs)fireballs.tick(ticking,relisted,activate,owner,gameTime);
         phase.publishEffects();
@@ -1817,19 +1896,19 @@ final class LiveResidentMobs {
         final long gameTime;
         int darkening=Integer.MIN_VALUE; // actual lazy level place.darken observation
         Boolean burns;
-        ArrayList<Mob> visibilityChanged;
+        ArrayList<MobSlot> visibilityChanged;
         ResidentPhase(Set<ChunkPos> ticking,Set<ChunkPos> listed,LiveExperienceOrbs.Activate activate,
                       int difficulty,LiveItemEntities owner,long gameTime){
             this.ticking=ticking;this.listed=listed;this.activate=activate;this.difficulty=difficulty;this.owner=owner;this.gameTime=gameTime;
         }
         void effectsChanged(Mob body){
             if(visibilityChanged==null)visibilityChanged=new ArrayList<>();
-            visibilityChanged.add(body);
+            visibilityChanged.add(body.slot);
         }
         void publishEffects(){
             // Native updateDirtyEffects is after the body phases, not a
             // mid-turn visibility change. Retain the actual deferred body.
-            if(visibilityChanged!=null)for(var mob:visibilityChanged)mob.effects=mob.wards.effectView();
+            if(visibilityChanged!=null)for(var slot:visibilityChanged){var mob=slot.read();mob.effects=mob.wards.effectView();}
         }
     }
     private enum BodyStage { CLOSED, PREPARING, BASE, TRAVEL, SETTLED }
@@ -1841,11 +1920,12 @@ final class LiveResidentMobs {
                              Aabb sunEntry,double fallAtEntry,int darkening){}
     private static final class PreparedMobTurn {
         final ResidentPhase phase;
-        Mob body;ChunkPos from;
+        final Thread coordinator=Thread.currentThread();
+        MobSlot slot;Mob body;ChunkPos from;
         BodyStage stage=BodyStage.CLOSED;
         PreparedMobTurn(ResidentPhase phase){this.phase=phase;}
-        void open(Mob m,ChunkPos source){
-            require(BodyStage.CLOSED);body=m;from=source;stage=BodyStage.PREPARING;
+        void open(MobSlot source,ChunkPos column){
+            require(BodyStage.CLOSED);slot=source;body=source.take(this);from=column;stage=BodyStage.PREPARING;
         }
         void require(BodyStage expected){
             if(stage!=expected)throw new IllegalStateException("resident body continuation is "+stage+", expected "+expected);
@@ -1857,7 +1937,9 @@ final class LiveResidentMobs {
                 throw new IllegalStateException("body already put back or advanced");
             stage=BodyStage.SETTLED;
         }
-        void close(){require(BodyStage.SETTLED);body=null;from=null;stage=BodyStage.CLOSED;}
+        void release(){
+            slot.giveBack(this);slot=null;body=null;from=null;stage=BodyStage.CLOSED;
+        }
     }
     /** Native prepare_mob: source acceptance and actual follower-distance
      * despawn precede any base clocks, damage, effects or movement. */
@@ -4847,12 +4929,20 @@ final class LiveResidentMobs {
     private static long kinKey(Vec3 p){return kinKey(kinSection(p.x()),kinSection(p.y()),kinSection(p.z()));}
     // Primitive packed keys avoid boxing every empty section a nearby search goes through.
     // Values are short arrival-ordered rows; null is the empty slot (including key zero).
+    private static final class MobSection extends AbstractList<Mob> implements RandomAccess {
+        private final ArrayList<MobSlot> slots=new ArrayList<>(2);
+        @Override public int size(){return slots.size();}
+        @Override public Mob get(int index){return slots.get(index).read();}
+        void enter(Mob mob){slots.add(mob.slot);modCount++;}
+        boolean leave(Mob mob){
+            if(!slots.remove(mob.slot))return false;
+            modCount++;return true;
+        }
+    }
     private static final class KinSections {
         private long[] keys=new long[16];
-        private ArrayList<Mob>[] rows=slots(16);
+        private MobSection[] rows=new MobSection[16];
         private int size;
-        @SuppressWarnings("unchecked")
-        private static ArrayList<Mob>[] slots(int size){return (ArrayList<Mob>[])new ArrayList<?>[size];}
         private int find(long key){
             long hash=(key^(key>>>30))*0xbf58476d1ce4e5b9L;
             hash=(hash^(hash>>>27))*0x94d049bb133111ebL;
@@ -4860,26 +4950,26 @@ final class LiveResidentMobs {
             while(rows[at]!=null&&keys[at]!=key)at=(at+1)&mask;
             return at;
         }
-        ArrayList<Mob> get(long key){return rows[find(key)];}
-        private void insert(long key,ArrayList<Mob> row){
+        MobSection get(long key){return rows[find(key)];}
+        private void insert(long key,MobSection row){
             int at=find(key);keys[at]=key;rows[at]=row;
         }
         private void grow(){
             var oldKeys=keys;var oldRows=rows;
-            keys=new long[oldKeys.length*2];rows=slots(keys.length);
+            keys=new long[oldKeys.length*2];rows=new MobSection[keys.length];
             for(int i=0;i<oldRows.length;i++)if(oldRows[i]!=null)insert(oldKeys[i],oldRows[i]);
         }
         void add(long key,Mob mob){
             var row=get(key);
             if(row==null){
                 if((size+1)*3>rows.length*2)grow();
-                row=new ArrayList<>(2);insert(key,row);size++;
+                row=new MobSection();insert(key,row);size++;
             }
-            row.add(mob);
+            row.enter(mob);
         }
         void remove(long key,Mob mob){
             int at=find(key);var row=rows[at];
-            if(row==null||!row.remove(mob))throw new IllegalStateException("resident missing from kin section");
+            if(row==null||!row.leave(mob))throw new IllegalStateException("resident missing from kin section");
             if(!row.isEmpty())return;
             rows[at]=null;size--;
             // Reinsert the cluster so an absent slot never hides another live key.
@@ -4937,7 +5027,7 @@ final class LiveResidentMobs {
         return offers==null?List.of():List.copyOf(offers);
     }
     void slimeContactAccepted(Attack receipt){
-        var m=byId.get(receipt.attacker());
+        var m=bodyById(receipt.attacker());
         if(receipt.serial()!=0||m==null||!m.uuid.equals(receipt.residentAttacker())||m.slime==null
                 ||m.slime.ai==null||!m.pos.equals(receipt.position()))throw new IllegalStateException("slime contact owner changed");
         // Native cube_attacked draws both floats only after hurt_player_by
@@ -5722,7 +5812,7 @@ final class LiveResidentMobs {
     boolean ordinaryDamageSource(UUID source){return ordinaryDamageBody(mobs.get(source));}
     Target damagingFireballTarget(ResidentProjectileRay.Hit hit,boolean creative){
         if(hit==null||hit.player()||creative)return null;
-        var m=byId.get(hit.entity());
+        var m=bodyById(hit.entity());
         // Exact existing ordinary nonlethal five-point small-fireball path.
         // Do not acquire equipment, effects, lethality or another damage owner.
         if(!ordinaryDamageBody(m)||!m.uuid.equals(hit.uuid())||m.invulnerable||m.fireTicks!=0||m.health<=5F
@@ -5736,7 +5826,7 @@ final class LiveResidentMobs {
     }
     Target harmlessProjectileTarget(ResidentProjectileRay.Hit hit,boolean fireball,boolean creative){
         if(hit==null||hit.player())return null;
-        var m=byId.get(hit.entity());
+        var m=bodyById(hit.entity());
         // Existing saved ordinary, dimensionally exact resident body. A
         // snowball's zero damage does not post ENTITY_DAMAGE. A small
         // fireball must actually be refused by permanent invulnerability
@@ -5761,7 +5851,7 @@ final class LiveResidentMobs {
         mob.fireTicks=Math.max(mob.fireTicks,mob.defense.burning(mob.defense.burning(ticks)));
         dirty.add(mob.column());
     }
-    ResidentCombatAttributes.Absorption absorption(int entity){return byId.get(entity).absorption;}
+    ResidentCombatAttributes.Absorption absorption(int entity){return bodyById(entity).absorption;}
     private java.util.function.Function<LiveItemEntities.ResidentHeal,LiveItemEntities.HealDecision> healListener;
     Runnable onHeal(java.util.function.Function<LiveItemEntities.ResidentHeal,LiveItemEntities.HealDecision> listener){
         Objects.requireNonNull(listener);
@@ -5770,13 +5860,13 @@ final class LiveResidentMobs {
         return ()->{if(healListener==listener)healListener=null;};
     }
     void healEffect(int entity,float amount,boolean regeneration){
-        var m=byId.get(entity);
+        var m=bodyById(entity);
         if(m==null||m.health<=0||amount<=0)return;
         if(!regeneration)m.retireSavedAmbient();
         float cap=(float)m.defense.maxHealth();
         if(healListener!=null&&m.health<cap){
             var edit=healListener.apply(new LiveItemEntities.ResidentHeal(entity,m.uuid,amount,regeneration?"regen":"magic"));
-            if(edit.cancelled()||byId.get(entity)!=m||m.health<=0)return;
+            if(edit.cancelled()||bodyById(entity)!=m||m.health<=0)return;
             amount=edit.amount();cap=(float)m.defense.maxHealth();
         }
         if(!regeneration||m.health<cap){
@@ -5925,7 +6015,7 @@ final class LiveResidentMobs {
         for(var mob:mobs.values())if(mob.rabbit==null)sink.accept(entityRead(dimension,mob));
     }
     RegionActors.EntityRead entityRead(int dimension,int id){
-        var mob=byId.get(id);
+        var mob=bodyById(id);
         return mob==null||mob.rabbit!=null?null:entityRead(dimension,mob);
     }
     RegionActors.EntityRead entityRead(int dimension,UUID uuid){
@@ -5936,7 +6026,7 @@ final class LiveResidentMobs {
         return new RegionActors.EntityRead(dimension,mob.id,mob.uuid,mob.pos,mob.health);
     }
     LiveItemEntities.EntityState pluginState(int id){
-        var m=byId.get(id);
+        var m=bodyById(id);
         return m==null||m.rabbit!=null?null:new LiveItemEntities.EntityState(id,m.uuid,m.name,m.pos,m.velocity,
                 m.yaw,m.pitch,m.health,64|(m.ground?1:0)|(m.fireTicks>0?8:0)|(m.presentation.glowing()?32:0));
     }
@@ -6020,7 +6110,7 @@ final class LiveResidentMobs {
     }
 
     Optional<StockResidentActor> commandActor(StockResidentPick pick,Set<ChunkPos> accessible,boolean withData){
-        var m=byId.get(pick.entity());
+        var m=bodyById(pick.entity());
         if(m==null||!m.uuid.equals(pick.uuid())||!m.pos.equals(pick.position())||m.yaw!=pick.yaw()||m.pitch!=pick.pitch()||m.eyeHeight()!=pick.eyeHeight()||m.health<=0||!accessible.contains(m.column())
                 ||type(m.name)==null||!knownCarryPeer(m))return Optional.empty();
         Tag name=m.presentation.name();
@@ -6086,7 +6176,7 @@ final class LiveResidentMobs {
     }
 
     CompoundTag pluginSave(int id,UUID expected){
-        var mob=byId.get(id);
+        var mob=bodyById(id);
         return mob==null?fireballs.pluginSave(id,expected):mob.rabbit!=null||!mob.uuid.equals(expected)?null:mob.save();
     }
     LiveItemEntities.EntityState pluginFireballState(int id){return fireballs.pluginState(id);}
@@ -6095,7 +6185,7 @@ final class LiveResidentMobs {
     }
 
     Optional<Target> target(int id){
-        var m=byId.get(id);
+        var m=bodyById(id);
         return m!=null&&m.rabbit==null&&m.health>0?Optional.of(targetRow(m)):Optional.empty();
     }
     private static Target targetRow(Mob m){
@@ -6195,13 +6285,16 @@ final class LiveResidentMobs {
         for(var mob:mobs.values())if(mob.column().equals(pos))rows.add(mob.save());
         if(includeFireballs)rows.addAll(fireballs.save(pos));return rows;
     }
-    private void add(Mob m){m.pushAdmission=pushAdmission.getAsLong();mobs.put(m.uuid,m);byId.put(m.id,m);enterKin(m,kinKey(m.pos));}
-    private void remove(Mob m){leaveKin(m,kinKey(m.pos));mobs.remove(m.uuid,m);byId.remove(m.id,m);}
+    private void add(Mob m){
+        m.pushAdmission=pushAdmission.getAsLong();var slot=new MobSlot(m);m.slot=slot;
+        mobs.add(slot);byId.put(m.id,slot);enterKin(m,kinKey(m.pos));
+    }
+    private void remove(Mob m){leaveKin(m,kinKey(m.pos));mobs.remove(m.slot);byId.remove(m.id,m.slot);}
     void unload(ChunkPos pos){
-        var it=mobs.values().iterator();
+        var it=mobs.slots.values().iterator();
         while(it.hasNext()){
-            var m=it.next();
-            if(m.column().equals(pos)){leaveKin(m,kinKey(m.pos));it.remove();byId.remove(m.id,m);}
+            var slot=it.next();var m=slot.read();
+            if(m.column().equals(pos)){leaveKin(m,kinKey(m.pos));it.remove();byId.remove(m.id,slot);}
         }
         fireballs.unload(pos);
     }

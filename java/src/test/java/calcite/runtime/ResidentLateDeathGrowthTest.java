@@ -67,7 +67,7 @@ public final class ResidentLateDeathGrowthTest {
         final LiveItemPhysics physics;
         final boolean lethal;
         LiveItemEntities owner;
-        boolean called;
+        boolean called,fail;
         ContactDeath(LiveItemPhysics physics,boolean lethal){this.physics=physics;this.lethal=lethal;}
         public boolean available(ChunkPos p){return physics.available(p);}
         public LiveItemEntities.Move move(Vec3 p,Vec3 v){return physics.move(p,v);}
@@ -75,8 +75,18 @@ public final class ResidentLateDeathGrowthTest {
             var moved=physics.moveBody(p,v,width,height);
             if(!called){
                 called=true;
+                var live=owner.mobViews().getFirst();int entity=live.entity();
+                eq(owner.residentBodyLent(entity),true);
+                eq(owner.entityState(entity).orElseThrow().uuid(),live.uuid());
+                eq(owner.mobTarget(entity).orElseThrow().uuid(),live.uuid());
+                var saved=owner.pluginEntityNbt(entity,live.uuid());
+                eq(saved.children().get("Health"),new FloatTag(live.health()));
+                if(fail)throw new IllegalStateException("fixture interrupted the live movement callback");
                 if(lethal)try{
-                    owner.mobEffectPulse(owner.mobViews().getFirst().entity(),MobEffects.Kind.WITHER,0);
+                    owner.mobEffectPulse(entity,MobEffects.Kind.WITHER,0);
+                    eq(owner.residentBodyLent(entity),true);
+                    eq(owner.entityState(entity).orElseThrow().health(),0F);
+                    eq(owner.mobViews().getFirst().health(),0F);
                 }catch(IOException failure){throw new UncheckedIOException(failure);}
             }
             return moved;
@@ -96,7 +106,7 @@ public final class ResidentLateDeathGrowthTest {
         world.owner=owner;owner.activate(COLUMN);
         owner.tick(List.of(COLUMN),1,2);owner.flush(1,()->{});
         if(!world.called)throw new AssertionError("fixture didn't reach the movement phase");
-        var view=owner.mobViews().getFirst();
+        var view=owner.mobViews().getFirst();eq(owner.residentBodyLent(view.entity()),false);
         eq(view.health(),lethal?0F:1F);
         var saved=mob(store,CHICKEN).children();
         int egg=EntityNumbers.intOr(saved.get("EggLayTime"),0);
@@ -109,6 +119,28 @@ public final class ResidentLateDeathGrowthTest {
         owner.unload(COLUMN);owner.activate(COLUMN);
         eq(EntityNumbers.intOr(mob(store,CHICKEN).children().get("EggLayTime"),0),egg);
     }
+    private static void interruptedBody(Path root,TicketedStockLevel level)throws Exception{
+        var disk=new ItemEntityAnvil(root);disk.initializeIfAbsent(COLUMN,List.of(row("chicken",CHICKEN,1F,0)),0,()->{});
+        var physics=new LiveItemPhysics(level,MovementShapeCatalog.builtin(),-64,320);
+        var world=new ContactDeath(physics,false);world.fail=true;var count=new AtomicInteger();
+        var owner=new LiveItemEntities(world,disk,count::incrementAndGet,()->new UUID(44,count.incrementAndGet()));
+        world.owner=owner;owner.activate(COLUMN);
+        int id=owner.mobViews().getFirst().entity();
+        try{
+            owner.tick(List.of(COLUMN),1,2);
+            throw new AssertionError("fixture interruption swallowed");
+        }catch(IllegalStateException correct){
+            eq(correct.getMessage(),"fixture interrupted the live movement callback");
+        }
+        eq(owner.residentBodyLent(id),false);
+        eq(owner.entityState(id).orElseThrow().uuid(),CHICKEN);
+        eq(owner.mobViews().getFirst().uuid(),CHICKEN);
+        eq(owner.mobTarget(id).orElseThrow().uuid(),CHICKEN);
+        eq(owner.pluginEntityNbt(id,CHICKEN).children().get("Health"),new FloatTag(1F));
+        // No re-admission or regenerated ID was allowed during exceptional
+        // return; the real existing owner still has its same resident.
+        eq(count.get(),1);
+    }
     public static void main(String[] args)throws Exception{
         var root=Files.createTempDirectory("late-resident-death");
         int stone=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:stone"));
@@ -120,7 +152,8 @@ public final class ResidentLateDeathGrowthTest {
             }
             chicken(Files.createDirectory(root.resolve("dead-chicken")),level,true);
             chicken(Files.createDirectory(root.resolve("living-chicken")),level,false);
-            System.out.println("late death: actual lethal calf landing keeps age and forced particle; mid-movement owner Wither kills chicken before egg; living controls and Anvil reopen");
+            interruptedBody(Files.createDirectory(root.resolve("interrupted")),level);
+            System.out.println("late death: actual lethal calf landing keeps age and forced particle; mid-movement owner Wither kills chicken before egg; living controls and Anvil reopen; actual loan callback lookup and exceptional return");
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
     }
 }
