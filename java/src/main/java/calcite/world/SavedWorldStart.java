@@ -5669,6 +5669,7 @@ public final class SavedWorldStart implements AutoCloseable {
         private StockGameRules.Snapshot publishedRules;
         private boolean levelRetryEnabled;
         private WorldTimeFiles.PendingLevel pendingLevel;
+        private RescueJournalRotation.OrdinaryDebt pendingLevelDebt;
         private RescueJournalRotation.MetadataBase pendingLevelBase;
         private LevelSnapshot pendingLevelSnapshot;
         private long levelRetryAt;
@@ -5714,13 +5715,12 @@ public final class SavedWorldStart implements AutoCloseable {
             if(snapshot.borders!=null)publishedBorders=snapshot.borders;
             if(snapshot.difficulty!=null)persistedDifficulty=snapshot.difficulty;
             if(pendingLevel!=null)System.getLogger(SavedWorldStart.class.getName()).log(System.Logger.Level.INFO,"Ordinary level.dat save resumed");
-            pendingLevel=null;pendingLevelBase=null;pendingLevelSnapshot=null;levelRetryDelay=0;
+            pendingLevel=null;pendingLevelDebt=null;pendingLevelBase=null;pendingLevelSnapshot=null;levelRetryDelay=0;
         }
         private void deferLevel(WorldTimeFiles.PendingLevel receipt,LevelSnapshot snapshot,long now,boolean attempted,
                 RescueJournalRotation.MetadataBase base)throws IOException{
             if(rescue==null||pendingLevel!=null&&pendingLevelBase!=base)throw new IOException("pending level journal owner changed");
-            if(base!=null&&pendingLevel==null)rescue.holdPendingLevel(base,receipt.intended());
-            else if(!rescue.verifyPendingLevel(base,receipt.intended()))throw new IOException("pending level has no exact durable journal");
+            pendingLevelDebt=rescue.retainLevelDebt(pendingLevelDebt,base,receipt.intended());
             if(attempted){
                 if(pendingLevel==null){
                     levelRetryDelay=0;
@@ -5740,11 +5740,12 @@ public final class SavedWorldStart implements AutoCloseable {
                 if(!force&&now-levelRetryAt<0)return;
                 try{
                     pendingLevel.verify();
-                    if(!rescue.verifyPendingLevel(pendingLevelBase,pendingLevel.intended()))throw new IOException("pending level journal changed");
+                    if(!rescue.verifyLevelDebt(pendingLevelDebt,pendingLevelBase,pendingLevel.intended()))throw new IOException("pending level journal changed");
                     var result=WorldTimeFiles.retryPendingLevel(pendingLevel,sources,levelRetryWitness==null?ignored->{}:levelRetryWitness);
                     if(result.pending()!=null)deferLevel(result.pending(),pendingLevelSnapshot,now,true,pendingLevelBase);
                     else{
                         if(pendingLevelBase!=null)rescue.endMetadataBase(pendingLevelBase);
+                        rescue.acceptOrdinaryDebt(RescueJournalRotation.OrdinaryFile.LEVEL,pendingLevelDebt,result.saved().global().level());
                         sources=result.saved();acceptLevelSnapshot(pendingLevelSnapshot);
                     }
                 }catch(IOException|RuntimeException failure){throw fenceLevelRetry(failure);}
@@ -5820,7 +5821,7 @@ public final class SavedWorldStart implements AutoCloseable {
             if(used||inFlight!=null||!stagedStockRegions.isEmpty()||!awaitingStockRegionResults.isEmpty())throw new IOException("stock clock save already used or awaiting publication");
             if(pendingLevel!=null){
                 if(drained)throw new IOException("pending ordinary level must retry on the metadata lane before final drain");
-                try{pendingLevel.verify();if(!ordinaryLevelRetryScope()||!rescue.verifyPendingLevel(pendingLevelBase,pendingLevel.intended()))throw new IOException("pending level source changed");}
+                try{pendingLevel.verify();if(!ordinaryLevelRetryScope()||!rescue.verifyLevelDebt(pendingLevelDebt,pendingLevelBase,pendingLevel.intended()))throw new IOException("pending level source changed");}
                 catch(IOException failure){throw fenceLevelRetry(failure);}
             }
             var ownedClocks=new HashSet<>(start.clocks().overrides().keySet());ownedClocks.addAll(authorizedClocks);
@@ -5922,6 +5923,7 @@ public final class SavedWorldStart implements AutoCloseable {
                                 rescue.pendingClockRuleImages(predecessor.intended(),plan.journalImages(),savedTick);
                                 namedClockRules[0]=true;
                             }else rescue.pendingLevelImage(base[0],predecessor.intended(),plan.levelImage(),savedTick);
+                            pendingLevelDebt=rescue.retainLevelDebt(pendingLevelDebt,base[0],plan.levelImage());
                         }
                     }
                 });
@@ -5993,7 +5995,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         try(plan){
                             active();requireKnownSave();
                             if(predecessor!=null&&(pendingLevel!=predecessor||pendingLevelBase!=base||rescue==null||
-                                    (plan.pendingClockRulesEligible()?base!=null:!rescue.verifyPendingLevel(base,plan.levelImage()))))
+                                    (plan.pendingClockRulesEligible()?base!=null:!rescue.verifyLevelDebt(pendingLevelDebt,base,plan.levelImage()))))
                                 throw new IOException("newest pending level journal/owner changed");
                             if(plan.pendingClockRulesEligible()&&mayDeferLevel&&base==null&&(rescue==null||!rescue.verifyPendingClockRuleImages(plan.journalImages())))
                                 throw new IOException("named clock/rule metadata journal changed");
@@ -6020,7 +6022,11 @@ public final class SavedWorldStart implements AutoCloseable {
                         if(deferred!=null){
                             deferLevel(deferred,snapshot,attempted?System.nanoTime():now,attempted,base);
                             if(plan.pendingClockRulesEligible())acceptClockRuleSnapshot(snapshot);
-                        }else acceptLevelSnapshot(snapshot);
+                        }else{
+                            if(pendingLevelDebt!=null)rescue.acceptOrdinaryDebt(RescueJournalRotation.OrdinaryFile.LEVEL,
+                                    pendingLevelDebt,sources.global().level());
+                            acceptLevelSnapshot(snapshot);
+                        }
                     }catch(IOException|RuntimeException failure){
                         if(!journaled&&publication.part==null)throw failure;
                         throw fence(failure);
@@ -6069,6 +6075,9 @@ public final class SavedWorldStart implements AutoCloseable {
 
     private void requireNoStockSavedDataCheckpoint()throws IOException{
         if(stockSavedDataCheckpoint!=null)throw new IOException("stock saved data checkpoint still awaits owner acceptance");
+    }
+    synchronized List<RescueJournalRotation.OwedFamily> ordinaryOwedFamilies(){
+        return rescue==null?List.of():rescue.ordinaryOwedFamilies();
     }
     private IOException ordinarySavedDataPending(){
         if(stockClockSave!=null&&stockClockSave.pendingLevel!=null)return stockClockSave.pendingLevel.refusal();
@@ -6215,8 +6224,6 @@ public final class SavedWorldStart implements AutoCloseable {
                     publication.part=row.kind()==WorldTimeFiles.RetrySavedKind.STOPWATCHES?
                             SaveWriteUncertain.Part.STOPWATCHES:SaveWriteUncertain.Part.WORLD_TIME;
                     var result=row.publish().accept(f.candidate());var captured=row.captured();
-                    if(result.pending()!=null&&!journal.verifyPendingSavedData(row.kind(),result.pending().intended()))
-                        throw new IOException("ordinary ready pending saved-data receipt cannot cross held base");
                     // Same existing per-file accepted or known transient
                     // deferred receipt, including unchanged backoff clock and
                     // newer unhanded live dirty state. Independent rows continue.
@@ -6263,6 +6270,7 @@ public final class SavedWorldStart implements AutoCloseable {
         private final WorldTimeFiles.RetrySavedKind kind;
         private final SaveWriteUncertain.Part part;
         private WorldTimeFiles.PendingRandomSequence pending;
+        private RescueJournalRotation.OrdinaryDebt debt;
         private CompoundTag latest;
         private long retryAt,latestEpoch;
         private long dirtyEpoch(){return kind==WorldTimeFiles.RetrySavedKind.SCHEDULE?
@@ -6281,7 +6289,8 @@ public final class SavedWorldStart implements AutoCloseable {
         private WorldTimeFiles.RandomSequenceLease lease(StockWorldRescue journal){
             return ()->{checkOwner();if(rescue!=journal)throw new IOException("ordinary saved-data rescue lease changed");};
         }
-        private void setPending(WorldTimeFiles.PendingRandomSequence next,CompoundTag captured,long now,long epoch){
+        private void setPending(WorldTimeFiles.PendingRandomSequence next,CompoundTag captured,long now,long epoch)throws IOException{
+            debt=rescue.retainSavedDebt(kind,debt,next.intended());
             if(pending==null){
                 delay=0;
                 System.getLogger(SavedWorldStart.class.getName()).log(System.Logger.Level.WARNING,"Could not write "+kind.key()+"; keeping exact durable save for retry: "+next.refusal());
@@ -6296,15 +6305,16 @@ public final class SavedWorldStart implements AutoCloseable {
             checkOwner();
             try{
                 var journal=rescue;var lease=lease(journal);lease.verify();
-                if(!journal.verifyPendingSavedData(kind,pending.intended()))return image;
+                if(!journal.verifySavedDebt(kind,debt,pending.intended()))return image;
                 var captured=latest;long epoch=latestEpoch;
                 var result=WorldTimeFiles.retryPendingRandomSequence(pending,captured,
-                        (stage,raw)->{lease.verify();journal.ordinaryRetriableSavedData(kind,stage,raw);},lease,witness);
+                        (stage,raw)->{lease.verify();journal.ordinaryRetriableSavedData(kind,stage,raw);
+                            debt=journal.retainSavedDebt(kind,debt,raw);},lease,witness);
                 if(result.pending()!=null){
-                    if(!journal.verifyPendingSavedData(kind,result.pending().intended()))throw new IOException("pending saved-data receipt cannot cross held base");
                     setPending(result.pending(),captured,now,epoch);return image;
                 }
-                pending=null;latest=null;delay=0;
+                journal.acceptOrdinaryDebt(RescueJournalRotation.OrdinaryFile.ancillary(kind),debt,result.saved());
+                pending=null;debt=null;latest=null;delay=0;
                 if(epoch==dirtyEpoch()&&captured.equals(live.get()))accepted.run();
                 System.getLogger(SavedWorldStart.class.getName()).log(System.Logger.Level.INFO,"Ordinary saved-data save resumed: "+kind.key());
                 return result.saved();
@@ -6318,10 +6328,11 @@ public final class SavedWorldStart implements AutoCloseable {
             if(pending.captured(latest))return;
             try{
                 var journal=rescue;var lease=lease(journal);lease.verify();
-                if(!journal.verifyPendingSavedData(kind,pending.intended()))return;
+                if(!journal.verifySavedDebt(kind,debt,pending.intended()))return;
                 var refreshed=WorldTimeFiles.refreshPendingSavedData(pending,latest,
-                        (stage,raw)->{lease.verify();journal.ordinaryRetriableSavedData(kind,stage,raw);},lease);
-                if(!journal.verifyPendingSavedData(kind,refreshed.intended()))
+                        (stage,raw)->{lease.verify();journal.ordinaryRetriableSavedData(kind,stage,raw);
+                            debt=journal.retainSavedDebt(kind,debt,raw);},lease);
+                if(!journal.verifySavedDebt(kind,debt,refreshed.intended()))
                     throw new IOException("newer exact pending saved-data journal receipt missing");
                 pending=refreshed;
             }catch(IOException|RuntimeException failure){throw fence(failure);}
@@ -6348,7 +6359,6 @@ public final class SavedWorldStart implements AutoCloseable {
                         (stage,raw)->{lease.verify();journal.ordinaryRetriableSavedData(kind,stage,raw);publication.part=part;},
                         lease,witness,defer);
                 if(result.pending()!=null){
-                    if(!journal.verifyPendingSavedData(kind,result.pending().intended()))throw new IOException("initial pending saved-data receipt cannot cross held base");
                     setPending(result.pending(),captured,now,epoch);return image;
                 }
                 if(epoch==dirtyEpoch()&&captured.equals(live.get()))accepted.run();
@@ -6461,6 +6471,7 @@ public final class SavedWorldStart implements AutoCloseable {
         private final SavedRandomSequences values;
         private boolean accessed;
         private WorldTimeFiles.PendingRandomSequence pending;
+        private RescueJournalRotation.OrdinaryDebt debt;
         // Native Owed.files contains the newest handed complete save, not
         // whatever the live random streams happen to contain at retry time.
         private CompoundTag pendingLatest;
@@ -6525,7 +6536,8 @@ public final class SavedWorldStart implements AutoCloseable {
         private WorldTimeFiles.RandomSequenceLease retryLease(StockWorldRescue journal){
             return ()->{active();requireKnownSave();if(lock.isShared()||rescue!=journal)throw new IOException("random sequences rescue lease changed");};
         }
-        private void setPending(WorldTimeFiles.PendingRandomSequence next,CompoundTag captured,long nowNanos,long epoch){
+        private void setPending(WorldTimeFiles.PendingRandomSequence next,CompoundTag captured,long nowNanos,long epoch)throws IOException{
+            debt=rescue.retainSavedDebt(WorldTimeFiles.RetrySavedKind.RANDOM_SEQUENCES,debt,next.intended());
             if(pending==null){
                 retryDelay=0;
                 System.getLogger(SavedWorldStart.class.getName()).log(System.Logger.Level.WARNING,"Could not write ordinary random sequences; keeping exact durable save for retry: "+next.refusal());
@@ -6539,10 +6551,11 @@ public final class SavedWorldStart implements AutoCloseable {
             if(ordinaryRandomSequenceOwner!=this||rescue==null)throw new IOException("ordinary random sequence pending owner lost");
             try{
                 var journal=rescue;var lease=retryLease(journal);lease.verify();
-                if(!journal.verifyPendingRandomSequence(pending.intended()))return; // held unnamed base: retain the handed cut
+                if(!journal.verifySavedDebt(WorldTimeFiles.RetrySavedKind.RANDOM_SEQUENCES,debt,pending.intended()))return; // held unnamed base: retain the handed cut
                 var refreshed=WorldTimeFiles.refreshPendingStockRandomSequence(pending,pendingLatest,
-                        (stage,raw)->{lease.verify();journal.randomSequenceFile(stage,raw);},lease);
-                if(!journal.verifyPendingRandomSequence(refreshed.intended()))
+                        (stage,raw)->{lease.verify();journal.randomSequenceFile(stage,raw);
+                            debt=journal.retainSavedDebt(WorldTimeFiles.RetrySavedKind.RANDOM_SEQUENCES,debt,raw);},lease);
+                if(!journal.verifySavedDebt(WorldTimeFiles.RetrySavedKind.RANDOM_SEQUENCES,debt,refreshed.intended()))
                     throw new IOException("newest exact RNG journal receipt missing");
                 pending=refreshed;
             }catch(IOException|RuntimeException failure){
@@ -6553,15 +6566,16 @@ public final class SavedWorldStart implements AutoCloseable {
             if(ordinaryRandomSequenceOwner!=this||pending==null||pendingLatest==null||rescue==null)throw new IOException("ordinary random sequence pending owner lost");
             try{
                 var journal=rescue;var lease=retryLease(journal);lease.verify();
-                if(!journal.verifyPendingRandomSequence(pending.intended()))return; // held base, no actual retry yet
+                if(!journal.verifySavedDebt(WorldTimeFiles.RetrySavedKind.RANDOM_SEQUENCES,debt,pending.intended()))return; // held base, no actual retry yet
                 var captured=pendingLatest;long epoch=pendingEpoch;
                 var result=WorldTimeFiles.retryPendingRandomSequence(pending,captured,
-                        (stage,raw)->{lease.verify();journal.randomSequenceFile(stage,raw);},lease,reissueWitness);
+                        (stage,raw)->{lease.verify();journal.randomSequenceFile(stage,raw);
+                            debt=journal.retainSavedDebt(WorldTimeFiles.RetrySavedKind.RANDOM_SEQUENCES,debt,raw);},lease,reissueWitness);
                 if(result.pending()!=null){
-                    if(!journal.verifyPendingRandomSequence(result.pending().intended()))throw new IOException("pending RNG retry receipt cannot cross held base");
                     setPending(result.pending(),captured,nowNanos,epoch);return;
                 }
-                image=result.saved();pending=null;pendingLatest=null;retryDelay=0;
+                journal.acceptOrdinaryDebt(RescueJournalRotation.OrdinaryFile.RANDOM_SEQUENCES,debt,result.saved());
+                image=result.saved();pending=null;debt=null;pendingLatest=null;retryDelay=0;
                 if(epoch==values.dirtyEpoch()&&captured.equals(values.packed()))values.checkpointed();
                 System.getLogger(SavedWorldStart.class.getName()).log(System.Logger.Level.INFO,"Ordinary random sequences save resumed");
             }catch(IOException|RuntimeException failure){
@@ -6585,7 +6599,6 @@ public final class SavedWorldStart implements AutoCloseable {
                                 (stage,raw)->{lease.verify();journal.randomSequenceFile(stage,raw);publication.part=SaveWriteUncertain.Part.WORLD_TIME;},
                                 lease,reissueWitness,defer);
                         if(result.pending()!=null){
-                            if(!journal.verifyPendingRandomSequence(result.pending().intended()))throw new IOException("initial pending RNG receipt cannot cross held base");
                             setPending(result.pending(),captured,nowNanos,epoch);return;
                         }
                         image=result.saved();

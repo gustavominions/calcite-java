@@ -186,17 +186,24 @@ final class StockWorldRescue implements AutoCloseable {
         if(!rotation.append(tick,entries))throw new IOException("ordinary ready saved-data durable journal receipt missing");
     }
 
-    synchronized boolean verifyPendingRandomSequence(byte[] exact)throws IOException{
-        return rotation.verifyPendingRandomSequence(exact);
-    }
-    synchronized boolean verifyPendingSavedData(WorldTimeFiles.RetrySavedKind kind,byte[] exact)throws IOException{
-        return rotation.verifyPendingSavedData(kind,exact);
-    }
-    synchronized boolean verifyPendingLevel(RescueJournalRotation.MetadataBase base,byte[] exact)throws IOException{
-        return rotation.verifyPendingLevel(base,exact);
-    }
-    synchronized void holdPendingLevel(RescueJournalRotation.MetadataBase base,byte[] exact)throws IOException{
-        rotation.holdPendingLevel(base,exact);
+    synchronized List<RescueJournalRotation.OwedFamily> ordinaryOwedFamilies(){return rotation.owedFamilies();}
+    synchronized RescueJournalRotation.OrdinaryDebt retainLevelDebt(RescueJournalRotation.OrdinaryDebt prior,
+            RescueJournalRotation.MetadataBase base,byte[] exact)throws IOException{return rotation.retainLevelDebt(prior,base,exact);}
+    synchronized boolean verifyLevelDebt(RescueJournalRotation.OrdinaryDebt debt,RescueJournalRotation.MetadataBase base,
+            byte[] exact)throws IOException{return rotation.verifyLevelDebt(debt,base,exact);}
+    synchronized RescueJournalRotation.OrdinaryDebt retainSavedDebt(WorldTimeFiles.RetrySavedKind kind,
+            RescueJournalRotation.OrdinaryDebt prior,byte[] exact)throws IOException{return rotation.retainSavedDebt(kind,prior,exact);}
+    synchronized boolean verifySavedDebt(WorldTimeFiles.RetrySavedKind kind,RescueJournalRotation.OrdinaryDebt debt,
+            byte[] exact)throws IOException{return rotation.verifySavedDebt(kind,debt,exact);}
+    synchronized void acceptOrdinaryDebt(RescueJournalRotation.OrdinaryFile family,RescueJournalRotation.OrdinaryDebt debt,
+            WorldTimeFiles.Image accepted)throws IOException{
+        var target=world.resolve(family.key);
+        if(!accepted.path().equals(target)||accepted.bytes()==null)
+            throw new IOException("ordinary debt accepted a different physical target");
+        var physical=WorldTimeFiles.Image.capture(target);
+        if(!java.util.Arrays.equals(physical.bytes(),accepted.bytes()))
+            throw new IOException("ordinary debt physical receipt changed");
+        rotation.acceptDebt(family,debt,physical.bytes());
     }
     /** Append only the proved previous receipt's newest typed replacement;
      * an existing exact held base stays unnamed until physical acceptance. */
@@ -661,6 +668,7 @@ final class StockWorldRescue implements AutoCloseable {
     }
 
     synchronized boolean finishFullSave(FileLock lease)throws IOException {
+        if(rotation.hasOwedFiles())return false;
         // Replay owns the general large-journal path. Never allocate the heap needed by such a journal on stop.
         long budget=Math.min(32L<<20,Runtime.getRuntime().maxMemory()/32);
         var snapshot=rotation.checkpointImage(budget);

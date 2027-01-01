@@ -59,6 +59,78 @@ final class RescueJournalRotation implements AutoCloseable {
         }
         boolean canKeepLevel(){return priorHash!=null;}
     }
+    /** Actual deferred ordinary files only. Re-naming two retained extents
+     * does not acknowledge these debts; only their exact physical owner can. */
+    enum OrdinaryFile {
+        LEVEL("level.dat"), SCHEDULE("data/minecraft/scheduled_events.dat"),
+        RANDOM_SEQUENCES("data/minecraft/random_sequences.dat"), STOPWATCHES("data/minecraft/stopwatches.dat");
+        final String key;
+        OrdinaryFile(String key){this.key=key;}
+        static OrdinaryFile ancillary(WorldTimeFiles.RetrySavedKind kind){
+            return switch(kind){case SCHEDULE->SCHEDULE;case RANDOM_SEQUENCES->RANDOM_SEQUENCES;case STOPWATCHES->STOPWATCHES;};
+        }
+    }
+    static final class OrdinaryDebt {
+        private final RescueJournalRotation owner;
+        private final OrdinaryFile family;
+        private final long firstGeneration,generation;
+        private final byte[] intended;
+        private OrdinaryDebt(RescueJournalRotation owner,OrdinaryFile family,long firstGeneration,long generation,byte[] intended){
+            this.owner=owner;this.family=family;this.firstGeneration=firstGeneration;this.generation=generation;this.intended=intended.clone();
+        }
+    }
+    record OwedFamily(OrdinaryFile family,long firstGeneration,long generation){}
+    private final Map<OrdinaryFile,OrdinaryDebt> owed=new java.util.EnumMap<>(OrdinaryFile.class);
+    synchronized List<OwedFamily> owedFamilies(){
+        return owed.values().stream().map(d->new OwedFamily(d.family,d.firstGeneration,d.generation)).toList();
+    }
+    synchronized boolean hasOwedFiles(){return !owed.isEmpty();}
+    private void requireDebt(OrdinaryFile family,OrdinaryDebt prior)throws IOException{
+        requireActive();
+        if(owed.get(family)!=prior||prior!=null&&(prior.owner!=this||prior.family!=family))
+            throw new IOException("foreign or superseded ordinary file custody: "+family.key);
+    }
+    private void requireDebtBytes(OrdinaryFile family,OrdinaryDebt debt,byte[] intended)throws IOException{
+        requireDebt(family,debt);
+        var meta=metadata.get(family.key);
+        if(debt==null||meta==null||meta.generation!=debt.generation||!java.util.Arrays.equals(debt.intended,intended))
+            throw new IOException("ordinary file custody generation or bytes changed: "+family.key);
+    }
+    // Called only after the existing exact durable-source check; the record
+    // generation is the one actually written, not the current journal tick.
+    private OrdinaryDebt adoptDebt(OrdinaryFile family,OrdinaryDebt prior,byte[] intended)throws IOException{
+        var meta=metadata.get(family.key);
+        if(meta==null||prior!=null&&Long.compareUnsigned(meta.generation,prior.generation)<0)
+            throw new IOException("ordinary file custody generation changed: "+family.key);
+        if(prior!=null&&prior.generation==meta.generation&&java.util.Arrays.equals(prior.intended,intended))return prior;
+        var debt=new OrdinaryDebt(this,family,prior==null?meta.generation:prior.firstGeneration,meta.generation,intended);
+        owed.put(family,debt);return debt;
+    }
+    synchronized OrdinaryDebt retainLevelDebt(OrdinaryDebt prior,MetadataBase base,byte[] intended)throws IOException{
+        requireDebt(OrdinaryFile.LEVEL,prior);
+        if(base!=null&&prior==null)holdPendingLevel(base,intended);
+        else if(!verifyPendingLevel(base,intended))throw new IOException("pending level has no exact durable journal");
+        return adoptDebt(OrdinaryFile.LEVEL,prior,intended);
+    }
+    synchronized OrdinaryDebt retainSavedDebt(WorldTimeFiles.RetrySavedKind kind,OrdinaryDebt prior,byte[] intended)throws IOException{
+        var family=OrdinaryFile.ancillary(kind);requireDebt(family,prior);
+        if(!verifyPendingSavedData(kind,intended))throw new IOException("pending saved-data receipt cannot cross held base");
+        return adoptDebt(family,prior,intended);
+    }
+    synchronized boolean verifyLevelDebt(OrdinaryDebt debt,MetadataBase base,byte[] intended)throws IOException{
+        requireDebtBytes(OrdinaryFile.LEVEL,debt,intended);return verifyPendingLevel(base,intended);
+    }
+    synchronized boolean verifySavedDebt(WorldTimeFiles.RetrySavedKind kind,OrdinaryDebt debt,byte[] intended)throws IOException{
+        requireDebtBytes(OrdinaryFile.ancillary(kind),debt,intended);return verifyPendingSavedData(kind,intended);
+    }
+    /** Witness is the physically accepted image from the existing file
+     * writer. A still held base cannot become an all-files release. */
+    synchronized void acceptDebt(OrdinaryFile family,OrdinaryDebt debt,byte[] physical)throws IOException{
+        requireDebtBytes(family,debt,physical);
+        if(!verifyPendingOrdinaryRecord(family.key,physical))
+            throw new IOException("ordinary file custody durable generation changed: "+family.key);
+        owed.remove(family);
+    }
     private Source activeSource(){return new Source(path,size,activeFileKey,activeHeader);}
 
     private RescueJournalRotation(Path directory, String prefix, long maxBytes, HeaderSource headers,int rewritePiece) {
@@ -265,14 +337,14 @@ final class RescueJournalRotation implements AutoCloseable {
         requireHeldSet(exact);
     }
 
-    synchronized void holdPendingLevel(MetadataBase exact,byte[] intended)throws IOException{
+    private void holdPendingLevel(MetadataBase exact,byte[] intended)throws IOException{
         if(exact==null||writingBase!=exact||exact.pendingLevel)
             throw new IOException("stale held pending level receipt");
         verifyHeldLevel(exact,intended);
         exact.pendingLevel=true;
     }
 
-    synchronized boolean verifyPendingLevel(MetadataBase exact,byte[] intended)throws IOException{
+    private boolean verifyPendingLevel(MetadataBase exact,byte[] intended)throws IOException{
         if(exact==null)return verifyPendingLevel(intended);
         if(writingBase!=exact||!exact.pendingLevel)throw new IOException("held pending level owner changed");
         verifyHeldLevel(exact,intended);return true;
@@ -386,10 +458,7 @@ final class RescueJournalRotation implements AutoCloseable {
     /** The one pending ordinary RNG file must still have its exact latest
      * durable bytes in the owned journal. A held metadata base defers this
      * read until its normal exact union publication. */
-    synchronized boolean verifyPendingRandomSequence(byte[] exact)throws IOException{
-        return verifyPendingSavedData(WorldTimeFiles.RetrySavedKind.RANDOM_SEQUENCES,exact);
-    }
-    synchronized boolean verifyPendingSavedData(WorldTimeFiles.RetrySavedKind kind,byte[] exact)throws IOException{
+    private boolean verifyPendingSavedData(WorldTimeFiles.RetrySavedKind kind,byte[] exact)throws IOException{
         return verifyPendingOrdinaryRecord(kind.key(),exact);
     }
     synchronized boolean verifyPendingLevel(byte[] exact)throws IOException{
@@ -459,7 +528,7 @@ final class RescueJournalRotation implements AutoCloseable {
     /** Only the active, completely synced journal is eligible for a clean-stop checkpoint. */
     synchronized Map<String,byte[]> checkpointImage(long budget)throws IOException {
         requireActive();
-        if(writingBase!=null||metadata.isEmpty()||size>budget)return Map.of();
+        if(writingBase!=null||hasOwedFiles()||metadata.isEmpty()||size>budget)return Map.of();
         var image=readCheckpointImage();
         verifyCheckpointImage(image);
         return Map.of(path.getFileName().toString(),image);
@@ -475,7 +544,7 @@ final class RescueJournalRotation implements AutoCloseable {
     synchronized boolean checkpointStreamed(Path world,java.nio.channels.FileLock lease,String level,
                                             long budget,long generation)throws IOException{
         requireActive();
-        if(writingBase!=null||metadata.isEmpty()||size<=budget||budget<64*1024||!prefix.equals("journal"))return false;
+        if(writingBase!=null||hasOwedFiles()||metadata.isEmpty()||size<=budget||budget<64*1024||!prefix.equals("journal"))return false;
         checkCheckpointFile();
         var expected=new LinkedHashMap<String,RescueJournalRetained.Expected>();
         metadata.forEach((key,meta)->expected.put(key,expectation(meta)));
@@ -569,7 +638,7 @@ final class RescueJournalRotation implements AutoCloseable {
     /** After syncing the matched targets, retire only the same journal which was checked. */
     synchronized void pruneCheckpoint(Map<String,byte[]> snapshot,long generation)throws IOException {
         requireActive();
-        if(writingBase!=null)throw new IOException("metadata journal base still held");
+        if(writingBase!=null||hasOwedFiles())throw new IOException("metadata journal base or ordinary file debt still held");
         var image=snapshot.get(path.getFileName().toString());
         if(snapshot.size()!=1||image==null||!java.util.Arrays.equals(image,readCheckpointImage()))
             throw new IOException("journal changed during the full-save barrier");
@@ -579,14 +648,14 @@ final class RescueJournalRotation implements AutoCloseable {
     /** Full save reached disk. Preserve spatial records until their workers have flushed. */
     synchronized void base() throws IOException {
         requireActive();
-        if(writingBase!=null)throw new IOException("metadata journal base still held");
+        if(writingBase!=null||hasOwedFiles())throw new IOException("metadata journal base or ordinary file debt still held");
         rotate(true, true, 0);
     }
 
     /** Workers flushed records older than this full-save generation. */
     synchronized void prune(long generation) throws IOException {
         requireActive();
-        if(writingBase!=null)throw new IOException("metadata journal base still held");
+        if(writingBase!=null||hasOwedFiles())throw new IOException("metadata journal base or ordinary file debt still held");
         if (oldest != null && Long.compareUnsigned(oldest, generation) < 0)
             rotate(true, true, generation);
     }

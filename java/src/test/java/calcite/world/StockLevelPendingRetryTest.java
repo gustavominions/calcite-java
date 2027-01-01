@@ -274,6 +274,106 @@ public final class StockLevelPendingRetryTest {
         }
         System.out.println("actual >8 MiB pending level "+ending+": exact prior and unnamed latest level/independent files; "+(ending.equals("accepted")?"named ordered union and exact physical pair/cold":"retained before any successful retry and exact cold"));
     }
+    private static void allOwed(Fixture f,Path witness)throws Exception{
+        var scheduleKey=RescueJournalRotation.OrdinaryFile.SCHEDULE;
+        var randomKey=RescueJournalRotation.OrdinaryFile.RANDOM_SEQUENCES;
+        var watchKey=RescueJournalRotation.OrdinaryFile.STOPWATCHES;
+        var levelKey=RescueJournalRotation.OrdinaryFile.LEVEL;
+        try(var save=SavedWorldStart.open(f.world)){
+            var schedule=save.prepareStockFunctionSchedule();
+            schedule.events().schedule("fixture:initial",10000,new SavedScheduledFunctions.Callback(SavedScheduledFunctions.Kind.FUNCTION,"fixture:initial"));
+            schedule.checkpoint();
+            var random=save.prepareStockRandomSequences();random.values().draw("minecraft:quest",1000);random.checkpoint();
+            var watches=save.prepareStockStopwatches();watches.handedMillis(1000);check(watches.create("fixture:initial"),"initial watch");
+            watches.handedMillis(1050);watches.checkpoint();
+        }
+        var keys=List.of(scheduleKey,randomKey,watchKey);
+        var prior=new LinkedHashMap<RescueJournalRotation.OrdinaryFile,byte[]>();
+        for(var k:keys)prior.put(k,Files.readAllBytes(f.world.resolve(k.key)));
+        var first=f.logs.resolve("journal-1.bin");var unnamed=f.logs.resolve("journal-3.bin");var named=f.logs.resolve("journal-5.bin");
+        var permitted=new HashSet<RescueJournalRotation.OrdinaryFile>();
+        var attempts=new EnumMap<RescueJournalRotation.OrdinaryFile,Integer>(RescueJournalRotation.OrdinaryFile.class);
+        var saved=new EnumMap<RescueJournalRotation.OrdinaryFile,byte[]>(RescueJournalRotation.OrdinaryFile.class);
+        try(var save=SavedWorldStart.openWithRescueJournal(f.world,f.logs,"world",24L<<20)){
+            var clock=save.prepareStockClockSave();var clocks=clock.start().clocks();
+            var schedule=save.prepareStockFunctionSchedule();var random=save.prepareStockRandomSequences();var watches=save.prepareStockStopwatches();
+            check(random.enableOrdinaryPeriodicRetry(),"ordinary RNG owner");save.enableOrdinaryAncillaryRetry(schedule,watches);check(clock.enableOrdinaryLevelRetry(),"level retry owner");
+            clock.checkpoint(clock.start().metadata().time(),clocks,1002,Difficulty.NORMAL);
+            for(var key:keys){
+                WorldTimeFiles.RandomSequenceReissueWitness fail=(attempt,tmp,target,raw)->{
+                    attempts.merge(key,1,Integer::sum);saved.put(key,raw);
+                    if(!permitted.contains(key))throw new IOException("Resource temporarily unavailable");
+                };
+                switch(key){case SCHEDULE->schedule.observeReissue(fail);case RANDOM_SEQUENCES->random.observeReissue(fail);case STOPWATCHES->watches.observeReissue(fail);default->throw new AssertionError();}
+            }
+            clock.observeLevelRetry(path->{if(path.getFileName().toString().equals("level.dat_old")){
+                attempts.merge(levelKey,1,Integer::sum);
+                if(!permitted.contains(levelKey))throw new IOException("Resource temporarily unavailable");
+            }});
+            schedule.events().schedule("fixture:first",10001,new SavedScheduledFunctions.Callback(SavedScheduledFunctions.Kind.FUNCTION,"fixture:first"));
+            random.values().draw("minecraft:quest",1000);watches.handedMillis(1100);check(watches.create("fixture:first"),"first watch");
+            schedule.checkpointPeriodic(0);random.checkpointPeriodic(0);watches.checkpointPeriodic(0);
+            check(save.ordinaryOwedFamilies().equals(keys.stream().map(k->new RescueJournalRotation.OwedFamily(k,0,0)).toList()),"initial typed family debts");
+            var initial=new EnumMap<>(saved);
+            if(witness!=null){
+                Files.createDirectories(witness);Files.copy(f.world.resolve("level.dat"),witness.resolve("level.dat"));
+                for(var key:keys)Files.write(witness.resolve("first-"+Path.of(key.key).getFileName()),initial.get(key));
+            }
+            var storage=save.stockCommandStorage(f.world);
+            for(int j=0;j<16&&Files.size(first)<=(8L<<20);j++){
+                byte[] noise=new byte[900_000];new Random(j).nextBytes(noise);
+                storage.write("alpha","state",new CompoundTag(Map.of("payload",new ByteArrayTag(noise))));
+            }
+            check(Files.size(first)>(8L<<20),"held generation threshold");
+            save.rescueTick(100);clock.checkpoint(120,clocks,10_000,Difficulty.HARD);
+            check(clock.hasPendingLevel()&&physical(unnamed).header().levelHash().isEmpty()&&save.ordinaryOwedFamilies().size()==4,"four owed families while base held");
+            var initialOwed=save.ordinaryOwedFamilies();var earlier=Files.readAllBytes(first);
+            var debtField=clock.getClass().getDeclaredField("pendingLevelDebt");debtField.setAccessible(true);
+            var oldDebt=(RescueJournalRotation.OrdinaryDebt)debtField.get(clock);var oldLevel=latest(f);
+            var journalField=SavedWorldStart.class.getDeclaredField("rescue");journalField.setAccessible(true);
+            var journal=(StockWorldRescue)journalField.get(save);
+            var beforeMoves=new EnumMap<>(attempts);
+            schedule.events().schedule("fixture:newest",10002,new SavedScheduledFunctions.Callback(SavedScheduledFunctions.Kind.FUNCTION,"fixture:newest"));
+            random.values().draw("minecraft:quest",1000);watches.handedMillis(1150);check(watches.create("fixture:newest"),"younger watch");
+            long due=1_000_000_000L;schedule.checkpointPeriodic(due);random.checkpointPeriodic(due);watches.checkpointPeriodic(due);
+            check(save.ordinaryOwedFamilies().equals(initialOwed)&&attempts.equals(beforeMoves)&&Arrays.equals(earlier,Files.readAllBytes(first)),"held ancillary debt crossed barrier");
+            save.rescueTick(102);clock.checkpoint(122,clocks,10_002,Difficulty.EASY);
+            check(save.ordinaryOwedFamilies().getFirst().equals(new RescueJournalRotation.OwedFamily(levelKey,0,1)),"level supersession not generation-bound");
+            var newerDebt=(RescueJournalRotation.OrdinaryDebt)debtField.get(clock);
+            check(newerDebt!=oldDebt,"new generation reused its predecessor token");
+            try{journal.verifyLevelDebt(oldDebt,null,oldLevel);throw new AssertionError("superseded owner accepted");}
+            catch(IOException expected){check(expected.getMessage().contains("custody"),"wrong superseded proof");}
+            try{journal.verifySavedDebt(WorldTimeFiles.RetrySavedKind.SCHEDULE,newerDebt,initial.get(scheduleKey));
+                throw new AssertionError("foreign family token accepted");}
+            catch(IOException expected){check(expected.getMessage().contains("custody"),"wrong foreign family proof");}
+            for(var key:keys)check(Arrays.equals(prior.get(key),Files.readAllBytes(f.world.resolve(key.key))),"owed physical source advanced before retry");
+            var union=new LinkedHashMap<String,RescueJournalFrames.Record>();
+            latestRows(union,physical(first));latestRows(union,physical(unnamed));
+            permitted.add(levelKey);clock.retryPendingLevel(deadline(clock),false);
+            check(!clock.hasPendingLevel()&&Files.notExists(first)&&Files.notExists(unnamed)&&Files.exists(named),"held level name transition");
+            var retained=new LinkedHashMap<String,RescueJournalFrames.Record>();latestRows(retained,physical(named));sameRows(union,retained);
+            check(save.ordinaryOwedFamilies().equals(initialOwed.subList(1,4))&&!save.checkpointDrainedRescue(),"re-name incorrectly acknowledged other file debts");
+            try{journal.verifyLevelDebt(newerDebt,null,latest(f));throw new AssertionError("accepted owner still current");}
+            catch(IOException expected){check(expected.getMessage().contains("custody"),"wrong accepted owner proof");}
+            schedule.retryDue(due); // still refused: the newer actual source now enters generation 1
+            check(save.ordinaryOwedFamilies().getFirst().equals(new RescueJournalRotation.OwedFamily(scheduleKey,0,1)),"younger refused schedule generation missing");
+            permitted.add(randomKey);random.retryDue(due);check(save.ordinaryOwedFamilies().size()==2&&!save.checkpointDrainedRescue(),"RNG accepted a different family's debt");
+            permitted.add(watchKey);watches.retryDue(due);check(save.ordinaryOwedFamilies().size()==1&&!save.checkpointDrainedRescue(),"watch accepted a different family's debt");
+            permitted.add(scheduleKey);schedule.forcePending();
+            check(save.ordinaryOwedFamilies().isEmpty(),"accepted physical owners retained debts");
+            for(var key:keys){
+                check(!Arrays.equals(initial.get(key),saved.get(key))&&Arrays.equals(saved.get(key),Files.readAllBytes(f.world.resolve(key.key))),"latest physically accepted raw "+key);
+                if(witness!=null)Files.write(witness.resolve("last-"+Path.of(key.key).getFileName()),saved.get(key));
+            }
+            check(save.checkpointDrainedRescue(),"complete verified files did not permit final physical prune");
+        }
+        try(var cold=SavedWorldStart.openWithRescueJournal(f.world,f.logs,"world",24L<<20)){
+            check(cold.metadata().time()==122&&cold.ordinaryOwedFamilies().isEmpty(),"cold level/owed state differs");
+            for(var key:keys)check(Arrays.equals(saved.get(key),Files.readAllBytes(f.world.resolve(key.key))),"cold exact completed family "+key);
+        }
+        System.out.println("real four-family debt: >8MiB held base, 0->1 newest level/schedule, exact unchanged ordered rename, 3->2->1->0 independent physical receipts, 3 token refusals, drained prune and cold exact");
+    }
+
     private static void actualOnline(Fixture f,Path assets)throws Exception{
         var registry=PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin"));
         var factory=LocatorStockWorldFixture.factory(assets,registry,new LiveBlockPublications(),new TickRate());
@@ -304,6 +404,9 @@ public final class StockLevelPendingRetryTest {
     public static void main(String[] args)throws Exception{
         var root=Files.createTempDirectory("stock-level-pending");
         try{
+            if(args.length==2&&args[0].equals("--owed-witness")){allOwed(fixture(root.resolve("all-owed"),null),Path.of(args[1]));return;}
+            if(args.length!=0)throw new IllegalArgumentException("optional --owed-witness <directory>");
+            allOwed(fixture(root.resolve("all-owed"),null),null);
             cadence(fixture(root.resolve("cadence"),null));compacted(fixture(root.resolve("compacted"),null));latestCold(fixture(root.resolve("latest-cold"),null));
             refused(fixture(root.resolve("foreign"),null),false);refused(fixture(root.resolve("moved"),null),true);
             heldBase(fixture(root.resolve("held-accepted"),null),"accepted");heldBase(fixture(root.resolve("held-cold"),null),"cold");

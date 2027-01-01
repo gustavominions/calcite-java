@@ -1,0 +1,57 @@
+java 425ca5b4ba948e39c32e28d043c5a1bc9d26033e, Linux/JDK21; full pinned OpenJDK asset fixture enabled
+
+StockOrdinaryAncillaryPendingRetryTest: exit 0
+three real typed files: six durable handed raw rows, no physical retry before deadline, latest three recover cold, younger live state excluded
+same-byte foreign inode refused before schedule reissue; sticky existing source fence
+actual OnlineWorldFactory autosave retains both failed files; independent metadata and command save, real later tick retries both, exact cold
+
+StockRandomSequencePendingRetryTest: exit 0
+actual >8MiB held metadata-base union retained exact pending RNG and resumed newest handed draw
+actual online later tick retry and independent metadata/command saves verified
+actual online immediate close retry and independent metadata/command saves verified
+StockRandomSequencePendingRetryTest: exact 1/2/4/8/16/30/30 cadence, unchanged and fresh-newer raw journal, actual independent writes/compaction/held metadata union, actual online tick/early-close where assets available, exact cold and four refusal controls
+
+StockLevelPendingRetryTest: exit 0
+real four-family debt: >8MiB held base, 0->1 newest level/schedule, exact unchanged ordered rename, 3->2->1->0 independent physical receipts, 3 token refusals, drained prune and cold exact
+actual ordinary level pair: moved exact old backup/unchanged primary, newest durable before retry, 1/2/4/8/16/30/30, independent saves, exact latest primary/backup/cold
+actual named compaction while level pending, latest new exact record, same physical primary/backup receipt and cold
+retained named journal restores latest actual level snapshot before any physical retry
+same-byte foreign primary inode refused before actual level retry
+actual >8 MiB pending level accepted: exact prior and unnamed latest level/independent files; named ordered union and exact physical pair/cold
+actual >8 MiB pending level cold: exact prior and unnamed latest level/independent files; retained before any successful retry and exact cold
+actual held tamper-old valid-frame same-size history SHA drift refused before any retry
+actual held tamper-active valid-frame same-size history SHA drift refused before any retry
+actual OnlineWorldFactory level-only autosave, newest named journal during prior pending backoff, independent command save, later actual metadata lane exact pair and cold
+
+StockPendingLevelClockRulesTest: exit 0
+named level metadata refuses unrelated weather and changed same-byte sidecar inode before publication
+named pending level: two actual clock+rule families progress, unchanged exact level pair until retry, both retry/cold latest three raw files
+
+StockInitialLevelClockRulesPendingTest: exit 0
+actual >8 MiB initial metadata group retains the strict unnamed-base publication path
+actual OnlineWorldFactory first grouped autosave: independently durable clocks/rules, old level retained, forced metadata-lane retry and cold
+initial named grouped level/clock/rules physical refusal, exact cold newest family, changed inode/valid-frame journal refused before publication
+
+StockOrdinaryAncillaryReadyTest: exit 0
+healthy scalar: 2 actual three-file cuts, 6 journal forces, all physical/cold bytes exact
+healthy group: 2 actual three-file cuts, 2 journal forces, all physical/cold bytes exact
+healthy scalar pair, omitted scheduled_events: 4 real forces, two exact selected rows per cut and unchanged sibling/cold
+healthy group pair, omitted scheduled_events: 2 real forces, two exact selected rows per cut and unchanged sibling/cold
+healthy scalar pair, omitted random_sequences: 4 real forces, two exact selected rows per cut and unchanged sibling/cold
+healthy group pair, omitted random_sequences: 2 real forces, two exact selected rows per cut and unchanged sibling/cold
+healthy scalar pair, omitted stopwatches: 4 real forces, two exact selected rows per cut and unchanged sibling/cold
+healthy group pair, omitted stopwatches: 2 real forces, two exact selected rows per cut and unchanged sibling/cold
+actual OnlineWorldFactory periodic autosave selects full three-file intent and accepts healthy cold exact source
+actual OnlineWorldFactory two-file cut, exact selected physical rows and untouched empty watch cold
+healthy ready cut journal forces 6 -> 2; 6 exact typed physical rows
+
+pinned Calx 0a957126/ff3db0fa independent real Saving owner on the exact Java witness
+native full bases 1/2 retain all three file debts and six durable rows
+native final full base: three exact decoded latest envelopes, zero owed files
+63da72114072c07e8fb1c3e4fcd47dc38e9741903b704495f3c2b2b749bad755  first-random_sequences.dat
+b630f904333138d1af0163806ef68c8399e15081175a273cbc425445bd1ad828  first-scheduled_events.dat
+3f1db2c38d43edb19d28c1a037a7b82eb6928f2f50f4a528ff24c02f6049a63f  first-stopwatches.dat
+1e0151e21d4e91e5d61e20d588b7832130dd48021b9df6d13b5bf4fe55b53e03  last-random_sequences.dat
+c57ec9253469b05450cd8b8f1b98409fa8be3e9fa5663568eec516ad73de5ee1  last-scheduled_events.dat
+25e46358691aa11aa0ebf17c5a4e2898cf3bbb384189618e17d491e99e2699ed  last-stopwatches.dat
+e83fa37755ccd99330f268790b2bc41b77622d5a49370661ce31fd71d9450826  level.dat
