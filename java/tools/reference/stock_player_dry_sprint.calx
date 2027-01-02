@@ -1,0 +1,138 @@
+// Pin 0a957126 ff3db0fa. Actual player body on a heterogeneous
+// ice-family floor. Entry support drives friction; resolved support
+// drives material STEP and its native level sound seed.
+module test.stock_player_dry_sprint
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates}
+import world.chunk_reads.{ChunkReads,READ_FULL}
+import world.collision.{CollisionBlocks}
+import world.body.{BodyFacts,EntitySound}
+import world.living.{Living,LivingFacts,Stepped,drawn_block,in_wall_at}
+import world.attributes.{Attributes,sprint}
+import world.entity_data.{player_data}
+import worldgen.facts.{Facts}
+import world.movement.{MovementStates}
+import world.inside.{Rain,inside_told}
+import world.pos.{ChunkPos}
+import world.currents.{FlowFacts,fluids_seen}
+import random.legacy.{LegacyRandom}
+import random.xoroshiro.{mix_stafford13}
+fn registry(i:usize,name:str)->Registry{
+    var r=Registry.new(Identifier{namespace:"minecraft",path:String(name)},false)
+    for e in builtin_entries(i){r.add(Identifier{namespace:"minecraft",path:e.copy()},none)}
+    return r
+}
+struct Terrain{cache:ChunkReads,stone:u32,surfaces:List<u32>}
+impl CollisionBlocks for Terrain{
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        _=self.cache.get(ChunkPos{x:x>>4,z:z>>4}.pack(),READ_FULL,true,true)
+        return some(if y==63{self.surfaces[usize.wrap((x & 15)%6)]}else if y<63{self.stone}else{0u32})
+    }
+    fn loaded_at(self,x:i32,y:i32,z:i32)->bool{_=(self.stone,x,y,z);return true}
+    fn now_at(self,x:i32,y:i32,z:i32)->bool{
+        _=y;_=self.cache.get(ChunkPos{x:x>>4,z:z>>4}.pack(),READ_FULL,true,false);return true
+    }
+    fn peek_loaded(self,cx:i32,cz:i32,y:i32)->bool{return self.now_at(cx<<4,y,cz<<4)}
+    fn fluid_sections(self,cx:i32,cz:i32,y0:i32,y1:i32)->bool{_=(cx,cz,y0,y1);return false}
+}
+impl Rain for Terrain{
+    fn rains_at_all(self)->bool{return false}
+    fn rains_on(self,x:i32,y:i32,z:i32)->bool{_=(self.stone,x,y,z);panic("unexpected rain")}
+    fn precipitates_on(self,x:i32,y:i32,z:i32)->bool{_=(self.stone,x,y,z);panic("unexpected precipitation")}
+}
+pub fn main(){
+    let f=Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1))!
+    let m=MovementStates.new(f);let t=BodyFacts.new(f);let lf=LivingFacts.new(f);let currents=FlowFacts.new(f)
+    let kind=u32.wrap(registry(7,"entity_type").id_named(String("player"))!)
+    let stone=f.default_state(f.block_named(String("minecraft:stone"))!)
+    let initial=[(6.85,0.9,-0.125,0.8),(7.85,0.9,-0.125,0.6),(8.85,0.9,-0.125,-0.8),
+        (9.85,0.9,-0.125,0.5),(10.15,-0.85,0.0,-0.8),(11.05,-0.85,-0.35,0.8),
+        (8.05,-0.85,-0.003,0.5),(9.05,-0.85,-0.125,-0.7),(7.95,0.8,0.2,0.75),(8.05,-0.4,-0.03,-0.5)]
+    let names=["stone","ice","packed_ice","blue_ice","packed_ice_bricks","chiseled_packed_ice"]
+    var surfaces=List<u32>()
+    for n in names{surfaces.push(f.default_state(f.block_named(String(n))!))}
+    for (scene,(at,vx,vy,vz)) in initial.enumerate(){
+        for col in 0..2{
+            var b=Living.player_body(kind,1,player_data())
+            b.attributes=Attributes.of_type(kind);b.attributes.set_base(lf.movement_speed,f64(0.1f32));b.refresh_body(lf)
+            let ground=scene<8
+            b.body.x=at-f64(col)*16.0;b.body.y=if ground{64.0}else{75.25};b.body.z=8.5
+            b.body.vx=vx;b.body.vy=vy;b.body.vz=vz;b.body.fall=3.25;b.body.on_ground=ground
+            b.body.fire=-5
+            var rand=LegacyRandom.new(i64.wrap(scene)*2+i64(col));_=rand.next_long();_=rand.next_long();_=rand.next_float()
+            b.body.random=rand
+            var sound_seeds=0i64
+            var sprinting=false
+            for turn in 0..=9{
+                let w=Terrain{cache:ChunkReads.new(),stone:stone,surfaces:surfaces.copy()}
+                let(x,y,z)=(b.body.x,b.body.y,b.body.z)
+                b.body.xo=x;b.body.yo=y;b.body.zo=z
+                if turn==1 or turn==2 or turn==6{sprint(mut b.attributes,true);sprinting=true}
+                if turn==4 or turn==8 or turn==9{sprint(mut b.attributes,false);sprinting=false}
+                if turn==5{sprint(mut b.attributes,true);sprint(mut b.attributes,false);sprinting=false}
+                b.sprinting=sprinting;b.refresh_body(lf)
+                // Native Network.sprint_particle at the old body before
+                // player_fluids. The actual native drawn-block predicate
+                // checks the current old support, not the end STEP.
+                var particle=false
+                if sprinting{
+                    let(px,py,pz)=b.body.on_pos(f,t,w,0.2f32)
+                    particle=drawn_block(f,w.collision_state(px,py,pz) ?? 0u32)
+                    if particle{_=b.body.random.next_double();_=b.body.random.next_double()}
+                }
+                if turn>0{
+                    let seen=fluids_seen(f,currents,w,b.body.bounding_box(),false,some((i32.saturate(x.floor()),y+f64(b.body.eyes),8)))
+                    if seen.any or seen.water>0.0 or seen.water_eyes{panic("not dry base")}
+                    if in_wall_at(f,m,lf,w,x,y,z,b.body.width,b.body.eyes){panic("not clear body")}
+                }
+                let seed=b.body.random.raw_seed()
+                if b.body.fire_tick(false){panic("unexpected fire")}
+                if b.body.vx*b.body.vx+b.body.vz*b.body.vz<9.0e-6{b.body.vx=0.0;b.body.vz=0.0}
+                if b.body.vy.abs()<0.003{b.body.vy=0.0}
+                var entering=0u32
+                if b.body.on_ground{
+                    let(fx,fy,fz)=b.body.on_pos(f,t,w,0.500001f32)
+                    entering=w.collision_state(fx,fy,fz)!
+                }
+                var sounds=List<EntitySound>()
+                b.travel(lf,f,m,t,w,false,mut sounds)
+                let posted=b.take_game_events()
+                let(mx,my,mz)=(b.body.x,b.body.y,b.body.z)
+                let step=b.step_on_block_fast(lf,f,t,w)
+                match step { Stepped.Nothing => {}, _ => panic("not ordinary supported floor") }
+                let moves=b.final_moves()
+                let(inside,_)=inside_told(f,w,moves,b.body.width,b.body.height,b.body.fall,false)
+                if not inside.is_empty() or b.body.fall_reset!=none{panic("not dry ordinary body")}
+                b.body.fire=-20
+                b.check_fall_along(lf,f,m,t,w,moves,mut sounds)
+                if b.body.random.raw_seed()!=seed or b.body.fall!=3.25{panic("body-owned fall or unexpected random")}
+                if sounds.len()!=posted.len() or sounds.len()>1{panic("unexpected step/event pair")}
+                b.body.x=x;b.body.y=y;b.body.z=z
+                if turn==0{
+                    if not sounds.is_empty(){panic("unexpected predecessor sound")}
+                    continue
+                }
+                let flags=if sprinting{8}else{0}
+                print("{scene}\t{col}\t{turn}\t{mx.to_bits()}\t{my.to_bits()}\t{mz.to_bits()}\t{b.body.vx.to_bits()}\t{b.body.vy.to_bits()}\t{b.body.vz.to_bits()}\t{b.body.fall.to_bits()}\t{b.body.on_ground}\t{b.body.horizontal_collision}\t{b.body.vertical_collision}\t{b.body.vertical_below}\t")
+                if let (sx,sy,sz)=b.body.support{print("{sx},{sy},{sz}")}else{print("-")}
+                print("\t{entering}\t{seed}\t{particle}\t{flags}\t{b.attributes.value(lf.movement_speed).to_bits()}\t")
+                if sounds.len()==1{
+                    let s=sounds[0].copy()
+                    let (ev,_,state,_,asked)=posted[0].copy()
+                    if ev!="minecraft:step" or not asked or s.for_all{panic("not original player step")}
+                    sound_seeds+=-7046029254386353131i64
+                    let draw=mix_stafford13(sound_seeds)
+                    print("{state!},{s.sound},{s.source},{s.volume.to_bits()},{s.pitch.to_bits()},{i32.saturate(s.x*8.0)},{i32.saturate(s.y*8.0)},{i32.saturate(s.z*8.0)},{draw}")
+                }else{print("-")}
+                print("\t")
+                for j in 0usize..4{if let(k,s)=w.cache.slot(j){if j>0{print(",")};print("{k}:{s}")}}
+                print("\t")
+                for j in 0usize..w.cache.pending(){let(k,lv)=w.cache.pending_at(j);if j>0{print(",")};print("{k}@{lv}")}
+                println("")
+            }
+        }
+    }
+}

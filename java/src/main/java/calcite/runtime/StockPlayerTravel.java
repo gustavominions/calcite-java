@@ -46,6 +46,7 @@ final class StockPlayerTravel {
     record Step(Vec3 at,int entity,String sound,float volume,float pitch){
         Step(Vec3 at,int entity,String sound){this(at,entity,sound,.15F,1F);}
     }
+    record DrySprint(Turn body,boolean sprint,long sprintRevision,long sprintFlagRevision){}
     record Source(AuthoritativeMovement motion,TicketedStockLevel level,LiveItemEntities items,
                   BlockRaycast.Border border,Consumer<AuthoritativeMovement.Snapshot> localView,Consumer<Step> step,StockPlayerRandom random,LiveFluidCurrents fluids){
         Source(AuthoritativeMovement motion,TicketedStockLevel level,LiveItemEntities items,
@@ -67,14 +68,27 @@ final class StockPlayerTravel {
         Source{Objects.requireNonNull(motion);Objects.requireNonNull(level);Objects.requireNonNull(items);
             Objects.requireNonNull(border);Objects.requireNonNull(localView);}
         Turn begin(int entity,AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel actual)throws java.io.IOException{
-            return begin(entity,snapshot,actual,()->{},null);
+            return begin(entity,snapshot,actual,()->{},null,false);
         }
         /** Exact base air recovery of a previously witnessed wet body
          * leaving into this proved dry shell; commit it before body_back
          * and the existing step / temporary view callbacks. */
         Turn begin(int entity,AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel actual,Runnable dryBase,NativeResidentChunkReads.Plan dryBaseReads)throws java.io.IOException{
+            return begin(entity,snapshot,actual,dryBase,dryBaseReads,false);
+        }
+        /** Only LivePlayerEnvironment's completed previous dry source
+         * may call this command history continuation. Prior wet or
+         * unrepresented base/particle history is not a fresh sprint. */
+        DrySprint beginDrySprint(int entity,AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel actual,Runnable dryBase)throws java.io.IOException{
+            if(!motion.stockSprintSeen()||random==null||!random.precise()||!motion.knownDryServerEmission()||
+                    motion.stockShift()||snapshot.profile().mode()!=AuthoritativeMovement.Mode.SURVIVAL)return null;
+            var body=begin(entity,snapshot,actual,dryBase,null,true);
+            return body==null?null:new DrySprint(body,motion.stockSprintRequested(),motion.stockSprintRevision(),motion.stockSprintFlagRevision());
+        }
+        private Turn begin(int entity,AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel actual,Runnable dryBase,
+                           NativeResidentChunkReads.Plan dryBaseReads,boolean sprintSource)throws java.io.IOException{
             if(level!=actual||!motion.snapshot().equals(snapshot)||!level.stockDryPlayerTravelReady(entity,snapshot))return null;
-            var wanted=motion.heldDryServerVector();if(wanted==null)return null;
+            var wanted=motion.heldDryServerVector(sprintSource);if(wanted==null)return null;
             boolean ground=snapshot.physics().onGround();
             var feet=snapshot.position();
             if(ground&&(feet.y()!=Math.floor(feet.y())||wanted.y()>0))return null;
@@ -104,44 +118,66 @@ final class StockPlayerTravel {
             Floor entering=ground?Floor.of(world.block((support==null?floor(feet.x()):support.x())&15,
                     floor(feet.y())-1,(support==null?floor(feet.z()):support.z())&15)):Floor.STONE;
             if(entering==null)return null;
-            try(var bodyRandom=random!=null&&random.available()?random.lendBody():null){
-                var body=motion.prepareHeldDryServerTravel(ground,entering.friction);
-                if(body==null)return null;
-                Floor stepped=null;
-                if(body.stepped()){
-                    if(step==null||!items.stockPlayerStepEmpty(body.end())){body.close();return null;}
-                    var endSupport=body.endSupport();var end=body.end();
-                    int bx=endSupport==null?floor(end.x()):endSupport.x(),bz=endSupport==null?floor(end.z()):endSupport.z();
-                    if(bx<lx||bx>hx||bz<lz||bz>hz||endSupport!=null&&endSupport.y()!=feet.y()-1){body.close();return null;}
-                    stepped=Floor.of(world.block(bx&15,floor(end.y())-1,bz&15));
-                    if(stepped==null){body.close();return null;}
-                }
-                // Friction/climb, actual collision/effect, and standing read
-                // precede the native STEP event. Its full radius getChunkNow
-                // walk is x then z; the subsequent slow/stepOn read restores
-                // the current column after that walk evicts its cache entry.
-                var reads=dryBaseReads==null?new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(ChunkPos.unpack(k))):dryBaseReads;
-                var at=new BlockPos(floor(feet.x()),floor(feet.y()),floor(feet.z()));reads.load(at);
-                if(body.stepped()){
-                    int x=floor(body.end().x()),z=floor(body.end().z());
-                    for(int cx=(x-16)>>4;cx<=(x+16)>>4;cx++)for(int cz=(z-16)>>4;cz<=(z+16)>>4;cz++)
-                        reads.peek(new BlockPos(cx<<4,0,cz<<4));
+            // Native Network.sprint_particle is before the base fluid
+            // refresh and before body_of. A proved preceding dry body
+            // is required even in air (the read still occurs). The
+            // checked ordinary Floor rows are all native drawn_block;
+            // clear air is not. The server itself emits no particle.
+            boolean particleDraw=false;
+            var reads=dryBaseReads==null?new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(ChunkPos.unpack(k))):dryBaseReads;
+            if(sprintSource){
+                if(motion.stockSprintRequested()){
+                    var at=new BlockPos(support==null?floor(feet.x()):support.x(),
+                            floor(feet.y()-(double).2F),support==null?floor(feet.z()):support.z());
+                    if(at.chunk().pack()!=column.pack()||at.x()<lx||at.x()>hx||at.y()<y0||at.y()>y1||at.z()<lz||at.z()>hz)return null;
+                    int state=world.block(at.x()&15,at.y(),at.z()&15);
+                    if(state!=0&&Floor.of(state)==null)return null;
+                    particleDraw=state!=0;
                     reads.load(at);
                 }
-                if(level.fullResidencyOrder(column)!=publication||!level.acceptResidentReads(reads)){body.close();return null;}
+                reads=StockPlayerWaterTravel.dryCurrentReads(this,snapshot,actual,reads);
+                if(reads==null)return null;
+            }
+            var body=motion.prepareHeldDryServerTravel(ground,entering.friction,sprintSource);
+            if(body==null)return null;
+            Floor stepped=null;
+            if(body.stepped()){
+                if(step==null||!items.stockPlayerStepEmpty(body.end())){body.close();return null;}
+                var endSupport=body.endSupport();var end=body.end();
+                int bx=endSupport==null?floor(end.x()):endSupport.x(),bz=endSupport==null?floor(end.z()):endSupport.z();
+                if(bx<lx||bx>hx||bz<lz||bz>hz||endSupport!=null&&endSupport.y()!=feet.y()-1){body.close();return null;}
+                stepped=Floor.of(world.block(bx&15,floor(end.y())-1,bz&15));
+                if(stepped==null){body.close();return null;}
+            }
+            // Friction/climb, actual collision/effect, and standing read
+            // precede the native STEP event and subsequent current read.
+            var at=new BlockPos(floor(feet.x()),floor(feet.y()),floor(feet.z()));reads.load(at);
+            if(body.stepped()){
+                int x=floor(body.end().x()),z=floor(body.end().z());
+                for(int cx=(x-16)>>4;cx<=(x+16)>>4;cx++)for(int cz=(z-16)>>4;cz<=(z+16)>>4;cz++)
+                    reads.peek(new BlockPos(cx<<4,0,cz<<4));
+                reads.load(at);
+            }
+            if(level.fullResidencyOrder(column)!=publication||!level.acceptResidentReads(reads)){body.close();return null;}
+            Turn turn=null;
+            try{
+                // Particle draws from the current private owner, not a
+                // fresh seed, body copy, or the independent level sound
+                // stream. Its body has not yet been lent.
+                if(particleDraw){random.nextDouble();random.nextDouble();}
                 dryBase.run();
-                body.bodyBack();
-                if(bodyRandom!=null)bodyRandom.bodyBack(); // before moved_from/step/inside callbacks
-                var turn=new Turn(this,body,entity);
-                try{
-                    if(!snapshot.position().equals(motion.snapshot().position()))turn.publishView();
-                    // The actual source has no listeners, no packet to self,
-                    // but the level sound seed and ordered STEP cache receipts
-                    // are consumed before the independent inside owner.
-                    if(stepped!=null)step.accept(new Step(body.end(),entity,stepped.sound));
-                    return turn;
+                try(var bodyRandom=random!=null&&random.available()?random.lendBody():null){
+                    body.bodyBack();
+                    if(bodyRandom!=null)bodyRandom.bodyBack();
                 }
-                catch(RuntimeException failure){turn.close();throw failure;}
+                turn=new Turn(this,body,entity);
+                if(!snapshot.position().equals(motion.snapshot().position()))turn.publishView();
+                if(stepped!=null)step.accept(new Step(body.end(),entity,stepped.sound));
+                return turn;
+            }catch(RuntimeException failure){
+                if(turn!=null)turn.close();else body.close();
+                if(sprintSource)random.unproved();
+                throw failure;
             }
         }
     }

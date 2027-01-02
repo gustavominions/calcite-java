@@ -150,11 +150,17 @@ final class StockPlayerWaterTravel {
      * on its first block read. No receipt from an unknown/foreign cut. */
     static NativeResidentChunkReads.Plan dryExitReads(StockPlayerTravel.Source source,
             AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel level){
+        return dryCurrentReads(source,snapshot,level,null);
+    }
+    /** A proved dry sprint's native particle query precedes this base
+     * fluid peek. Accept its actual preflight prefix in one read plan. */
+    static NativeResidentChunkReads.Plan dryCurrentReads(StockPlayerTravel.Source source,
+            AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel level,NativeResidentChunkReads.Plan prefix){
         var motion=source.motion();var delegate=source.fluids();var random=source.random();
         if(source.level()!=level||!motion.snapshot().equals(snapshot)||delegate==null||!delegate.ownedBy(level)
                 ||random==null||!random.precise()||!motion.knownDryServerEmission())return null;
         var feet=snapshot.position();var column=ChunkPos.containing(feet.x(),feet.z());
-        var plan=new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(ChunkPos.unpack(k)));
+        var plan=prefix==null?new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(ChunkPos.unpack(k))):prefix;
         var reads=new Reads(level,delegate,plan,column);
         var pose=snapshot.profile().body().pose();
         double eye=feet.y()+pose.eyeHeight(snapshot.profile().body().scale());
