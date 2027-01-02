@@ -405,8 +405,17 @@ public final class AuthoritativeMovement {
         return new DryServerTravel(prior,carried,distance,fly,dryNextStep,false,null,false,null);
     }
 
-    public enum StaticDryMaterial { AIR, STONE, UNPROVED }
-    public record StaticDryTravel(DryServerTravel body,Vec3 asked,boolean audible){}
+    public enum StaticDryMaterial {
+        AIR(1F,null), STONE(1F,"minecraft:block.stone.step"),
+        SOUL_SAND(.4F,"minecraft:block.soul_sand.step"),
+        SOUL_SOIL(1F,"minecraft:block.soul_soil.step"), UNPROVED(1F,null);
+        private final float speed;
+        private final String sound;
+        StaticDryMaterial(float speed,String sound){this.speed=speed;this.sound=sound;}
+        boolean floor(){return sound!=null;}
+        public String sound(){return sound;}
+    }
+    public record StaticDryTravel(DryServerTravel body,Vec3 asked,boolean audible,StaticDryMaterial steppedMaterial){}
 
     /** The actual authoritative held collider, with client-owned vertical
      * bits and support retained exactly as on the old native Body. The
@@ -425,13 +434,13 @@ public final class AuthoritativeMovement {
         if(wanted==null||!dryEmissionKnown||stockSprintSeen!=sprintSource||stockShift)return null;
         var s=snapshot();var prior=physics;var p=prior.position();
         var support=prior.supportingBlock();
-        if(support!=null&&material.apply(support)!=StaticDryMaterial.STONE)return null;
+        if(support!=null&&!material.apply(support).floor())return null;
         var snapped=new Physics(p,wanted,prior.onGround(),prior.horizontalCollision(),prior.verticalCollision(),
                 prior.verticalBelow(),support,false);
         var input=new Snapshot(snapped,s.facing(),s.profile(),s.firstGood(),s.lastGood(),s.knownMovement(),
                 s.tick(),s.movePackets(),s.knownPackets(),s.floating(),s.floatingTicks(),s.loaded(),s.awaitingTeleport());
         var move=((MovementCollisionWorld)world).heldDryPlayerMove(input,wanted);
-        if(move==null||move.support()!=null&&material.apply(move.support())!=StaticDryMaterial.STONE||
+        if(move==null||move.support()!=null&&!material.apply(move.support()).floor()||
                 wanted.y()!=0&&move.onGround()&&move.support()==null)return null;
         var d=move.displacement();
         var at=move.updatePosition()?add(p,d):p;
@@ -441,8 +450,24 @@ public final class AuthoritativeMovement {
         // bits, and a clipped component within Mth.equal keeps velocity.
         double vx=move.hitX()?-wanted.x()*0.0:wanted.x(),vz=move.hitZ()?-wanted.z()*0.0:wanted.z(),vy=wanted.y();
         if(move.verticalCollision()&&(wanted.y()!=0||h))vy=(0.0-wanted.y())*1.0*0.0;
+        // Body.slow_by_block after emit, before travel_in_air drag:
+        // use the actual carried feet cell first (soul sand itself can
+        // contain the feet above its 14/16 collision top). Only when its
+        // factor is 1 does native read on_pos_of(0.500001F); its retained
+        // supporting X/Z can differ from the center over an edge.
+        var endSupport=move.support();
+        var here=material.apply(containing(at));
+        if(here==StaticDryMaterial.UNPROVED)return null;
+        float speed=here.speed;
+        if(speed==1F){
+            var below=new BlockPos(endSupport==null?(int)Math.floor(at.x()):endSupport.x(),
+                    (int)Math.floor(at.y()-(double).500001F),endSupport==null?(int)Math.floor(at.z()):endSupport.z());
+            var ground=material.apply(below);if(ground==StaticDryMaterial.UNPROVED)return null;
+            speed=ground.speed;
+        }
         float across=(prior.onGround()?.6F:1F)*(1F-(1F-.91F)*1F),drag=1F-(1F-.98F)*1F;
-        var velocity=new Vec3(vx*(double)across,(vy-s.profile().body().gravity())*(double)drag,vz*(double)across);
+        var velocity=new Vec3((vx*(double)speed)*(double)across,(vy-s.profile().body().gravity())*(double)drag,
+                (vz*(double)speed)*(double)across);
         var carried=new Physics(at,velocity,move.onGround(),h,move.verticalCollision(),move.verticalBelow(),move.support(),false);
         float distance=dryMoveDistance+(float)(Math.sqrt(d.x()*d.x()+d.z()*d.z())*(double).6F);
         float fly=dryFlyDistance+(float)(Math.sqrt(d.x()*d.x()+d.y()*d.y()+d.z()*d.z())*(double).6F);
@@ -450,16 +475,15 @@ public final class AuthoritativeMovement {
         // requested below height (no fence/wall exceptions); 1e-5F
         // returns the actual standing support. These can differ after
         // a step and after first-good feet snap back on the next turn.
-        var endSupport=move.support();
         var stood=endSupport==null?containing(new Vec3(at.x(),at.y()-(double)1e-5F,at.z())):endSupport;
         var effect=new BlockPos(endSupport==null?(int)Math.floor(at.x()):endSupport.x(),
                 (int)Math.floor(at.y()-(double).2F),endSupport==null?(int)Math.floor(at.z()):endSupport.z());
         var standing=material.apply(stood);var effected=material.apply(effect);
         if(standing==StaticDryMaterial.UNPROVED||effected==StaticDryMaterial.UNPROVED)return null;
-        boolean step=distance>dryNextStep&&standing==StaticDryMaterial.STONE&&move.onGround();
-        boolean sound=step&&effected==StaticDryMaterial.STONE;
+        boolean step=distance>dryNextStep&&standing.floor()&&move.onGround();
+        boolean sound=step&&effected.floor();
         float next=step?(float)((int)distance+1L):dryNextStep;
-        return new StaticDryTravel(new DryServerTravel(prior,carried,distance,fly,next,step,wetExit?Boolean.FALSE:null,false,null),wanted,sound);
+        return new StaticDryTravel(new DryServerTravel(prior,carried,distance,fly,next,step,wetExit?Boolean.FALSE:null,false,null),wanted,sound,effected);
     }
 
     public enum WaterStanding { AIR, WATER, STONE, UNPROVED }

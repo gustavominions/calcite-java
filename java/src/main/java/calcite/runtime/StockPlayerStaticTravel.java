@@ -19,7 +19,8 @@ import java.io.IOException;
 final class StockPlayerStaticTravel {
     private static final VanillaWorldRegistries REG=VanillaWorldRegistries.v26_4_1();
     private static final int STONE=REG.blockTypeId("minecraft:stone"),
-            SLAB=REG.blockTypeId("minecraft:stone_slab"),STAIR=REG.blockTypeId("minecraft:stone_stairs");
+            SLAB=REG.blockTypeId("minecraft:stone_slab"),STAIR=REG.blockTypeId("minecraft:stone_stairs"),SAND=REG.blockTypeId("minecraft:soul_sand"),
+            SOIL=REG.blockTypeId("minecraft:soul_soil");
     private static final Aabb CUBE=new Aabb(0,0,0,1,1,1),
             BOTTOM=new Aabb(0,0,0,1,.5,1),TOP=new Aabb(0,.5,0,1,1,1);
     private static final class Facts {
@@ -60,7 +61,24 @@ final class StockPlayerStaticTravel {
     private static int kind(int state){
         return state>0&&state<Facts.MATERIAL.length?Facts.MATERIAL[state]:0;
     }
-    private static boolean inert(int state){return state==0||kind(state)!=0;}
+    // Soul sand has a lower actual collision top and speed factor .4F;
+    // soul soil is a neutral unit cube, but a different registered step.
+    // These are dry-body-only material facts, not water/static admission.
+    private static final class Souls {
+        static final int SAND_STATE=verified("minecraft:soul_sand",SAND,
+                new MovementShapeCatalog.BlockFactors(.6F,.4F,1F,0F,0F),new Aabb(0,0,0,1,.875,1));
+        static final int SOIL_STATE=verified("minecraft:soul_soil",SOIL,MovementShapeCatalog.BlockFactors.DEFAULT,CUBE);
+        private static int verified(String name,int block,MovementShapeCatalog.BlockFactors factors,Aabb box){
+            int state=REG.blockStates().decode(new calcite.wire.NbtCodec.StringTag(name));
+            return Facts.SHAPES.pinnedStock()&&state>0&&state<Facts.MATERIAL.length
+                    &&REG.blockType(state)==block&&Facts.SHAPES.factors(block).equals(factors)
+                    &&Facts.SHAPES.byState(state).boxes().equals(java.util.List.of(box))?state:-1;
+        }
+    }
+    private static int soul(int state){
+        return state>0?(state==Souls.SAND_STATE?1:state==Souls.SOIL_STATE?2:0):0;
+    }
+    private static boolean inert(int state){return state==0||kind(state)!=0||soul(state)!=0;}
     /** Same pinned neutral dry shape source, not a new wet collider. */
     static boolean drawnStone(int state){return kind(state)!=0;}
     /** Stock dry/waterlogged shape twins must have the identical pinned
@@ -87,7 +105,9 @@ final class StockPlayerStaticTravel {
     static boolean colliderOverlap(Aabb body,int state,int x,int y,int z){return overlaps(body,state,x,y,z);}
     private static AuthoritativeMovement.StaticDryMaterial material(int state){
         return state==0?AuthoritativeMovement.StaticDryMaterial.AIR:
-                kind(state)!=0?AuthoritativeMovement.StaticDryMaterial.STONE:AuthoritativeMovement.StaticDryMaterial.UNPROVED;
+                kind(state)!=0?AuthoritativeMovement.StaticDryMaterial.STONE:
+                soul(state)==1?AuthoritativeMovement.StaticDryMaterial.SOUL_SAND:
+                soul(state)==2?AuthoritativeMovement.StaticDryMaterial.SOUL_SOIL:AuthoritativeMovement.StaticDryMaterial.UNPROVED;
     }
     private static boolean overlaps(Aabb body,int state,int x,int y,int z){
         if(state==0)return false;
@@ -133,7 +153,12 @@ final class StockPlayerStaticTravel {
         for(int z=z0;z<=z1;z++)for(int y=y0;y<=y1;y++)for(int x=x0;x<=x1;x++){
             int state=world.block(x&15,y,z&15);
             if(!inert(state)||overlaps(inner,state,x,y,z))return null;
-            partial|=kind(state)==2;
+            // Keep sprint, fluid exit and all preexisting gates unchanged.
+            // The native current dry material owner requires no soul-speed
+            // enchantment; enclosing stock equipment owner rejects it.
+            int soul=soul(state);
+            if(soul!=0&&(sprintSource||wetExit))return null;
+            partial|=kind(state)==2||soul!=0;
         }
         if(!partial)return null; // no replacement of unrelated air/full-cube owners
         var plan=prefix==null?new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(ChunkPos.unpack(k))):prefix;
@@ -184,7 +209,7 @@ final class StockPlayerStaticTravel {
             }
             turn=new StockPlayerTravel.Turn(source,body,entity,shape.asked());
             if(!snapshot.position().equals(motion.snapshot().position()))turn.publishView();
-            if(shape.audible())source.step().accept(new StockPlayerTravel.Step(end,entity,"minecraft:block.stone.step"));
+            if(shape.audible())source.step().accept(new StockPlayerTravel.Step(end,entity,shape.steppedMaterial().sound()));
             return turn;
         }catch(RuntimeException failure){
             if(turn!=null)turn.close();else body.close();

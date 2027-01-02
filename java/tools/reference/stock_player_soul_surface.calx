@@ -1,0 +1,62 @@
+// Pinned native source projection, not a full Living/server loop. Actual
+// movement-shape/speed and state sound tables; restricted uniform held floor
+// collision with no horizontal obstacle, negative Y into the same flat top.
+// Body.slow_by_block, Living.travel_in_air and emit/player_step order.
+module test.stock_player_soul_surface
+import world.movement_shapes.{factor_blocks,factors,state_shapes,shape_starts,shape_boxes}
+import world.block_facts.{state_place_sounds,step_sound_names,place_sound_volumes,place_sound_pitches}
+fn factor(block:u32,k:usize)->f32{
+    let ids=factor_blocks();let vals=factors()
+    for i in 0..ids.len(){if ids[i]==block{return f32.from_bits(vals[i*5+k])}}
+    return if k==0{0.6f32}else if k==1 or k==2{1.0f32}else{0.0f32}
+}
+fn modified(friction:f32)->f32{return 1.0f32-(1.0f32-friction)*1.0f32}
+pub fn main(){
+    let shapes=state_shapes();let starts=shape_starts();let boxes=shape_boxes()
+    let sounds=state_place_sounds();let names=step_sound_names();let volumes=place_sound_volumes();let pitches=place_sound_pitches()
+    // Pinned registry.builtin block entries 339/340, native default states 9081/9082.
+    for material in 0..2{
+        let block=339u32+u32.wrap(material);let state=9081usize+usize.wrap(material)
+        let shape=usize(shapes[state]);let first=usize(starts[shape]);let last=usize(starts[shape+1])
+        if last-first!=1{panic("not a uniform stock single box")}
+        let at=first*6
+        if boxes[at]!=16 or boxes[at+1]!=16 or boxes[at+2]!=16 or boxes[at+3]!=48 or boxes[at+5]!=48{panic("unexpected actual collision bounds")}
+        let top=f64(i32(boxes[at+4])-16)/32.0
+        let speed=factor(block,1)
+        if factor(block,0)!=0.6f32 or factor(block,2)!=1.0f32 or factor(block,3)!=0.0f32 or factor(block,4)!=0.0f32{panic("unexpected native material")}
+        let snd=usize(sounds[state])
+        for scenario in 0..5{
+            for col in 0..2{
+                let x=8.5-f64(col)*16.0;let z=8.5;let y=64.0+top
+                let off=if scenario==4{0.25}else{0.0}
+                let px=x;let py=y+off;let pz=z
+                var vx=if scenario==0{0.95}else if scenario==1{-0.95}else if scenario==2{0.002}else if scenario==3{0.55}else{0.35}
+                var vy=if scenario==4{-0.5}else{-0.125}
+                var vz=if scenario==0{0.95}else if scenario==1{-0.85}else if scenario==2{-0.002}else if scenario==3{-0.6}else{0.0}
+                var meter=0.0f32;var next=1.0f32
+                let turns=if scenario==4{1}else{4}
+                for turn in 1..=turns{
+                    let entering_ground=scenario!=4
+                    let friction=if entering_ground{modified(factor(block,0))}else{1.0f32}
+                    if vx*vx+vz*vz<9.0e-6{vx=0.0;vz=0.0}
+                    if vy.abs()<0.003{vy=0.0}
+                    // Negative Y intersects the uniform top; no lateral hit.
+                    let tx=px+vx;let tz=pz+vz
+                    let ty=py+(y-py)
+                    let moved=f32.nearest((vx*vx+vz*vz).sqrt()*f64(0.6f32))
+                    meter=meter+moved
+                    let step=meter>next
+                    if step{next=f32.nearest(f64(i32.saturate(f64(meter))+1))}
+                    // Native restitution of ordinary floor, then slow_by_block,
+                    // then Living.travel_in_air gravity and modified drag.
+                    let rebound=(0.0-vy)*1.0*0.0
+                    vx=(vx*f64(speed))*f64(friction*modified(0.91f32))
+                    vy=(rebound-0.08)*f64(modified(0.98f32))
+                    vz=(vz*f64(speed))*f64(friction*modified(0.91f32))
+                    print("{material}\t{scenario}\t{col}\t{turn}\t{tx.to_bits()}\t{ty.to_bits()}\t{tz.to_bits()}\t{vx.to_bits()}\t{vy.to_bits()}\t{vz.to_bits()}\t")
+                    if step{println("{names[snd]},{(volumes[snd]*0.15f32).to_bits()},{pitches[snd].to_bits()}")}else{println("-")}
+                }
+            }
+        }
+    }
+}
