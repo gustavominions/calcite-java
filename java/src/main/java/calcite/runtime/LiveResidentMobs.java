@@ -285,6 +285,7 @@ final class LiveResidentMobs {
         FarmLookRoster farmLookRoster,motionObserver;
         boolean farmTempt; // exact shared lower goals after a true current-player temptation transition
         StockFollowParent nativeParent;
+        List<ParentTerracePeer> parentTerracePeers;
         StockAirBreed airBreed;
         StockGroundBreed groundBreed;
         StockChickenTravel chickenTravel;
@@ -297,7 +298,7 @@ final class LiveResidentMobs {
             if(sheepEat!=null){sheepEat=null;ambientUnproved=true;}
             if(sheepTravel!=null){sheepTravel=null;farmStrollJump=StockGroundMotion.Jump.REST;ambientUnproved=true;path.clear();pathTarget=null;nativeGroundEntityPath=false;stockEntityPath=false;}
             if(pigStroll!=null){pigStroll=null;farmStrollJump=StockGroundMotion.Jump.REST;farmTempt=false;ambientUnproved=true;path.clear();nativeGroundEntityPath=false;stockEntityPath=false;pathTarget=null;}
-            if(nativeParent!=null){nativeParent=null;ambientUnproved=true;path.clear();nativeGroundEntityPath=false;stockEntityPath=false;pathTarget=null;}
+            if(nativeParent!=null){nativeParent=null;parentTerracePeers=null;farmStrollJump=StockGroundMotion.Jump.REST;ambientUnproved=true;path.clear();nativeGroundEntityPath=false;stockEntityPath=false;pathTarget=null;}
             if(airBreed!=null){airBreed=null;ambientUnproved=true;}
             if(groundBreed!=null){groundBreed=null;ambientUnproved=true;path.clear();nativeGroundEntityPath=false;stockEntityPath=false;pathTarget=null;}
             if(blazeGround!=null){blazeGround=null;ambientUnproved=true;path.clear();nativeGroundEntityPath=false;stockEntityPath=false;pathTarget=null;}
@@ -1428,7 +1429,8 @@ final class LiveResidentMobs {
                 &&m.velocity.equals(SavedBodyMotion.REST)&&Double.doubleToRawLongBits(m.fallDistance)==0
                 &&world.headlessFrameAudienceFree()&&!world.residentInWater(m.box())&&!world.residentInLava(m.box());
     }
-    private boolean canonicalParentBody(Mob m){
+    private boolean canonicalParentBody(Mob m){return canonicalParentBody(m,false);}
+    private boolean canonicalParentBody(Mob m,boolean terraceContinuation){
         var fields=m.original.children();
         boolean family=switch(m.name){
             case "minecraft:cow","minecraft:mooshroom","minecraft:pig","minecraft:sheep","minecraft:chicken" -> true;
@@ -1449,14 +1451,16 @@ final class LiveResidentMobs {
                 ||fields.containsKey("Color")&&(!(fields.get("Color") instanceof ByteTag color)||color.value()<0||color.value()>15)))return false;
         if(m.name.equals("minecraft:chicken")&&(!stockEggVariant(m)||m.jockey||m.eggTime<=1))return false;
         return !fields.containsKey("Saddle")&&!fields.containsKey("saddle")&&!fields.containsKey("saddle_item")
-                &&m.persistent()&&m.ground&&!m.noAi()&&!m.noGravity&&m.followRange==16
+                &&m.persistent()&&(m.ground||terraceContinuation)&&!m.noAi()&&!m.noGravity&&m.followRange==16
                 &&m.growth!=null&&m.growth.age()<=0&&!m.growth.locked()&&m.growth.inLove()==0
                 &&m.growth.forcedAgeTimer()==0&&m.growth.lockParticleTicks()==0
                 &&m.health==m.type.health()&&m.hurtTime==0&&m.damageCooldown==0&&m.death==0&&m.fireTicks==0
                 &&m.air==300&&m.frozenTicks==0&&m.impulse==null&&m.lastLivingAttacker==null&&m.lastPlayer==null
                 &&m.stuck==LiveItemEntities.ResidentStuck.NONE&&!m.pendingLidMove&&knownCarryPeer(m)
-                &&Math.abs(m.velocity.x())<.5&&Math.abs(m.velocity.z())<.5&&m.velocity.y()<0&&m.velocity.y()>=-.2
-                &&Double.doubleToRawLongBits(m.fallDistance)==0&&world.headlessFrameAudienceFree()
+                &&(terraceContinuation?LiveItemEntities.boundedDryCarry(m.velocity)&&Double.isFinite(m.fallDistance)
+                    &&m.fallDistance>=0&&m.fallDistance<=3:Math.abs(m.velocity.x())<.5&&Math.abs(m.velocity.z())<.5
+                    &&m.velocity.y()<0&&m.velocity.y()>=-.2&&Double.doubleToRawLongBits(m.fallDistance)==0)
+                &&world.headlessFrameAudienceFree()
                 &&!world.residentInWater(m.box())&&!world.residentInLava(m.box());
     }
     private boolean ordinaryStillParent(Mob child,Mob adult){return ordinaryStillParent(child,adult,true);}
@@ -2248,7 +2252,7 @@ final class LiveResidentMobs {
             if(tickNativeFollowParent(m,from,owner,gameTime)){
                 tickAnimal(m,owner,activate);turn.complete(BodyPost.GROUND,from);return;
             }
-            m.nativeParent=null;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
+            m.nativeParent=null;m.parentTerracePeers=null;m.farmStrollJump=StockGroundMotion.Jump.REST;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
             m.nativeGroundEntityPath=false;m.stockEntityPath=false;
         }
         transferFarmTempt(m);
@@ -2797,6 +2801,7 @@ final class LiveResidentMobs {
                 ||inRain(m)||m.tempt.player()==null
                 ||m.hurtTime!=0||m.damageCooldown!=0||m.growth.locked()
                 ||m.growth.forcedAgeTimer()!=0||m.growth.lockParticleTicks()!=0)return false;
+        var entryObserver=world.headlessFrameAudienceFree()&&m.ground?ordinaryFarmObserver(m):m.motionObserver;
         var control=StockGroundMotion.control(m.pos,m.velocity,m.groundMotionEntryYaw,m.ground,
                 m.groundFollow.wanted(),m.groundFollow.moveSpeed(),m.groundJump);
         if(control==null)return false;
@@ -2851,10 +2856,13 @@ final class LiveResidentMobs {
             m.velocity=StockGroundMotion.velocity(carried,m.ground,m.noGravity);
             m.fallDistance=moved.onGround()?0:fall;m.groundJump=control.jump();
             relocate(m,at);m.ground=moved.onGround();m.groundMotion=ambient.next();
-            // The last accepted ordinary observer is a witness, not a
-            // future player position or a requirement on the old moving
-            // Tempt owner. It permits a subsequent exact STOP transfer.
-            m.motionObserver=world.headlessFrameAudienceFree()&&!m.groundJump.moving()?ordinaryFarmObserver(m):null;
+            // The accepted ordinary observer remains a witness through
+            // dry flight only when its current identity, presence and
+            // feet still equal that actual grounded observation. A
+            // moving actor keeps its old continuous-motion owner.
+            var witness=world.headlessFrameAudienceFree()?ordinaryFarmObserver(m,entryObserver!=null):null;
+            if(m.ground&&!m.groundJump.moving())m.motionObserver=witness;
+            else m.motionObserver=java.util.Objects.equals(entryObserver,witness)?entryObserver:null;
             if(m.nativeBodyRandom)m.aiRandom.restore(m.groundMotion.random());
             return true;
         }finally{world.discardNativeResidentReads();}
@@ -3413,13 +3421,53 @@ final class LiveResidentMobs {
         }finally{world.discardNativeResidentReads();}
     }
     StockFollowParent nativeFollowParent(UUID id){var m=mobs.get(id);return m==null?null:m.nativeParent;}
+    private record ParentTerracePeer(UUID who,int entity,Vec3 feet){}
+    /** Freeze only the existing initially same-height stationary kin
+     * cohort. A current different-height or changed peer never starts
+     * this lane; every turn rechecks the real same ordinary actor body. */
+    private List<ParentTerracePeer> parentTerraceRoster(Mob child){
+        if(child.growth.age()>=-1||child.name.equals("minecraft:sheep")&&child.growth.age()>=-1201
+                ||child.name.equals("minecraft:chicken")||mobs.size()<2||mobs.size()>3)return null;
+        var before=child.parentTerracePeers;
+        if(before==null){
+            if(child.age!=0||!child.ground)return null;
+            var rows=new ArrayList<ParentTerracePeer>(mobs.size()-1);
+            for(var other:mobs.values())if(other!=child){
+                if(!ordinaryStillParent(child,other))return null;
+                rows.add(new ParentTerracePeer(other.uuid,other.id,other.pos));
+            }
+            return List.copyOf(rows);
+        }
+        if(before.size()!=mobs.size()-1)return null;
+        for(var row:before){
+            var other=mobs.get(row.who());
+            if(other==null||other==child||other.id!=row.entity()||!other.pos.equals(row.feet())
+                    ||!ordinaryStillParent(child,other,false))return null;
+        }
+        return before;
+    }
     private boolean tickNativeFollowParent(Mob m,ChunkPos from,LiveItemEntities owner,long gameTime)throws IOException{
-        if(owner==null||ambientSounds==null||m.look==null||!canonicalParentBody(m)||mobs.size()>5
+        var terraceRoster=parentTerraceRoster(m);
+        boolean terrace=terraceRoster!=null;
+        if(m.parentTerracePeers!=null&&!terrace){
+            // Size-boundary turns remain on the previous exact flat
+            // owner, only with the original actual same-height roster
+            // and no pending terrace jump. A changed actor is not a
+            // reason to infer a new family.
+            boolean boundary=m.growth.age()>=-1||m.name.equals("minecraft:sheep")&&m.growth.age()>=-1201;
+            if(!boundary||!m.ground||!m.farmStrollJump.equals(StockGroundMotion.Jump.REST)
+                    ||m.parentTerracePeers.size()!=mobs.size()-1)return false;
+            for(var row:m.parentTerracePeers){
+                var peer=mobs.get(row.who());
+                if(peer==null||peer.id!=row.entity()||!peer.pos.equals(row.feet())||!ordinaryStillParent(m,peer))return false;
+            }
+        }
+        if(owner==null||ambientSounds==null||m.look==null||!canonicalParentBody(m,terrace)||mobs.size()>5
                 ||!nearbyPlayers.isEmpty()||!players.isEmpty()||!naturalPlayers.isEmpty()||!owner.noSlimeReceivers(m.pos)
                 ||m.panicTicks!=0||m.target!=null||m.mate!=null||m.tempt.player()!=null||m.wanderTarget!=null
                 ||inRain(m)||m.movementEmissionLost)return false;
-        boolean mixed=mobs.size()>1&&ordinaryFarmCohort(m,from,owner);
-        if(!mixed){
+        boolean mixed=!terrace&&mobs.size()>1&&ordinaryFarmCohort(m,from,owner);
+        if(!mixed&&!terrace){
             if(mobs.size()>3)return false;
             for(var other:mobs.values())if(other!=m&&!ordinaryStillParent(m,other))return false;
         }
@@ -3450,32 +3498,39 @@ final class LiveResidentMobs {
         if(babyVoice!=null)voice=new ResidentIdleAmbient.Kind(babyVoice+"ambient",voice.source(),voice.volume(),voice.interval());
         boolean sheep=m.name.equals("minecraft:sheep");
         var eat=sheep?new StockFollowParent.Eat(before,m.baby(),meal->world.nativeSheepTravelFood(m.pos,meal)):null;
-        world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,true,true);
+        world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,m.ground,true);
         try{
             // Lower Stroll still runs with FollowParent active: its
             // START path precedes the actual full-pass parent TICK.
             var turn=StockPigStroll.step(swarm,m.id,m.age+1,m.noAction+1,voice,m.pos,m.presentation.silent(),
-                    m.baby()?1.5F:1F,nativeFarmSearch(m),eat);
+                    m.baby()?1.5F:1F,terrace?nativeFarmTerraceSearch(m):nativeFarmSearch(m),eat);
             if(turn==null)return false;
             var nav=turn.nav();var fence=turn.fence();
-            if(turn.started()){
+            if(turn.started()&&m.ground){
                 var goal=turn.target();
-                if(goal==null||goal.y()!=m.pos.y())return false;
+                if(goal==null||!terrace&&goal.y()!=m.pos.y())return false;
                 var path=world.nativeGroundAnimalPath(m.pos,goal,(float)m.width(),(float)m.height());
-                if(path==null||path.nodes().stream().anyMatch(n->n.pos().y()!=m.pos.y()))return false;
+                if(path==null||!terrace&&path.nodes().stream().anyMatch(n->n.pos().y()!=m.pos.y()))return false;
                 fence=world.nativePassiveFarmFollowFence(m.pos);if(fence==null)return false;
                 nav.request(path,m.pos,1);
+            }else if(turn.started()&&terrace){
+                // Stroll's positional move_to(null) releases the path on
+                // a dry airborne creation refusal. FollowParent's
+                // entity move_to below instead retains the old path.
+                nav.stop();if(!nav.waiting())fence=null;
             }
             double parentSpeed=m.name.equals("minecraft:cow")||m.name.equals("minecraft:mooshroom")?1.25:1.1;
             if(due){
                 var goal=world.nativeParentTarget(adult.pos,(float)m.height());
-                if(goal==null||goal.y()!=m.pos.y())return false;
-                if(nav.needsSearch(goal)){
-                    var path=world.nativeGroundAnimalPath(m.pos,goal,(float)m.width(),(float)m.height());
-                    if(path==null||path.nodes().stream().anyMatch(n->n.pos().y()!=m.pos.y()))return false;
-                    fence=world.nativePassiveFarmFollowFence(m.pos);if(fence==null)return false;
-                    nav.request(path,m.pos,parentSpeed);
-                }else nav.request(null,m.pos,parentSpeed);
+                if(goal==null||!terrace&&goal.y()!=m.pos.y())return false;
+                if(m.ground){
+                    if(nav.needsSearch(goal)){
+                        var path=world.nativeGroundAnimalPath(m.pos,goal,(float)m.width(),(float)m.height());
+                        if(path==null||!terrace&&path.nodes().stream().anyMatch(n->n.pos().y()!=m.pos.y()))return false;
+                        fence=world.nativePassiveFarmFollowFence(m.pos);if(fence==null)return false;
+                        nav.request(path,m.pos,parentSpeed);
+                    }else nav.request(null,m.pos,parentSpeed);
+                }else if(!terrace)return false;
             }
             var meal=eat!=null&&full?eat.tick():StockSheepEat.Food.NONE;
             // EAT is posted before ageUp(60,false). Native refreshSize
@@ -3490,6 +3545,9 @@ final class LiveResidentMobs {
             // receipt, including age -1201 which would grow in the late step.
             if(mixed&&meal!=StockSheepEat.Food.NONE&&m.baby()&&m.growth.age()>=-1201)return false;
             boolean lateGrowth=mixed&&m.growth.age()==-1;
+            // Terrace roster requires a growth horizon beyond this
+            // ordinary meal; the existing isolated room proof owns all
+            // size-boundary turns.
             float oldW=(float)m.width(),oldH=(float)m.height();
             float width=oldW,height=oldH;
             if(grows){
@@ -3502,15 +3560,15 @@ final class LiveResidentMobs {
                 if(grows)return false;
                 fence=passiveFarmDelay(m,nav,fence,gameTime);if(fence==null)return false;
             }
-            var waypoint=nav.tick(m.pos,width,true,gameTime);
+            var waypoint=nav.tick(m.pos,width,m.ground,gameTime);
             if(waypoint!=null){
                 Double y=world.nativeGroundFollowY(waypoint,height);
-                if(y==null||y!=m.pos.y())return false;
+                if(y==null||!terrace&&(y!=m.pos.y()||!m.ground))return false;
                 nav.groundedWanted(y);
             }
             nav.controls(m.pos,groundTemptBase(m));
-            var control=StockGroundMotion.control(m.pos,m.velocity,m.yaw,true,nav.wanted(),nav.moveSpeed(),StockGroundMotion.Jump.REST);
-            if(control.lifted()||control.jump().moving())return false;
+            var control=StockGroundMotion.control(m.pos,m.velocity,m.yaw,m.ground,nav.wanted(),nav.moveSpeed(),terrace?m.farmStrollJump:StockGroundMotion.Jump.REST);
+            if(!terrace&&(control.lifted()||control.jump().moving()))return false;
             var wanted=control.wanted();
             var body=m.box();
             if(grows){
@@ -3548,24 +3606,35 @@ final class LiveResidentMobs {
                 grownEnd=adultFloor.move().position();
                 if(!grownEnd.equals(world.residentGrowth(grownEnd,oldW,oldH,adultW,adultH)))return false;
             }
-            var floor=world.simpleDryFloorCarry(m.pos,width,height,wanted,true);
-            if(floor==null||floor.honey()||floor.friction()!=.6F||floor.speed()!=1F)return false;
-            // Use the existing native growth room owner; never assume
-            // flat support alone guarantees the same unshifted position.
-            if(grows&&!m.pos.equals(world.residentGrowth(m.pos,oldW,oldH,width,height)))return false;
-            var move=floor.move();var at=move.position();
+            var resolved=wanted;Vec3 carried=new Vec3(wanted.x(),0,wanted.z());
+            LiveItemEntities.Move move;
+            if(terrace){
+                var carry=nativeFarmTerraceCarry(m,control,sheep);
+                if(carry==null)return false;
+                move=carry.move();resolved=carry.resolved();carried=carry.carried();
+            }else{
+                var floor=world.simpleDryFloorCarry(m.pos,width,height,wanted,true);
+                if(floor==null||floor.honey()||floor.friction()!=.6F||floor.speed()!=1F)return false;
+                // Use the existing native growth room owner; never assume
+                // flat support alone guarantees the same unshifted position.
+                if(grows&&!m.pos.equals(world.residentGrowth(m.pos,oldW,oldH,width,height)))return false;
+                move=floor.move();
+            }
+            var at=move.position();
             if(lateGrowth&&!at.equals(grownEnd))return false;
-            if(!move.onGround()||at.y()!=m.pos.y()||!from.equals(ChunkPos.containing(at.x(),at.z())))return false;
-            var actual=new Vec3(at.x()-m.pos.x(),0,at.z()-m.pos.z());
-            float distance=m.moveEmissionDistance+(float)(Math.sqrt(wanted.x()*wanted.x()+wanted.z()*wanted.z())*(double).6F);
-            boolean step=distance>m.nextEmissionStep;
+            if(!terrace&&(!move.onGround()||at.y()!=m.pos.y())||!from.equals(ChunkPos.containing(at.x(),at.z())))return false;
+            var actual=new Vec3(at.x()-m.pos.x(),at.y()-m.pos.y(),at.z()-m.pos.z());
+            var fall=calcite.game.BodyKinematics.fall(m.fallDistance,actual.y(),false,false,move.onGround());
+            if(terrace&&(fall.pendingDistance()>3||fall.landedDistance().isPresent()&&fall.landedDistance().getAsDouble()>3))return false;
+            float distance=m.moveEmissionDistance+(float)(Math.sqrt(resolved.x()*resolved.x()+resolved.z()*resolved.z())*(double).6F);
+            boolean step=move.onGround()&&distance>m.nextEmissionStep;
             if(grows&&step)return false;
             var sound=step?neutralAdultStep(m,at):null;
             if(sound!=null&&babyVoice!=null)sound=new ResidentIdleAmbient.Sound(new ResidentIdleAmbient.Kind(
                     babyVoice+"step",sound.kind().source(),sound.kind().volume(),sound.kind().interval()),at,sound.pitch());
-            if(step){
-                if(sound==null||!world.acceptNativeNeutralMovementEvents(m.uuid,move,m.pos,
-                        width,height,wanted,true,false))return false;
+            if(step||fall.landedDistance().isPresent()){
+                if(step&&sound==null||!world.acceptNativeNeutralMovementEvents(m.uuid,move,m.pos,
+                        width,height,wanted,step,fall.landedDistance().isPresent()))return false;
             }else if(!world.acceptNativeResidentReads(move,m.pos,width,height,wanted,actual))return false;
             if(eat!=null){
                 if(meal!=StockSheepEat.Food.NONE&&!world.nativeSheepTravelMeal(m.uuid,m.pos,oldH))
@@ -3593,8 +3662,11 @@ final class LiveResidentMobs {
             if(look!=null)m.look.at(new Vec3(m.pos.x()+look.relX(),m.pos.y(),m.pos.z()+look.relZ()),m.eyeHeight(),10F);
             nav.publishRemaining(m.path);m.pathTarget=nav.target();m.nativeGroundEntityPath=true;m.stockEntityPath=true;
             m.pitch=m.look.tick(m.pos,m.eyeHeight(),!m.path.isEmpty());m.look.body(m.pos,at,m.yaw);
-            m.velocity=StockGroundMotion.velocity(new Vec3(wanted.x(),0,wanted.z()),true,false);
-            m.nativeParent=null;relocate(m,at);
+            m.velocity=StockGroundMotion.velocity(carried,m.ground,false);
+            if(terrace)m.farmStrollJump=control.jump();
+            m.parentTerracePeers=terraceRoster;
+            m.fallDistance=fall.pendingDistance();
+            m.nativeParent=null;relocate(m,at);m.ground=move.onGround();
             m.parent=parent;m.parentRecalc=recalc;m.parentRequests=requests;
             m.nativeParent=new StockFollowParent(new StockPigStroll.State(turn.voice(),look,turn.running(),turn.target(),nav,fence),
                     parent,recalc,requests,eat==null?0:eat.remaining,eat!=null&&eat.running);
@@ -3925,8 +3997,9 @@ final class LiveResidentMobs {
     }
     StockPigStroll.State nativeFarmStroll(UUID id){var m=mobs.get(id);return m==null?null:m.pigStroll;}
     StockPigStroll.State nativePigStroll(UUID id){return nativeFarmStroll(id);}
-    private FarmLookRoster ordinaryFarmObserver(Mob m){
-        if(players.size()!=1||nearbyPlayers.size()!=1||naturalPlayers.size()!=1||!m.ground)return null;
+    private FarmLookRoster ordinaryFarmObserver(Mob m){return ordinaryFarmObserver(m,false);}
+    private FarmLookRoster ordinaryFarmObserver(Mob m,boolean retainedAir){
+        if(players.size()!=1||nearbyPlayers.size()!=1||naturalPlayers.size()!=1||!m.ground&&!retainedAir)return null;
         var entry=players.entrySet().iterator().next();var p=entry.getValue();
         if(!knownOrdinaryStandingPlayer(entry.getKey(),p))return null;
         return new FarmLookRoster(entry.getKey(),p.entity(),p.position(),playerPresence);
@@ -3938,42 +4011,44 @@ final class LiveResidentMobs {
     private FarmLookRoster currentFarmLook(Mob m){
         // A single actual, ordinary, continuously present stationary
         // observer with no tempting item takes the original lower-goal lane.
-        var cut=ordinaryFarmObserver(m);
+        var cut=ordinaryFarmObserver(m,m.farmLookRoster!=null);
         if(cut==null||farmTempting(m,players.get(cut.who())))return null;
         return m.farmLookRoster==null?m.age==0?cut:null:m.farmLookRoster.equals(cut)?cut:null;
     }
     private void transferFarmTempt(Mob m){
-        if(m.farmTempt||!m.ground||m.fallDistance!=0)return;
+        if(m.farmTempt)return;
         // Lower Stroll and Look have a real continuous prior stream.
         // The same observer's new item can now select the actual higher
         // Tempt controller on its native next full pass. Do no extra
         // terrain or observer proof on the ordinary non-transition turn.
         if(m.pigStroll!=null&&m.farmLookRoster!=null){
             var player=players.get(m.farmLookRoster.who());
-            if(player!=null&&farmTempting(m,player)&&m.farmLookRoster.equals(ordinaryFarmObserver(m))
+            if(player!=null&&farmTempting(m,player)&&m.farmLookRoster.equals(ordinaryFarmObserver(m,true))
                     &&canonicalFarmStroll(m))m.farmTempt=true;
             return;
         }
         // The preceding exact Tempt body already established the current
         // path, look and voice clocks. Transfer before its first real
         // full-pass STOP following the same observer's food withdrawal.
-        // Existing uninterrupted/moving Tempt and jump paths stay unchanged.
+        // A continuously retained stationary observer also transfers
+        // the actual in-flight MoveControl operation. The uninterrupted
+        // moving-player owner remains independent.
         if(m.groundMotion==null||m.groundFollow==null||m.groundFollowFence==null
-                ||m.motionObserver==null||m.tempt.player()==null||!runsOrdinaryGoals(m)
-                ||!m.groundJump.equals(StockGroundMotion.Jump.REST))return;
+                ||m.motionObserver==null||m.tempt.player()==null||!runsOrdinaryGoals(m))return;
         var player=players.get(m.motionObserver.who());var running=m.tempt.running();
         if(player==null||running==null||tempts(m,player,running))return;
-        var cut=ordinaryFarmObserver(m);
+        var cut=ordinaryFarmObserver(m,true);
         if(!m.motionObserver.equals(cut)||!cut.who().equals(m.tempt.player())||!canonicalFarmStroll(m))return;
         m.pigStroll=new StockPigStroll.State(m.groundMotion,null,false,null,m.groundFollow,m.groundFollowFence);
         m.farmTempt=true;m.farmLookRoster=cut;
+        m.farmStrollJump=m.groundJump;m.groundJump=StockGroundMotion.Jump.REST;
         m.groundMotion=null;m.motionObserver=null;m.groundFollow=null;m.groundFollowFence=null;
     }
     ResidentTemptGoal.View nativeFarmTemptView(UUID id){var m=mobs.get(id);return m==null||m.tempt==null?null:m.tempt.view();}
     private boolean tickNativeFarmStroll(Mob m,ChunkPos from,LiveItemEntities owner,long gameTime)throws IOException{
         var sheepBefore=m.sheepTravel;boolean sheep=sheepBefore!=null;
         boolean noPlayers=players.isEmpty()&&nearbyPlayers.isEmpty()&&naturalPlayers.isEmpty();
-        var observer=noPlayers||sheep?null:m.farmTempt?ordinaryFarmObserver(m):currentFarmLook(m);
+        var observer=noPlayers||sheep?null:m.farmTempt?ordinaryFarmObserver(m,m.farmLookRoster!=null):currentFarmLook(m);
         if(m.farmTempt&&(observer==null||!observer.equals(m.farmLookRoster))
                 ||m.farmLookRoster!=null&&observer==null||!noPlayers&&observer==null)return false;
         if(owner==null||ambientSounds==null||m.look==null||!(sheep?canonicalSheepTravel(m):canonicalFarmStroll(m))
@@ -3982,8 +4057,9 @@ final class LiveResidentMobs {
                 ||m.wanderTarget!=null||inRain(m)||m.movementEmissionLost)return false;
         // All already admitted solitary adult dry farm bodies share the
         // same terrain path and ongoing MoveControl jump operation.
-        // Other goals, peers and active cohorts retain their old fences.
-        boolean terrace=noPlayers&&!m.farmTempt&&mobs.size()==1&&!m.noGravity;
+        // The previous single ordinary stationary observer may keep
+        // its actual path; new peers and active cohorts remain fenced.
+        boolean terrace=(noPlayers||!sheep&&observer!=null)&&mobs.size()==1&&!m.noGravity;
         if(!terrace&&!m.farmStrollJump.equals(StockGroundMotion.Jump.REST))return false;
         var before=sheep?sheepBefore.stroll():m.pigStroll;
         StockPigStroll.LookInput lookInput=null;
@@ -4040,6 +4116,8 @@ final class LiveResidentMobs {
                 fence=noPlayers?world.nativePassiveFarmFollowFence(m.pos):world.nativeGroundFollowFence(m.pos);
                 if(fence==null)return false;
                 nav.request(path,m.pos,1.0);
+            }else if(turn.started()&&terrace){
+                nav.stop();if(!nav.waiting())fence=null;
             }
             if(temptTick){
                 var target=players.get(temptCandidate.player());
@@ -4047,14 +4125,16 @@ final class LiveResidentMobs {
                 if(distanceSquared(m.pos,target.position())<6.25){nav.stop();fence=null;}
                 else{
                     var goal=world.nativeParentTarget(target.position(),(float)m.height());
-                    if(goal==null||goal.y()!=m.pos.y())return false;
+                    if(goal==null||!terrace&&goal.y()!=m.pos.y())return false;
                     double speed=groundTemptModifier(m);
-                    if(nav.needsSearch(goal)){
-                        var path=world.nativeGroundAnimalPath(m.pos,goal,(float)m.width(),(float)m.height());
-                        if(path==null||path.nodes().stream().anyMatch(n->n.pos().y()!=m.pos.y()))return false;
-                        fence=world.nativeGroundFollowFence(m.pos);if(fence==null)return false;
-                        nav.request(path,m.pos,speed);
-                    }else nav.request(null,m.pos,speed);
+                    if(m.ground){
+                        if(nav.needsSearch(goal)){
+                            var path=world.nativeGroundAnimalPath(m.pos,goal,(float)m.width(),(float)m.height());
+                            if(path==null||!terrace&&path.nodes().stream().anyMatch(n->n.pos().y()!=m.pos.y()))return false;
+                            fence=world.nativeGroundFollowFence(m.pos);if(fence==null)return false;
+                            nav.request(path,m.pos,speed);
+                        }else nav.request(null,m.pos,speed);
+                    }else if(!terrace)return false;
                 }
             }
             // GroundPathNavigation cannot create a dry airborne route.
@@ -4072,7 +4152,7 @@ final class LiveResidentMobs {
             }
             nav.controls(m.pos,sheep?(double).23F:m.name.equals("minecraft:pig")?.25:(double).2F);
             var control=StockGroundMotion.control(m.pos,m.velocity,m.yaw,m.ground,nav.wanted(),nav.moveSpeed(),terrace?m.farmStrollJump:StockGroundMotion.Jump.REST);
-            if(!terrace&&(control.lifted()||control.jump().moving())||m.farmTempt&&!m.ground)return false;
+            if(!terrace&&(control.lifted()||control.jump().moving()||m.farmTempt&&!m.ground))return false;
             var wanted=control.wanted();
             if(!isolatedDryCarry(m,wanted))return false;
             LiveItemEntities.Move move;
@@ -4105,7 +4185,7 @@ final class LiveResidentMobs {
                 move=floor.move();
             }
             var at=move.position();
-            if(m.farmTempt&&(!move.onGround()||at.y()!=m.pos.y()))return false;
+            if(!terrace&&m.farmTempt&&(!move.onGround()||at.y()!=m.pos.y()))return false;
             if(!from.equals(ChunkPos.containing(at.x(),at.z())))return false;
             var actual=new Vec3(at.x()-m.pos.x(),at.y()-m.pos.y(),at.z()-m.pos.z());
             var fall=calcite.game.BodyKinematics.fall(m.fallDistance,actual.y(),false,false,move.onGround());
