@@ -224,12 +224,16 @@ public final class AuthoritativeMovement {
         private final float distance,fly,nextStep;
         private final boolean known,step;
         private final Boolean waterPose;
+        private final boolean wetStep;
+        private final Vec3 emissionVelocity;
         private boolean published,closed,poseSettled;
-        private DryServerTravel(Physics source,Physics travelled,float distance,float fly,float nextStep,boolean step,Boolean waterPose){
+        private DryServerTravel(Physics source,Physics travelled,float distance,float fly,float nextStep,boolean step,Boolean waterPose,boolean wetStep,Vec3 emissionVelocity){
             this.source=source;this.travelled=travelled;entryProfile=profile;settledProfile=profile;
-            this.distance=distance;this.fly=fly;this.nextStep=nextStep;known=dryEmissionKnown;this.step=step;this.waterPose=waterPose;
+            this.distance=distance;this.fly=fly;this.nextStep=nextStep;known=dryEmissionKnown;this.step=step;this.waterPose=waterPose;this.wetStep=wetStep;this.emissionVelocity=emissionVelocity;
         }
         public boolean stepped(){return step;}
+        public boolean wetStoneStep(){return wetStep;}
+        public Vec3 emissionVelocity(){return emissionVelocity;}
         public BlockPos endSupport(){return travelled.supportingBlock();}
         public Vec3 end(){return travelled.position();}
         public void bodyBack(){
@@ -264,7 +268,7 @@ public final class AuthoritativeMovement {
         return heldServerVector(physics.velocity(),false,false);
     }
     public Vec3 heldWaterServerVector(Vec3 pushed,boolean swimming,boolean fluidAbove){
-        if(!dryEmissionKnown||stockShift||swimming&&!stockSprintRequested||physics.onGround()||physics.supportingBlock()!=null)return null;
+        if(!dryEmissionKnown||stockShift||swimming&&!stockSprintRequested)return null;
         var wanted=heldServerVector(pushed,true,stockSwimPose);
         if(wanted==null)return null;
         if(swimming){
@@ -331,35 +335,64 @@ public final class AuthoritativeMovement {
         float fly=dryFlyDistance+(float)(Math.sqrt(d.x()*d.x()+d.y()*d.y()+d.z()*d.z())*(double).6F);
         boolean step=groundFloor&&distance>dryNextStep;
         float next=step?(float)((int)distance+1L):dryNextStep;
-        return new DryServerTravel(prior,carried,distance,fly,next,step,null);
+        return new DryServerTravel(prior,carried,distance,fly,next,step,null,false,null);
     }
 
-    /** Native non-sprinting player Living.travel_in_water after its
-     * verified base current. The existing collider still owns the actual
-     * movement. Only a completely free path and plain standing water/air
-     * are supplied by the stock source here; no ledge jump or climb. */
+    public enum WaterStanding { AIR, WATER, STONE, UNPROVED }
+
+    /** Native ordinary Living.travel_in_water, including an already
+     * verified flat unit-stone support. Actual held voxel resolution is
+     * still mandatory. No sidewall, ledge, bounce or arbitrary floor
+     * collision is accepted by this source. */
     public DryServerTravel prepareHeldWaterServerTravel(Vec3 pushed,boolean swimming,boolean fluidAbove,
-            java.util.function.Predicate<Vec3> standingWater){
+            Integer floorTop,java.util.function.Function<BlockPos,WaterStanding> material){
         var wanted=heldWaterServerVector(pushed,swimming,fluidAbove);if(wanted==null)return null;
         var s=snapshot();var prior=physics;var p=prior.position();var b=profile.body();
-        var snapped=new Physics(p,wanted,false,prior.horizontalCollision(),prior.verticalCollision(),
-                prior.verticalBelow(),null,false);
+        var support=prior.supportingBlock();
+        if(floorTop==null&&(prior.onGround()||support!=null)||floorTop!=null&&p.y()<floorTop||
+                support!=null&&(floorTop==null||support.y()!=floorTop-1||material.apply(support)!=WaterStanding.STONE))return null;
+        var snapped=new Physics(p,wanted,prior.onGround(),prior.horizontalCollision(),prior.verticalCollision(),
+                prior.verticalBelow(),support,false);
         var input=new Snapshot(snapped,s.facing(),s.profile(),s.firstGood(),s.lastGood(),s.knownMovement(),
                 s.tick(),s.movePackets(),s.knownPackets(),s.floating(),s.floatingTicks(),s.loaded(),s.awaitingTeleport());
         var move=((MovementCollisionWorld)world).heldDryPlayerMove(input,wanted);
-        if(move==null||move.hitX()||move.hitZ()||move.onGround()||move.support()!=null||
-                !move.displacement().equals(wanted)||wanted.y()!=0&&move.verticalCollision())return null;
-        var at=move.updatePosition()?AuthoritativeMovement.add(p,move.displacement()):p;
-        double y=wanted.y()*(double).8F,gravity=b.gravity();
+        if(move==null||move.hitX()||move.hitZ())return null;
+        var d=move.displacement();
+        double expectedY=floorTop==null?wanted.y():Math.max(wanted.y(),floorTop-p.y());
+        boolean hit=wanted.y()!=expectedY;
+        if(d.x()!=wanted.x()||d.z()!=wanted.z()||d.y()!=expectedY||wanted.y()!=0&&
+                (move.verticalCollision()!=hit||move.verticalBelow()!=hit||move.onGround()!=hit)||
+                move.onGround()&&(move.support()==null||floorTop==null||move.support().y()!=floorTop-1||
+                        material.apply(move.support())!=WaterStanding.STONE)||
+                !move.onGround()&&move.support()!=null)return null;
+        var at=move.updatePosition()?AuthoritativeMovement.add(p,d):p;
+        // Body.bounce_after for a real downward plain-stone collision.
+        // The old vertical bits on a zero-Y client-owned move don't
+        // independently cause restitution in native went.vertically.
+        double bounceY=hit?(-wanted.y())*0.0:wanted.y();
+        var emitted=new Vec3(wanted.x(),bounceY,wanted.z());
+        double y=bounceY*(double).8F,gravity=b.gravity();
         if(!stockSprintRequested&&gravity!=0)y=wanted.y()<=0&&Math.abs(y-.005)>=.003&&Math.abs(y-gravity/16)<.003?-.003:y-gravity/16;
         double across=stockSprintRequested?(double).9F:(double).8F;
         var velocity=new Vec3(wanted.x()*across,y,wanted.z()*across);
-        var carried=new Physics(at,velocity,false,false,move.verticalCollision(),move.verticalBelow(),null,false);
-        float distance=dryMoveDistance+(float)(Math.sqrt(wanted.x()*wanted.x()+wanted.z()*wanted.z())*(double).6F);
-        float fly=dryFlyDistance+(float)(Math.sqrt(wanted.x()*wanted.x()+wanted.y()*wanted.y()+wanted.z()*wanted.z())*(double).6F);
-        boolean swim=distance>dryNextStep&&standingWater.test(at);
-        float next=swim?(float)((int)distance+1L):dryNextStep;
-        return new DryServerTravel(prior,carried,distance,fly,next,swim,swimming);
+        var carried=new Physics(at,velocity,move.onGround(),false,move.verticalCollision(),move.verticalBelow(),move.support(),false);
+        float distance=dryMoveDistance+(float)(Math.sqrt(d.x()*d.x()+d.z()*d.z())*(double).6F);
+        float fly=dryFlyDistance+(float)(Math.sqrt(d.x()*d.x()+d.y()*d.y()+d.z()*d.z())*(double).6F);
+        var endSupport=move.support();
+        var stood=endSupport==null?containing(new Vec3(at.x(),at.y()-(double)1e-5F,at.z())):endSupport;
+        var standing=material.apply(stood);
+        if(standing==WaterStanding.UNPROVED)return null;
+        boolean emit=distance>dryNextStep&&standing!=WaterStanding.AIR;
+        boolean wetStep=emit&&move.onGround()&&!swimming;
+        if(wetStep){
+            // Native Step uses both effect (.2F) and standing (1e-5F).
+            // This ordinary supported source only owns their same stone
+            // block; a retained off-plane different effect is not guessed.
+            var effect=new BlockPos(stood.x(),(int)Math.floor(at.y()-(double).2F),stood.z());
+            if(!effect.equals(stood)||standing!=WaterStanding.STONE)return null;
+        }
+        float next=emit?(float)((int)distance+1L):dryNextStep;
+        return new DryServerTravel(prior,carried,distance,fly,next,emit,swimming,wetStep,emitted);
     }
 
     /** Apply the look carried by a use-item packet without changing position or velocity. */

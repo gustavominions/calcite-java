@@ -278,6 +278,7 @@ final class LiveResidentMobs {
         Vec3 stockChickenGiftAt;
         WorldgenRandom.Legacy.State terminalFarmDeathRandom;
         StockFloatGoal.State floatGoal;
+        boolean floatWet,floatBoundary;
         StockDryStroll.State dryStroll;
         StockSheepEat.State sheepEat;
         StockSheepTravel sheepTravel;
@@ -290,7 +291,7 @@ final class LiveResidentMobs {
         StockGroundBreed groundBreed;
         StockChickenTravel chickenTravel;
         void retireSavedAmbient(){
-            floatGoal=null;dryStroll=null;
+            floatGoal=null;dryStroll=null;floatWet=false;floatBoundary=false;
             if(groundZombie!=null){
                 attackDelay=Math.max(attackDelay,groundZombie.untilAttack()+1);groundZombie=null;
                 ambientUnproved=true;path.clear();pathTarget=null;nativeGroundEntityPath=false;stockEntityPath=false;
@@ -2298,7 +2299,7 @@ final class LiveResidentMobs {
                 tickAnimal(m,owner,activate);turn.complete(BodyPost.GROUND,from);
                 return;
             }
-            m.floatGoal=null; // unproved movement/look/peer, never restart a partial stream
+            m.floatGoal=null;m.floatWet=false;m.floatBoundary=false; // unproved movement/look/peer, never restart a partial stream
         }
         // Native Mob.base_tick_end is before AI and before the zombie's
         // later burn roll. Only the continuously witnessed seeded idle
@@ -4335,6 +4336,7 @@ final class LiveResidentMobs {
         finishOrdinaryBodyRain(m,true);return true;
     }
     private boolean tickNativeFloatGoal(Mob m,LiveItemEntities owner){
+        if(m.floatBoundary)return tickNativeFarmFluidBoundary(m,owner,m.floatGoal,m.floatWet,m.shallowWaterDistance,m.nextEmissionStep);
         if(owner==null||!players.isEmpty()||!nearbyPlayers.isEmpty()||!naturalPlayers.isEmpty()
                 ||ambientSounds==null||m.ground||m.noAi()||m.health!=m.type.health()||m.fireTicks!=0||m.air!=300
                 ||m.stuck!=LiveItemEntities.ResidentStuck.NONE||m.pendingLidMove||m.wanderTarget!=null
@@ -4344,7 +4346,7 @@ final class LiveResidentMobs {
         var turn=world.nativeFloatGoalTravel(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),m.velocity,m.noGravity,
                 m.shallowWaterDistance,wanted->isolatedDryCarry(m,wanted)&&owner.simpleCarryResidents(m.box(),wanted),
                 (depth,search)->StockFloatGoal.step(m.floatGoal,m.id,m.age+1,m.noAction+1,depth,voice,m.pos,m.presentation.silent(),search));
-        if(turn==null)return false;
+        if(turn==null)return tickNativeFarmFluidBoundary(m,owner,m.floatGoal,m.floatWet,m.shallowWaterDistance,m.nextEmissionStep);
         // The actual physical cut is one held column, no peer or outside
         // chunk admission. Publish body stream once, in body tick order.
         if(turn.goal().ambient()!=null)ambientSounds.accept(turn.goal().ambient());
@@ -4360,11 +4362,38 @@ final class LiveResidentMobs {
         relocate(m,water.move().position());m.velocity=water.velocity();m.ground=false;m.fallDistance=0;
         // Ordinary relocation retires a private body stream. This exact
         // accepted self-travel alone legitimately carries its successor.
-        m.floatGoal=turn.goal().next();
+        m.floatGoal=turn.goal().next();m.floatWet=true;
         // The native inside tail still asks ordinary rain. Its actual
         // held source read is distinct from the fluid/body movement proof.
         finishOrdinaryBodyRain(m,true);
         return true;
+    }
+    private boolean tickNativeFarmFluidBoundary(Mob m,LiveItemEntities owner,StockFloatGoal.State state,boolean wasWet,
+            float distance,float nextStep){
+        if(owner==null||mobs.size()!=1||!players.isEmpty()||!nearbyPlayers.isEmpty()||!naturalPlayers.isEmpty()
+                ||ambientSounds==null||m.ground||m.noAi()||m.health!=m.type.health()||m.fireTicks!=0||m.air<0||m.air>300
+                ||m.stuck!=LiveItemEntities.ResidentStuck.NONE||m.pendingLidMove||m.wanderTarget!=null
+                ||!m.path.isEmpty()||m.target!=null||m.mate!=null||m.yaw!=0||!Float.isFinite(m.pitch)
+                ||m.look==null||m.home!=null||!m.persistent()||m.panicTicks!=0||m.frozenTicks!=0||m.damageCooldown!=0
+                ||m.floatGoal!=state||m.nativeBodyRandom||!knownCarryPeer(m)||!simpleVerticalBody(m,owner,m.column())
+                ||!(m.name.equals("minecraft:cow")||m.name.equals("minecraft:mooshroom")||m.name.equals("minecraft:pig")))return false;
+        var voice=ResidentIdleAmbient.stock(m.name,m.appearance==null?"minecraft:classic":m.appearance.sound());
+        var turn=world.nativeFarmFluidTravel(m.uuid,m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),m.velocity,
+                m.noGravity,m.age==0,wasWet,m.presentation.silent(),m.air,m.fallDistance,distance,nextStep,state,m.id,m.age+1,m.noAction+1,voice,
+                wanted->isolatedDryCarry(m,wanted)&&owner.simpleCarryResidents(m.box(),wanted));
+        if(turn==null)return false;
+        if(turn.splash()!=null)ambientSounds.accept(turn.splash());
+        if(turn.goal().ambient()!=null)ambientSounds.accept(turn.goal().ambient());
+        m.noAction++;
+        var look=turn.goal().next().look();
+        if(look!=null)m.look.at(new Vec3(m.pos.x()+look.relX(),m.pos.y(),m.pos.z()+look.relZ()),m.eyeHeight(),10F);
+        m.pitch=m.look.tick(m.pos,m.eyeHeight(),false);
+        m.look.body(m.pos,turn.move().position(),m.yaw);
+        if(turn.swim()!=null)ambientSounds.accept(turn.swim());
+        relocate(m,turn.move().position());m.velocity=turn.velocity();m.ground=false;m.fallDistance=turn.fall();
+        m.air=turn.air();m.airObserved=true;m.shallowWaterDistance=turn.distance();m.nextEmissionStep=turn.nextStep();
+        m.floatGoal=turn.goal().next();m.floatWet=turn.wet();m.floatBoundary=true;
+        finishOrdinaryBodyRain(m,true);return true;
     }
     private void tickIdleAmbient(Mob m,LiveItemEntities owner,boolean sunDue){
         if(ambientSounds==null||m.ambientUnproved){m.retireSavedAmbient();return;}

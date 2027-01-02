@@ -30,7 +30,12 @@ final class StockFloatGoal {
     record Turn(State next,boolean jump,ResidentIdleAmbient.Sound ambient){}
     static Turn step(State before,int entity,int tick,int noAction,double waterDepth,
                      ResidentIdleAmbient.Kind ambient,Vec3 at,boolean silent,Search search){
-        if(before==null||ambient==null||tick<1||!(waterDepth>0)||!Double.isFinite(waterDepth))return null;
+        return step(before,entity,tick,noAction,waterDepth,ambient,at,silent,search,false);
+    }
+    static Turn step(State before,int entity,int tick,int noAction,double waterDepth,
+                     ResidentIdleAmbient.Kind ambient,Vec3 at,boolean silent,Search search,boolean boundary){
+        if(before==null||ambient==null||tick<1||waterDepth<0||!Double.isFinite(waterDepth)
+                ||!boundary&&!(waterDepth>0))return null;
         var random=WorldgenRandom.Legacy.fromState(before.random());
         // Mob.base_tick_end, before the goals. Even a Silent mob draws its
         // ambient voice pitch if due. It is dispatched only after acceptance.
@@ -54,8 +59,14 @@ final class StockFloatGoal {
                 // WaterAvoidingRandomStrollGoal in WATER has no
                 // probability draw. Try LandRandomPos(15,7), then,
                 // ONLY when all fail, DefaultRandomPos(10,7).
-                if(search==null||!search.allRejected(()->choice(random,at,15),true)
-                        ||!search.allRejected(()->choice(random,at,10),false))return null;
+                if(search==null)return null;
+                if(waterDepth>0){
+                    if(!search.allRejected(()->choice(random,at,15),true)
+                            ||!search.allRejected(()->choice(random,at,10),false))return null;
+                }else{
+                    boolean land=random.nextFloat()>=.001F;
+                    if(!search.allRejected(()->choice(random,at,10),land))return null;
+                }
             }
             // Stroll and LookAtPlayer precede LookAround, so they
             // still have the right to replace it and must draw canUse.

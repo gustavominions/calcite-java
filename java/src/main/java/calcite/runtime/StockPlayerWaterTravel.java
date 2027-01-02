@@ -10,7 +10,7 @@ import java.util.function.IntConsumer;
  * Living.travel_in_water -> body_back/STEP/inside/pose/snap, for a continuously
  * witnessed already held on-foot player. Active sprint requires an actual
  * previous wet body and accepted existing commands. No first-tick or
- * prior swim state guess, fluid-exit collision, or new receiver authority. */
+ * prior swim state guess, lateral/ledge contact, or new receiver authority. */
 final class StockPlayerWaterTravel {
     private static final VanillaWorldRegistries REG=VanillaWorldRegistries.v26_4_1();
     private static final int WATER=REG.blockTypeId("minecraft:water"),
@@ -71,13 +71,29 @@ final class StockPlayerWaterTravel {
         int y0=floor(shell.minY()),y1=floor(shell.maxY());
         if(y0<world.minY()||y1>=world.maxYExclusive())return null;
         double bottom=Math.min(feet.y(),feet.y()+wanted.y());
-        for(int z=floor(shell.minZ());z<=floor(shell.maxZ());z++)
-            for(int y=y0;y<=y1;y++)for(int x=floor(shell.minX());x<=floor(shell.maxX());x++){
+        // A single uniform, physical plain stone top under the entire
+        // ordered shell is the only newly admitted contact geometry.
+        // The existing actual collider must agree with its full-cube clip.
+        int top=floor(feet.y());
+        int x0=floor(shell.minX()),x1=floor(shell.maxX()),z0=floor(shell.minZ()),z1=floor(shell.maxZ());
+        boolean floor=top-1>=y0;
+        for(int z=z0;floor&&z<=z1;z++)for(int x=x0;floor&&x<=x1;x++)
+            floor=world.block(x&15,top-1,z&15)==STONE;
+        final Integer supportTop=floor?top:null;
+        double safeBottom=floor?Math.max(bottom,top):bottom;
+        for(int z=z0;z<=z1;z++)
+            for(int y=y0;y<=y1;y++)for(int x=x0;x<=x1;x++){
                 int state=world.block(x&15,y,z&15);
-                if(state!=0&&!water(state)&&!(state==STONE&&y+1.0<=bottom))return null;
+                if(state!=0&&!water(state)&&!(state==STONE&&y+1.0<=safeBottom))return null;
             }
-        var body=motion.prepareHeldWaterServerTravel(pushed,swimming,fluidAbove,p->water(world.block(floor(p.x())&15,
-                floor(p.y()-(double)1e-5F),floor(p.z())&15)));
+        var body=motion.prepareHeldWaterServerTravel(pushed,swimming,fluidAbove,supportTop,p->{
+            if(p.chunk().pack()!=column.pack()||p.x()<x0||p.x()>x1||p.y()<y0||p.y()>y1||p.z()<z0||p.z()>z1)
+                return AuthoritativeMovement.WaterStanding.UNPROVED;
+            int state=world.block(p.x()&15,p.y(),p.z()&15);
+            if(state==0)return AuthoritativeMovement.WaterStanding.AIR;
+            if(water(state))return AuthoritativeMovement.WaterStanding.WATER;
+            return state==STONE?AuthoritativeMovement.WaterStanding.STONE:AuthoritativeMovement.WaterStanding.UNPROVED;
+        });
         if(body==null)return null;
         boolean splash=!priorWet,swim=body.stepped();
         if(splash&&(source.step()==null||!source.items().stockPlayerStepEmpty(feet))||
@@ -105,7 +121,7 @@ final class StockPlayerWaterTravel {
             StockPlayerTravel.Step sound=null;
             try(var bodyRandom=random.lendBody()){
                 if(swim){
-                    float volume=Math.min(1F,speed(wanted)*.35F);
+                    float volume=Math.min(1F,speed(body.emissionVelocity())*.35F);
                     float pitch=1F+(bodyRandom.nextFloat()-bodyRandom.nextFloat())*.4F;
                     sound=new StockPlayerTravel.Step(body.end(),entity,"minecraft:entity.player.swim",volume,pitch);
                 }
@@ -114,12 +130,36 @@ final class StockPlayerWaterTravel {
             }
             turn=new StockPlayerTravel.Turn(source,body,entity);
             if(!feet.equals(motion.snapshot().position()))turn.publishView();
-            if(sound!=null)source.step().accept(sound);
+            if(sound!=null){
+                source.step().accept(sound);
+                // Native Player.playStepSound in water: its swim first,
+                // then block's muffled step; only one STEP post after both.
+                if(body.wetStoneStep())source.step().accept(new StockPlayerTravel.Step(body.end(),entity,
+                        "minecraft:block.stone.step",.05F,.8F));
+            }
             return new Wet(turn,sprint,swimming,motion.stockSprintRevision(),motion.stockSprintFlagRevision());
         }catch(RuntimeException failure){
             if(turn!=null)turn.close();else body.close();
             random.unproved();throw failure;
         }
+    }
+
+    /** Native player_fluids first peeks the actual sections even when
+     * the preceding wet body has just left all fluid. Carry that real
+     * read prefix into the dry body instead of introducing a FULL load
+     * on its first block read. No receipt from an unknown/foreign cut. */
+    static NativeResidentChunkReads.Plan dryExitReads(StockPlayerTravel.Source source,
+            AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel level){
+        var motion=source.motion();var delegate=source.fluids();var random=source.random();
+        if(source.level()!=level||!motion.snapshot().equals(snapshot)||delegate==null||!delegate.ownedBy(level)
+                ||random==null||!random.precise()||!motion.knownDryServerEmission())return null;
+        var feet=snapshot.position();var column=ChunkPos.containing(feet.x(),feet.z());
+        var plan=new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(ChunkPos.unpack(k)));
+        var reads=new Reads(level,delegate,plan,column);
+        var pose=snapshot.profile().body().pose();
+        double eye=feet.y()+pose.eyeHeight(snapshot.profile().body().scale());
+        var fluid=FluidCurrents.at(reads,snapshot.box(),false,new FluidCurrents.Eyes(floor(feet.x()),eye,floor(feet.z())));
+        return reads.valid&&!fluid.any()&&!fluid.waterEyes()&&!fluid.lavaEyes()&&!fluid.swimmableEyes()?plan:null;
     }
 
     /** Source-native ordered fluid facts from exactly the current held

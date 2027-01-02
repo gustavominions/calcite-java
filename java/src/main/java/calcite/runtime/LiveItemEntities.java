@@ -160,6 +160,8 @@ public final class LiveItemEntities {
     public record NativeLivingHoney(Move move,Vec3 velocity,double fall,boolean slid){}
     public record NativeLivingWater(Move move,Vec3 wanted,Vec3 velocity,float movedDistance){}
     record NativeFloatTravel(NativeLivingWater water,StockFloatGoal.Turn goal){}
+    record NativeFarmFluidTravel(Move move,Vec3 velocity,double fall,boolean wet,int air,float distance,float nextStep,
+            StockFloatGoal.Turn goal,ResidentIdleAmbient.Sound splash,ResidentIdleAmbient.Sound swim){}
     record NativeDryStroll(Move move,Vec3 velocity,double fall,StockDryStroll.Turn goal){}
     public record LivingFall(calcite.game.BodyKinematics.Fall fall,ResidentStuck stuck){}
     /** An admitted unblocked dry travel and its ordered sticky contact result. */
@@ -401,6 +403,10 @@ public final class LiveItemEntities {
         default NativeFloatTravel nativeFloatGoalTravel(Vec3 feet,float width,float height,float eyes,Vec3 velocity,
                 boolean noGravity,float movedDistance,java.util.function.Predicate<Vec3> isolated,
                 java.util.function.BiFunction<Double,StockFloatGoal.Search,StockFloatGoal.Turn> goals){return null;}
+        default NativeFarmFluidTravel nativeFarmFluidTravel(UUID source,Vec3 feet,float width,float height,float eyes,Vec3 velocity,
+                boolean noGravity,boolean first,boolean wasWet,boolean silent,int air,double fall,float distance,float nextStep,
+                StockFloatGoal.State before,int entity,int tick,int noAction,ResidentIdleAmbient.Kind voice,
+                java.util.function.Predicate<Vec3> isolated){return null;}
         /** Exact ordinary stock GroundPathNavigation target projection, where owned.
          * Detached or unproved terrain adapters retain their previous navigation lane. */
         default boolean stockGroundNavigation(){return false;}

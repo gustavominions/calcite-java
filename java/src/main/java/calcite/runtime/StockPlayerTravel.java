@@ -67,6 +67,12 @@ final class StockPlayerTravel {
         Source{Objects.requireNonNull(motion);Objects.requireNonNull(level);Objects.requireNonNull(items);
             Objects.requireNonNull(border);Objects.requireNonNull(localView);}
         Turn begin(int entity,AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel actual)throws java.io.IOException{
+            return begin(entity,snapshot,actual,()->{},null);
+        }
+        /** Exact base air recovery of a previously witnessed wet body
+         * leaving into this proved dry shell; commit it before body_back
+         * and the existing step / temporary view callbacks. */
+        Turn begin(int entity,AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel actual,Runnable dryBase,NativeResidentChunkReads.Plan dryBaseReads)throws java.io.IOException{
             if(level!=actual||!motion.snapshot().equals(snapshot)||!level.stockDryPlayerTravelReady(entity,snapshot))return null;
             var wanted=motion.heldDryServerVector();if(wanted==null)return null;
             boolean ground=snapshot.physics().onGround();
@@ -114,7 +120,7 @@ final class StockPlayerTravel {
                 // precede the native STEP event. Its full radius getChunkNow
                 // walk is x then z; the subsequent slow/stepOn read restores
                 // the current column after that walk evicts its cache entry.
-                var reads=new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(ChunkPos.unpack(k)));
+                var reads=dryBaseReads==null?new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(ChunkPos.unpack(k))):dryBaseReads;
                 var at=new BlockPos(floor(feet.x()),floor(feet.y()),floor(feet.z()));reads.load(at);
                 if(body.stepped()){
                     int x=floor(body.end().x()),z=floor(body.end().z());
@@ -123,6 +129,7 @@ final class StockPlayerTravel {
                     reads.load(at);
                 }
                 if(level.fullResidencyOrder(column)!=publication||!level.acceptResidentReads(reads)){body.close();return null;}
+                dryBase.run();
                 body.bodyBack();
                 if(bodyRandom!=null)bodyRandom.bodyBack(); // before moved_from/step/inside callbacks
                 var turn=new Turn(this,body,entity);

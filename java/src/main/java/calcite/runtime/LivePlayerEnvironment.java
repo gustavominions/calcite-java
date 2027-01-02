@@ -123,7 +123,7 @@ final class LivePlayerEnvironment {
     private boolean insideInvalid,quietAccepted,travelReadUnproved;
     // The wet base can continue only after an actual completed dry/wet
     // body + inside source. No first-tick or NBT water history is guessed.
-    private boolean travelBaseKnown,travelWasWet;
+    private boolean travelBaseKnown,travelWasWet,travelDryAfterWater;
     private static boolean ordinaryInside(AuthoritativeMovement.Snapshot motion){return ordinaryInside(motion,false);}
     private static boolean ordinaryInside(AuthoritativeMovement.Snapshot motion,boolean ownedSwim){
         var p=motion.profile();var b=p.body();var posture=p.posture();
@@ -374,7 +374,7 @@ final class LivePlayerEnvironment {
     double fallDistance(){return fall;}
     void resetFall(){fall=0;fallStart=null;}
     void clampGlidingFall(double vy){if(vy>-.5&&fall>1)fall=1;}
-    void forgetMovement(){insideTickFeet=insideFrom=insideTo=null;insideLevel=null;insideInvalid=false;resetFall();previousPosition=null;previousLevel=null;touchedWater=false;travelBaseKnown=false;travelWasWet=false;
+    void forgetMovement(){insideTickFeet=insideFrom=insideTo=null;insideLevel=null;insideInvalid=false;resetFall();previousPosition=null;previousLevel=null;touchedWater=false;travelBaseKnown=false;travelWasWet=false;travelDryAfterWater=false;
         if(enteredWater!=null)enteredWater.reset();}
     private void landed(calcite.game.Vec3 position,StockPlayVitals vitals){
         var start=fallStart;
@@ -530,6 +530,8 @@ final class LivePlayerEnvironment {
         // increases the player's fall or client movement counters here.
         StockPlayerTravel.Turn carried=null;
         StockPlayerWaterTravel.Wet wet=null;
+        boolean dryAirOwned=false;
+        boolean dryExitSource=travelBaseKnown&&(travelWasWet||travelDryAfterWater);
         if(travel!=null&&ordinaryServerBody&&!travelReadUnproved&&initialFire<=1&&fire<=0&&!lava&&!flame&&!climbing
                 &&contacts==null&&vitals.status().frozen()==0&&vitals.effects().chain().effects().isEmpty()
                 &&!insideInvalid&&(insideLevel==null||insideLevel==level)
@@ -540,8 +542,19 @@ final class LivePlayerEnvironment {
             if(water&&travelBaseKnown&&!waterObserver&&initialFire<=0){
                 wet=travel.beginWater(entity,motion,level,travelWasWet,vitals.status().air(),vitals.status()::setAir);
                 if(wet!=null)carried=wet.body();
-            }else if(!water&&(!touchedWater||travelBaseKnown&&travelWasWet)&&vitals.status().air()==300){
-                carried=travel.begin(entity,motion,level);
+            }else if(!water&&(!touchedWater||travelBaseKnown&&travelWasWet)){
+                int air=vitals.status().air();
+                if(dryExitSource&&!waterObserver&&air>=-19&&air<=300){
+                    // The native base query peeks current FULL before the
+                    // dry body. Even after its first dry turn, retain the
+                    // continuous proved fluid/air history, not a fresh
+                    // body-only receipt from an unrelated dry cell.
+                    var reads=StockPlayerWaterTravel.dryExitReads(travel,motion,level);
+                    if(reads!=null){
+                        carried=travel.begin(entity,motion,level,()->vitals.status().setAir(Math.min(300,air+4)),reads);
+                        dryAirOwned=carried!=null;
+                    }
+                }else if(!dryExitSource&&air==300)carried=travel.begin(entity,motion,level);
             }
         }
         if(travel!=null&&carried==null)travel.motion().retireDryServerEmission();
@@ -557,6 +570,7 @@ final class LivePlayerEnvironment {
             if(!quietAccepted)travelReadUnproved=true;
             travelBaseKnown=carried!=null&&quietAccepted;
             travelWasWet=travelBaseKnown&&wet!=null;
+            travelDryAfterWater=travelBaseKnown&&wet==null&&dryExitSource&&dryAirOwned;
             if(travelWasWet){
                 // Native update_pose uses the temporary feet. The held
                 // water source checked both height envelopes there; the
@@ -581,7 +595,7 @@ final class LivePlayerEnvironment {
         }
         var feet=motion.position();
         var status=vitals.status();
-        if(wet==null){
+        if(wet==null&&!dryAirOwned){
             int ex=floor(feet.x()),ez=floor(feet.z());
             double eye=feet.y()+(float)motion.profile().body().pose().eyeHeight(motion.profile().body().scale());
             int ey=floor(eye);var eyeCell=at(level,ex,ey,ez);
@@ -604,7 +618,7 @@ final class LivePlayerEnvironment {
                 }
                 status.setAir(air);
             } else if(status.air()<300)status.setAir(Math.min(300,status.air()+4));
-        } // Actual wet base supplied the eye/air state before travel.
+        } // Actual wet or witnessed dry-exit base supplied eye/air before travel.
 
         // A move through water remains wet until the next fluid sample. A saved fall origin
         // is tracked at the player tick (Calx track_fall_start), including later water entry.
