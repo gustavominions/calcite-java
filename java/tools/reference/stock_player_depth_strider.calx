@@ -1,0 +1,322 @@
+// Native ordinary player base fluids + current, splash, Living.travel,
+// swim emission, inside collector and do_tick snap, pinned 0a957126.
+module test.stock_player_depth_strider
+import registry.builtin.{builtin_entries}
+import registry.components.{ItemCodecs}
+import registry.registries.{Registries,builtin_registries}
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import std.fs.{read}
+import world.effects.{ActiveEffect,WATER_BREATHING,CONDUIT_POWER,NO_HURT}
+import world.player_effects.{PlayerEffects,EffectEvent}
+import world.player_status.{Status}
+import world.menu.{same_stack}
+import protocol.play.{ClientboundUpdateAttributes,SentAttribute,SentModifier,ClientboundRemoveMobEffect}
+import protocol.wire.{Writer,Wire,Packet,write_packet}
+import protocol.state.{State}
+import std.bytes.{hex}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates}
+import world.chunk_reads.{ChunkReads,READ_FULL}
+import world.collision.{CollisionBlocks,pose_box,pose_size,eye_height}
+import world.body.{BodyFacts,EntitySound,splash_draws}
+import world.living.{Living,LivingFacts,Stepped,in_wall_at,drawn_block,forgets_fall}
+import world.attributes.{Attributes,sprint,equip,unworn}
+import world.entity_data.{player_data}
+import worldgen.facts.{Facts}
+import world.movement.{MovementStates,Mover,WHO_PLAYER}
+import math.mth.{table_sin}
+import world.inside.{Rain,inside_told,Collector,fluid_effects,BlockEffect,EXTINGUISH,InsideFacts,Touched}
+import world.currents.{FlowFacts,InFluids,fluids_seen,current_impulse,apply_impulses}
+import world.vibrations.{post_chunk_reads}
+import random.legacy.{LegacyRandom}
+import world.pos.{ChunkPos}
+import random.xoroshiro.{mix_stafford13}
+
+fn registry(i:usize,name:str)->Registry{
+    var r=Registry.new(Identifier{namespace:"minecraft",path:String(name)},false)
+    for e in builtin_entries(i){r.add(Identifier{namespace:"minecraft",path:e.copy()},none)}
+    return r
+}
+struct Terrain{cache:ChunkReads,stone:u32,water:u32,flow:u32,partial:u32,axis:i32,sign:i32,shape_live:bool,deep:bool,wet:bool,water_base:i32}
+impl CollisionBlocks for Terrain{
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        _=self.cache.get(ChunkPos{x:x>>4,z:z>>4}.pack(),READ_FULL,true,true)
+        if y<=63{return some(self.stone)}
+        if self.shape_live and y==64{
+            let coord=if self.axis==0{x&15}else{z&15}
+            if (self.sign>0 and coord==9) or (self.sign<0 and coord==7){return some(self.partial)}
+        }
+        if self.wet and y>=self.water_base and y<=self.water_base+(if self.deep{3}else{0}) and (x&15)>=5 and (x&15)<=11 and (z&15)>=5 and (z&15)<=11{
+            return some(if (x&15)>=8{self.flow}else{self.water})
+        }
+        return some(0u32)
+    }
+    fn loaded_at(self,x:i32,y:i32,z:i32)->bool{_=(self.stone,x,y,z);return true}
+    fn now_at(self,x:i32,y:i32,z:i32)->bool{
+        _=y;_=self.cache.get(ChunkPos{x:x>>4,z:z>>4}.pack(),READ_FULL,true,false);return true
+    }
+    fn peek_loaded(self,cx:i32,cz:i32,y:i32)->bool{return self.now_at(cx<<4,y,cz<<4)}
+    fn fluid_sections(self,cx:i32,cz:i32,y0:i32,y1:i32)->bool{_=(cx,cz,y0,y1);return self.wet}
+}
+impl Rain for Terrain{
+    fn rains_at_all(self)->bool{return false}
+    fn rains_on(self,x:i32,y:i32,z:i32)->bool{_=(self.stone,x,y,z);panic("unexpected rain")}
+    fn precipitates_on(self,x:i32,y:i32,z:i32)->bool{_=(self.stone,x,y,z);panic("unexpected precipitation")}
+}
+fn sound_row(s:EntitySound,seeds:mut i64){
+    seeds+=-7046029254386353131i64
+    let draw=mix_stafford13(seeds)
+    if s.for_all{panic("unexpected all-player sound")}
+    print("{s.sound},{s.source},{s.volume.to_bits()},{s.pitch.to_bits()},{i32.saturate(s.x*8.0)},{i32.saturate(s.y*8.0)},{i32.saturate(s.z*8.0)},{draw}")
+}
+fn packet<T:Wire+Packet>(p:T)->String{var w=Writer.new();write_packet(p,State.Play,mut w);if let e=w.problem(){panic(e)};return hex(w.into_bytes())}
+fn boot(material:String,level:usize,damage:i32)->Tag{
+    return parse("\{id:\"minecraft:{material}_boots\",count:1,components:\{\"minecraft:damage\":{damage},\"minecraft:enchantments\":\{\"minecraft:depth_strider\":{level}\}\}\}")!
+}
+fn helmet(level:i32)->Tag{return parse("\{id:\"minecraft:iron_helmet\",count:1,components:\{\"minecraft:enchantments\":\{\"minecraft:respiration\":{level}\}\}\}")!}
+pub fn main(){
+    let f=Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1))!
+    let m=MovementStates.new(f);let t=BodyFacts.new(f);let lf=LivingFacts.new(f);let currents=FlowFacts.new(f);let inside_facts=InsideFacts.new(f)
+    let kind=u32.wrap(registry(7,"entity_type").id_named(String("player"))!)
+    let stone=f.default_state(f.block_named(String("minecraft:stone"))!)
+    let water=f.default_state(f.block_named(String("minecraft:water"))!)
+    let slab=f.default_state(f.block_named(String("minecraft:stone_slab"))!)
+    let stair=f.default_state(f.block_named(String("minecraft:stone_stairs"))!)
+    let dirs=["east","west","south","north"]
+    let halves=["bottom","top"]
+    let forms=["straight","inner_left","inner_right","outer_left","outer_right"]
+    let slab_types=["bottom","top","double"]
+    var ench=Registry.new(Identifier{namespace:"minecraft",path:String("enchantment")},true)
+    ench.add(Identifier{namespace:"minecraft",path:String("depth_strider")},none)
+    ench.contents.push(read(String("depth-strider.nbt"))!)
+    ench.add(Identifier{namespace:"minecraft",path:String("respiration")},none)
+    ench.contents.push(read(String("respiration.nbt"))!)
+    var items=ItemCodecs.new(Shared(Registries{synced:[ench],builtin:builtin_registries()}))
+    items.bind_defaults()
+    let materials=[String("leather"),String("copper"),String("chainmail"),String("golden"),String("iron"),String("diamond"),String("netherite")]
+    let routes=[40usize,41,0,2,7,10,13,24,36,39,40,41,45,45,40,41,46,46,47,47]
+    for (scene,route) in routes.enumerate(){
+        let deep=scene%2!=0
+        let direction=if route<40{dirs[route/10]}else{"east"}
+        let axis=if direction=="east" or direction=="west"{0}else{1}
+        let sign=if direction=="west" or direction=="north"{-1}else{1}
+        var dry=slab
+        if route<40{
+            dry=f.with_name(stair,String("facing"),String(direction))!
+            dry=f.with_name(dry,String("half"),String(halves[(route/5)%2]))!
+            dry=f.with_name(dry,String("shape"),String(forms[route%5]))!
+        }else{
+            dry=f.with_name(slab,String("type"),String(slab_types[if route<43{route-40}else{0}]))!
+        }
+        dry=f.with_name(dry,String("waterlogged"),String("false"))!
+        let logged=f.with_name(dry,String("waterlogged"),String("true"))!
+        let flow=f.with_int(water,String("level"),if scene%3==0{0}else{3})!
+        let at=if route==45{9.25}else{8.5}
+        let y=if route==45{64.5}else if route==47{75.125}else{64.0}
+        let vx=if route==45{0.0}else if axis==0{f64(sign)*0.85}else{0.1}
+        let vz=if route==45{0.9}else if axis==1{f64(sign)*0.85}else{0.1}
+        let vy=-0.08
+        for col in 0..2{
+            var b=Living.player_body(kind,1,player_data())
+            b.attributes=Attributes.of_type(kind);b.attributes.set_base(lf.movement_speed,f64(0.1f32));b.refresh_body(lf);b.set_health(lf,20.0f32)
+            let x=at-f64(col)*16.0
+            b.body.x=x;b.body.y=y;b.body.z=8.5
+            b.body.vx=vx;b.body.vy=vy;b.body.vz=vz;b.body.fall=3.25;b.body.fire=-5;b.body.on_ground=route!=47
+            var random=LegacyRandom.new(i64.wrap(scene)*2+i64(col))
+            _=random.next_long();_=random.next_long();_=random.next_float()
+            b.body.random=random
+            var sound_seeds=0i64
+            var air=300
+            var sprinting=false
+            var swimming=false
+            let look_pitch=if deep{if scene%3==0{30.0f32}else{-20.0f32}}else{0.0f32}
+            var accepted_command=false
+            var worn=unworn()
+            var boots:Tag?=if scene%2==0{some(boot(materials[scene%7].copy(),scene%3+1,0))}else{none}
+            let combined=scene%4==1
+            var head:Tag?=if combined{some(helmet(2))}else{none}
+            var pe=PlayerEffects();var status=Status()
+            var initial_gear=String("-")
+            for turn in 0..=8{
+                if turn==1{boots=some(boot(materials[scene%7].copy(),scene%3+1,0))}
+                if turn==3{
+                    boots=some(boot(materials[scene%7].copy(),(scene+1)%3+1,0))
+                    if combined{head=some(helmet(1))}
+                }
+                if turn==4{boots=none;if combined{head=none}}
+                if turn==5{boots=some(boot(materials[scene%7].copy(),3usize,0));if combined{head=some(helmet(3))}}
+                if turn==6{boots=some(boot(materials[scene%7].copy(),3usize,5))}
+                if turn==7{boots=none;if combined{head=none}}
+                if combined and (turn==2 or turn==5){
+                    _=pe.add(lf,ActiveEffect.new(if turn==2{WATER_BREATHING}else{CONDUIT_POWER},2,0),none,mut b.attributes,mut b.data)
+                }
+                pe.told.clear()
+                if scene%3!=0 and (turn==1 or turn==5){
+                    sprint(mut b.attributes,true);sprinting=true;accepted_command=true
+                }
+                if scene%3!=0 and (turn==4 or turn==8){
+                    sprint(mut b.attributes,false);sprinting=false;accepted_command=true
+                }
+                b.sprinting=sprinting;b.refresh_body(lf)
+                let wet=turn>=1 and (turn<=6 or route>=46)
+                let w=Terrain{cache:ChunkReads.new(),stone:stone,water:water,flow:flow,partial:if wet{logged}else{dry},axis:axis,sign:sign,shape_live:route<46 and (turn>0 or route==45),deep:deep,wet:wet,water_base:if route==47{75}else{64}}
+                b.body.xo=x;b.body.yo=y;b.body.zo=8.5
+                // Native prior fluid flag, not the sample about to run:
+                // dry-to-wet still reads and draws on actual old support;
+                // wet-to-dry has no particle draw on this source turn.
+                var particle=false
+                if sprinting and not b.body.in_water{
+                    let(px,py,pz)=b.body.on_pos(f,t,w,0.2f32)
+                    particle=drawn_block(f,w.collision_state(px,py,pz) ?? 0u32)
+                    if particle{_=b.body.random.next_double();_=b.body.random.next_double()}
+                }
+                var sounds=List<EntitySound>()
+                let seen=if turn==0 { InFluids() } else { fluids_seen(f,currents,w,b.body.bounding_box(),false,some((i32.saturate(x.floor()),y+f64(b.body.eyes),8))) }
+                let was=b.body.in_water
+                b.body.in_water=seen.water>0.0;b.body.water=seen.water;b.body.lava=seen.lava
+                if w.wet!=b.body.in_water{panic("incorrect native base water")}
+                var splash:EntitySound?=none
+                if b.body.in_water and not was and turn>0{
+                    let (volume,pitch)=splash_draws(mut b.body.random,b.body.width,b.body.vx,b.body.vy,b.body.vz)
+                    let name=if volume<0.25f32{"entity.player.splash"}else{"entity.player.splash.high_speed"}
+                    splash=some(EntitySound{sound:String(name),x:x,y:y,z:8.5,volume:volume,pitch:pitch,source:7,for_all:false})
+                    post_chunk_reads(w,String("minecraft:splash"),x,8.5)
+                }
+                if b.body.in_water{
+                    let(ix,iy,iz)=current_impulse(seen.water_current,0.014,true)
+                    let (px,py,pz)=apply_impulses(ix,iy,iz,b.body.vx,b.body.vy,b.body.vz)
+                    b.body.vx=px;b.body.vy=py;b.body.vz=pz
+                }
+                // Native Network.update_swimming after fresh fluid sample.
+                var next_swim=false
+                if swimming{next_swim=sprinting and seen.swimmable}
+                else if sprinting and seen.swimmable_eyes{
+                    next_swim=f.fluid_in(w.collision_state(i32.saturate(x.floor()),i32.saturate(y.floor()),8) ?? 0u32,String("minecraft:swimmable"))
+                }
+                swimming=next_swim;b.swimming=swimming
+                if in_wall_at(f,m,lf,w,x,y,8.5,b.body.width,b.body.eyes){panic("unexpected wall")}
+                let breathes=pe.has(WATER_BREATHING) or pe.has(CONDUIT_POWER)
+                let oxygen=b.attributes.value(lf.oxygen_bonus)
+                var drew=false
+                if seen.water_eyes{
+                    _=w.collision_state(i32.saturate(x.floor()),i32.saturate((y+f64(b.body.eyes)).floor()),8)
+                    if breathes{air=(air+4).min(300)}else{
+                        _=b.attributes.instance(lf.oxygen_bonus)
+                        var less=air-1
+                        if oxygen>0.0{
+                            drew=true
+                            if b.body.random.next_double()>=1.0/(oxygen+1.0){less=air}
+                        }
+                        air=less
+                    }
+                }else{air=(air+4).min(300)}
+                var i=0usize
+                while i<pe.list.len(){
+                    let(kept,hurt,amount)=pe.act(lf,i,b.attributes,b.data,mut status,turn+1,false,false,false)
+                    if hurt!=NO_HURT or amount!=0.0f32{panic("unexpected breathing act")}
+                    if pe.end(lf,i,kept,mut b.attributes,mut b.data){i+=1}
+                }
+                var notices=String()
+                for event in pe.told{
+                    match event{
+                        EffectEvent.Removed(k)=>{
+                            if not notices.is_empty(){notices.push_str(",")}
+                            notices.push_str(packet(ClientboundRemoveMobEffect{entity_id:1,effect:k}))
+                        },
+                        EffectEvent.Changed(_,_)=>{},
+                        _=>panic("unexpected notification")
+                    }
+                }
+                pe.told.clear()
+                let feet_changed=not same_stack(worn[2].copy(),boots.copy())
+                let head_changed=not same_stack(worn[5].copy(),head.copy())
+                var now=unworn();now[2]=boots.copy();now[5]=head.copy()
+                _=equip(mut b.attributes,mut worn,now,items)
+                let efficiency=f32.nearest(b.attributes.value(lf.water_efficiency))
+                var gear=List<SentAttribute>()
+                for a in b.attributes.take_synced(){
+                    if not ((a.attribute==37u32 and feet_changed) or (a.attribute==28u32 and head_changed)){continue}
+                    var modifiers=List<SentModifier>()
+                    for modifier in a.modifiers{modifiers.push(SentModifier{id:modifier.id.copy(),amount:modifier.amount,operation:modifier.operation})}
+                    gear.push(SentAttribute{attribute:i32.wrap(a.attribute),base:a.base,modifiers:modifiers})
+                }
+                let gear_packet=if gear.is_empty(){String("-")}else{packet(ClientboundUpdateAttributes{entity_id:1,attributes:gear})}
+                if turn==0{initial_gear=gear_packet.copy()}
+                b.refresh_body(lf)
+                let entering_ground=b.body.on_ground
+                if b.body.vx*b.body.vx+b.body.vz*b.body.vz<9.0e-6{b.body.vx=0.0;b.body.vz=0.0}
+                if b.body.vy.abs()<0.003{b.body.vy=0.0}
+                if swimming{
+                    let look=f64(-table_sin(f64(look_pitch*0.017453292f32)))
+                    let multiplier=if look < -0.2{0.085}else{0.06}
+                    if look<=0.0 or f.fluid(w.collision_state(i32.saturate(x.floor()),i32.saturate((y+1.0-0.1).floor()),8) ?? 0u32)!=0u32{
+                        b.body.vy=b.body.vy+(look-b.body.vy)*multiplier
+                    }
+                }
+                b.travel(lf,f,m,t,w,false,mut sounds)
+                let posted=b.take_game_events()
+                let (mx,my,mz)=(b.body.x,b.body.y,b.body.z)
+                match b.step_on_block_fast(lf,f,t,w){Stepped.Nothing=>{},_=>panic("unexpected step")}
+                let moves=b.final_moves()
+                let(inside,_)=inside_told(f,w,moves,b.body.width,b.body.height,b.body.fall,false)
+                let mut_was=(b.body.burning(false),false,b.body.fire)
+                var collector=Collector()
+                for entry in inside{
+                    if entry.block{
+                        collector.advance(entry.step)
+                        if forgets_fall(lf,f,entry.state,entry.center_inside,true,b.body.portal){panic("unexpected dry fall reset")}
+                        match b.touch(f,inside_facts,entry,mut collector){Touched.Nothing=>{},_=>panic("not neutral block touch")}
+                    }
+                    if entry.fluid{
+                        collector.advance(entry.step)
+                        if not f.is_water(entry.state){panic("unexpected fluid")}
+                        b.body.touched_water=true
+                        fluid_effects(f,entry,mut collector)
+                    }
+                }
+                if not collector.asks.is_empty(){panic("unexpected touch asks")}
+                for effect in collector.finish(){
+                    match effect{BlockEffect.Apply(k) if k==EXTINGUISH=>b.body.put_out(),_=>panic("unexpected inside effect")}
+                }
+                if inside.is_empty(){b.body.fire=-20}else{b.body.after_inside(false,mut_was,false,false,mut sounds)}
+                b.check_fall_along(lf,f,m,t,w,moves,mut sounds)
+                if b.body.fall!=3.25 or b.body.fire!=-20 or sounds.len()>2 or posted.len()>1{panic("not ordinary held body")}
+                // Native update_pose's real tiny-deflated fit queries at
+                // temporary feet, then the new dimensions before snap.
+                let mover=Mover{y:my,fall:b.body.fall,who:WHO_PLAYER}
+                if m.has_collider(f,w,pose_box(3,mx,my,mz).deflate(1.0e-7),mover){panic("no swim fit")}
+                let pose=if swimming{3}else{0}
+                if m.has_collider(f,w,pose_box(pose,mx,my,mz).deflate(1.0e-7),mover){panic("no desired fit")}
+                let(width,height)=pose_size(pose)
+                b.body.width=width;b.body.height=height;b.body.eyes=f32.nearest(eye_height(pose))
+                if turn>0{
+                    let flags=(if sprinting{8}else{0})+(if swimming{16}else{0})
+                    print("{scene}\t{col}\t{turn}\t{mx.to_bits()}\t{my.to_bits()}\t{mz.to_bits()}\t{b.body.vx.to_bits()}\t{b.body.vy.to_bits()}\t{b.body.vz.to_bits()}\t{air}\t{b.body.random.raw_seed()}\t{flags}\t{pose}\t{particle}\t")
+                    if accepted_command{print("{b.attributes.value(lf.movement_speed).to_bits()}\t")}else{print("-\t")}
+                    print("{b.body.fall.to_bits()}\t{b.body.on_ground}\t{b.body.horizontal_collision}\t{b.body.vertical_collision}\t{b.body.vertical_below}\t")
+                    if let(sx,sy,sz)=b.body.support{print("{sx},{sy},{sz}")}else{print("-")}
+                    print("\t")
+                    if let sp=splash{sound_row(sp,mut sound_seeds)}else{print("-")}
+                    print("\t")
+                    if sounds.is_empty(){print("-")}else{
+                        if posted.len()!=1{panic("expected single step/swim post")}
+                        let(event,_,_,_,asked)=posted[0].copy()
+                        if not asked or (event!="minecraft:swim" and event!="minecraft:step"){panic("not held step/swim")}
+                        print("{event},")
+                        for j in 0..sounds.len(){if j>0{print(";")};sound_row(sounds[j].copy(),mut sound_seeds)}
+                    }
+                    print("\t")
+                    for j in 0usize..4{if let(k,s)=w.cache.slot(j){if j>0{print(",")};print("{k}:{s}")}}
+                    print("\t")
+                    for j in 0usize..w.cache.pending(){let(k,pending_level)=w.cache.pending_at(j);if j>0{print(",")};print("{k}@{pending_level}")}
+                    print("\t{i32.saturate(oxygen)}\t{efficiency.to_bits()}\t{entering_ground}\t{breathes}\t{drew}\t{notices}\t{gear_packet}\t{if turn==1{initial_gear.copy()}else{String("-")}}")
+                    println("")
+                }
+                b.body.x=x;b.body.y=y;b.body.z=8.5;b.body.touched_water=false
+            }
+        }
+    }
+}

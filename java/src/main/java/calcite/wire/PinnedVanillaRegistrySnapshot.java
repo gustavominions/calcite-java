@@ -166,6 +166,17 @@ public final class PinnedVanillaRegistrySnapshot {
         return java.util.Optional.ofNullable(completeCompoundRegistry("minecraft:enchantment").get("minecraft:respiration"));
     }
 
+    /** Both exact stock aquatic enchantment entries in one decoded
+     * pristine table. No custom enchantment is executable here. */
+    public Map<String,NbtCodec.CompoundTag> stockAquaticEnchantmentData()throws IOException{
+        if(!pristineVerifiedExport())return Map.of();
+        var all=completeCompoundRegistry("minecraft:enchantment");
+        var out=new LinkedHashMap<String,NbtCodec.CompoundTag>();
+        for(var key:List.of("minecraft:respiration","minecraft:depth_strider"))
+            if(all.containsKey(key))out.put(key,all.get(key));
+        return Map.copyOf(out);
+    }
+
     /** Exact effective dimensions for the final stock holder freeze. */
     public Map<String,NbtCodec.CompoundTag> dimensionTypeData()throws IOException{
         return completeCompoundRegistry("minecraft:dimension_type");

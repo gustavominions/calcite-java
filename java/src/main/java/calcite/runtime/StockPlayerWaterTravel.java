@@ -27,12 +27,12 @@ final class StockPlayerWaterTravel {
         return (float)Math.sqrt(v.x()*v.x()*(double).2F+v.y()*v.y()+v.z()*v.z()*(double).2F);
     }
     static Wet begin(StockPlayerTravel.Source source,int entity,AuthoritativeMovement.Snapshot snapshot,
-            TicketedStockLevel level,boolean priorWet,int air,boolean breathes,int oxygenBonus,IntConsumer baseAir,Runnable afterBase,StockPlayerDrowning drowning)throws IOException{
-        var ordinary=begin(source,entity,snapshot,level,priorWet,air,breathes,oxygenBonus,baseAir,afterBase,drowning,false);
-        return ordinary!=null?ordinary:begin(source,entity,snapshot,level,priorWet,air,breathes,oxygenBonus,baseAir,afterBase,drowning,true);
+            TicketedStockLevel level,boolean priorWet,int air,boolean breathes,int oxygenBonus,float waterEfficiency,IntConsumer baseAir,Runnable afterBase,StockPlayerDrowning drowning)throws IOException{
+        var ordinary=begin(source,entity,snapshot,level,priorWet,air,breathes,oxygenBonus,waterEfficiency,baseAir,afterBase,drowning,false);
+        return ordinary!=null?ordinary:begin(source,entity,snapshot,level,priorWet,air,breathes,oxygenBonus,waterEfficiency,baseAir,afterBase,drowning,true);
     }
     private static Wet begin(StockPlayerTravel.Source source,int entity,AuthoritativeMovement.Snapshot snapshot,
-            TicketedStockLevel level,boolean priorWet,int air,boolean breathes,int oxygenBonus,IntConsumer baseAir,Runnable afterBase,StockPlayerDrowning drowning,boolean shaped)throws IOException{
+            TicketedStockLevel level,boolean priorWet,int air,boolean breathes,int oxygenBonus,float waterEfficiency,IntConsumer baseAir,Runnable afterBase,StockPlayerDrowning drowning,boolean shaped)throws IOException{
         var motion=source.motion();var random=source.random();var delegate=source.fluids();
         if(source.level()!=level||!motion.snapshot().equals(snapshot)||!level.stockDryPlayerTravelReady(entity,snapshot)
                 ||random==null||!random.precise()||delegate==null||!delegate.ownedBy(level)
@@ -94,7 +94,7 @@ final class StockPlayerWaterTravel {
         AuthoritativeMovement.DryServerTravel body;
         AuthoritativeMovement.StaticWaterTravel partial=null;
         if(shaped){
-            partial=StockPlayerWetGeometry.prepare(motion,delegate,world,column,shell,box,wanted,pushed,swimming,fluidAbove);
+            partial=StockPlayerWetGeometry.prepare(motion,delegate,world,column,shell,box,wanted,pushed,swimming,fluidAbove,waterEfficiency);
             if(partial==null)return null;
             body=partial.body();
         }else{
@@ -114,7 +114,7 @@ final class StockPlayerWaterTravel {
                     int state=world.block(x&15,y,z&15);
                     if(state!=0&&!water(state)&&!(state==STONE&&y+1.0<=safeBottom))return null;
                 }
-            body=motion.prepareHeldWaterServerTravel(pushed,swimming,fluidAbove,supportTop,p->{
+            body=motion.prepareHeldWaterServerTravel(pushed,swimming,fluidAbove,waterEfficiency,supportTop,p->{
                 if(p.chunk().pack()!=column.pack()||p.x()<x0||p.x()>x1||p.y()<y0||p.y()>y1||p.z()<z0||p.z()>z1)
                     return AuthoritativeMovement.WaterStanding.UNPROVED;
                 int state=world.block(p.x()&15,p.y(),p.z()&15);

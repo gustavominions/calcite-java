@@ -581,7 +581,7 @@ final class LivePlayerEnvironment {
             if(water&&travelBaseKnown&&!waterObserver&&initialFire<=0){
                 if(!breathing&&vitals.status().air()==-19)drowning=StockPlayerDrowning.prepare(travel,entity,motion,vitals,inventory,rules,tracked,packets,equipmentCut);
                 wet=travel.beginWater(entity,motion,level,travelWasWet,vitals.status().air(),breathing,
-                        equipmentCut==null?0:equipmentCut.bonus(),vitals.status()::setAir,()->{
+                        equipmentCut==null?0:equipmentCut.bonus(),equipmentCut==null?0F:equipmentCut.waterEfficiency(),vitals.status()::setAir,()->{
                     vitals.finishStockBreathingBase();equipmentBase.run();
                 },drowning);
                 if(wet!=null)carried=wet.body();
