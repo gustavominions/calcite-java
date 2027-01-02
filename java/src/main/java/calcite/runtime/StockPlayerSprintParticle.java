@@ -19,8 +19,8 @@ record StockPlayerSprintParticle(boolean drawn) {
         int below=(int)Math.floor(feet.y()-(double).2F);
         if(support!=null&&support.y()!=below){
             // Native on_pos_of looks at an actual different-height support
-            // to decide fence/wall exceptions. Only ordinary unit floor
-            // supports, none of those exceptions, are owned.
+            // to decide fence/wall exceptions. Only the certified ordinary
+            // unit or dry neutral stone-shape supports are owned.
             if(support.chunk().pack()!=column.pack())return null;
             var old=level.block(support);
             if(old.isEmpty()||!StockPlayerTravel.drawnFloor(old.getAsInt()))return null;

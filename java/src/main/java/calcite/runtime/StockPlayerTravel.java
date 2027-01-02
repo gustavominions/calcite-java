@@ -46,7 +46,7 @@ final class StockPlayerTravel {
     record Step(Vec3 at,int entity,String sound,float volume,float pitch){
         Step(Vec3 at,int entity,String sound){this(at,entity,sound,.15F,1F);}
     }
-    static boolean drawnFloor(int state){return Floor.of(state)!=null;}
+    static boolean drawnFloor(int state){return Floor.of(state)!=null||StockPlayerStaticTravel.drawnStone(state);}
     record DrySprint(Turn body,boolean sprint,long sprintRevision,long sprintFlagRevision,boolean wetExit){}
     record Source(AuthoritativeMovement motion,TicketedStockLevel level,LiveItemEntities items,
                   BlockRaycast.Border border,Consumer<AuthoritativeMovement.Snapshot> localView,Consumer<Step> step,StockPlayerRandom random,LiveFluidCurrents fluids){
@@ -76,7 +76,12 @@ final class StockPlayerTravel {
          * leaving into this proved dry shell; commit it before body_back
          * and the existing step / temporary view callbacks. */
         Turn begin(int entity,AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel actual,Runnable dryBase,NativeResidentChunkReads.Plan dryBaseReads)throws java.io.IOException{
-            return begin(entity,snapshot,actual,dryBase,dryBaseReads,false,false);
+            var flat=begin(entity,snapshot,actual,dryBase,dryBaseReads,false,false);
+            // Recompute the actual base prefix if the flat candidate was
+            // refused. Do not inherit any uncommitted flat-body reads.
+            if(flat!=null)return flat;
+            var reads=StockPlayerWaterTravel.dryExitReads(this,snapshot,actual);
+            return reads==null?null:StockPlayerStaticTravel.begin(this,entity,snapshot,actual,dryBase,reads,false,false);
         }
         /** Native accepted command continuation, called only with
          * the actual preceding completed dry/wet source owned by the
@@ -87,6 +92,7 @@ final class StockPlayerTravel {
             if(!motion.stockSprintSeen()||random==null||!random.precise()||!motion.knownDryServerEmission()||
                     motion.stockShift()||snapshot.profile().mode()!=AuthoritativeMovement.Mode.SURVIVAL)return null;
             var body=begin(entity,snapshot,actual,dryBase,null,true,priorWet);
+            if(body==null)body=StockPlayerStaticTravel.begin(this,entity,snapshot,actual,dryBase,null,true,priorWet);
             return body==null?null:new DrySprint(body,motion.stockSprintRequested(),motion.stockSprintRevision(),motion.stockSprintFlagRevision(),priorWet);
         }
         private Turn begin(int entity,AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel actual,Runnable dryBase,

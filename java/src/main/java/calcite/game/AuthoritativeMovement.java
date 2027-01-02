@@ -358,7 +358,15 @@ public final class AuthoritativeMovement {
      * the whole held sweep, not just the current or requested center.
      * Native step-up may resolve a different Y or lateral displacement. */
     public StaticDryTravel prepareHeldStaticDryTravel(java.util.function.Function<BlockPos,StaticDryMaterial> material){
-        var wanted=heldDryServerVector();if(wanted==null||!dryEmissionKnown||stockSprintSeen||stockShift)return null;
+        return prepareHeldStaticDryTravel(material,false,false);
+    }
+    /** The continuous sprint/base owner has already proved the actual
+     * prior dry or wet body and private particle cursor. On a genuine wet
+     * exit the previous short body remains in use until pose settlement. */
+    public StaticDryTravel prepareHeldStaticDryTravel(java.util.function.Function<BlockPos,StaticDryMaterial> material,
+                                                       boolean sprintSource,boolean wetExit){
+        var wanted=heldDryServerVector(sprintSource,wetExit);
+        if(wanted==null||!dryEmissionKnown||stockSprintSeen!=sprintSource||stockShift)return null;
         var s=snapshot();var prior=physics;var p=prior.position();
         var support=prior.supportingBlock();
         if(support!=null&&material.apply(support)!=StaticDryMaterial.STONE)return null;
@@ -395,7 +403,7 @@ public final class AuthoritativeMovement {
         boolean step=distance>dryNextStep&&standing==StaticDryMaterial.STONE&&move.onGround();
         boolean sound=step&&effected==StaticDryMaterial.STONE;
         float next=step?(float)((int)distance+1L):dryNextStep;
-        return new StaticDryTravel(new DryServerTravel(prior,carried,distance,fly,next,step,null,false,null),wanted,sound);
+        return new StaticDryTravel(new DryServerTravel(prior,carried,distance,fly,next,step,wetExit?Boolean.FALSE:null,false,null),wanted,sound);
     }
 
     public enum WaterStanding { AIR, WATER, STONE, UNPROVED }

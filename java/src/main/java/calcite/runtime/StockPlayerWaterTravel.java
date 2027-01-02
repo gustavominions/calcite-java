@@ -166,7 +166,7 @@ final class StockPlayerWaterTravel {
                 ||random==null||!random.precise()||!motion.knownDryServerEmission())return null;
         var feet=snapshot.position();var column=ChunkPos.containing(feet.x(),feet.z());
         var plan=prefix==null?new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(ChunkPos.unpack(k))):prefix;
-        var reads=new Reads(level,delegate,plan,column);
+        var reads=new Reads(level,delegate,plan,column,true);
         var pose=snapshot.profile().body().pose();
         double eye=feet.y()+pose.eyeHeight(snapshot.profile().body().scale());
         var fluid=FluidCurrents.at(reads,snapshot.box(),false,new FluidCurrents.Eyes(floor(feet.x()),eye,floor(feet.z())));
@@ -178,13 +178,18 @@ final class StockPlayerWaterTravel {
     private static final class Reads implements FluidCurrents.Blocks{
         final TicketedStockLevel level;final LiveFluidCurrents source;final NativeResidentChunkReads.Plan plan;final ChunkPos column;
         boolean valid=true;
+        final boolean dryStatic;
         Reads(TicketedStockLevel level,LiveFluidCurrents source,NativeResidentChunkReads.Plan plan,ChunkPos column){
-            this.level=level;this.source=source;this.plan=plan;this.column=column;
+            this(level,source,plan,column,false);
+        }
+        Reads(TicketedStockLevel level,LiveFluidCurrents source,NativeResidentChunkReads.Plan plan,ChunkPos column,boolean dryStatic){
+            this.level=level;this.source=source;this.plan=plan;this.column=column;this.dryStatic=dryStatic;
         }
         @Override public int state(BlockPos p){
             var state=level.block(p);
             if(state.isEmpty()||p.chunk().pack()!=column.pack()){valid=false;return 0;}
-            int s=state.getAsInt();if(s!=0&&s!=STONE&&!StockPlayerWaterTravel.water(s))valid=false;
+            int s=state.getAsInt();if(s!=0&&s!=STONE&&!StockPlayerWaterTravel.water(s)&&
+                    !(dryStatic&&StockPlayerStaticTravel.drawnStone(s)))valid=false;
             plan.load(p);return s;
         }
         @Override public boolean loaded(int x,int z,int y){

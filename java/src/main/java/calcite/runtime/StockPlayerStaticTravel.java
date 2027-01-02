@@ -61,6 +61,8 @@ final class StockPlayerStaticTravel {
         return state>0&&state<Facts.MATERIAL.length?Facts.MATERIAL[state]:0;
     }
     private static boolean inert(int state){return state==0||kind(state)!=0;}
+    /** Same pinned neutral dry shape source, not a new wet collider. */
+    static boolean drawnStone(int state){return kind(state)!=0;}
     private static AuthoritativeMovement.StaticDryMaterial material(int state){
         return state==0?AuthoritativeMovement.StaticDryMaterial.AIR:
                 kind(state)!=0?AuthoritativeMovement.StaticDryMaterial.STONE:AuthoritativeMovement.StaticDryMaterial.UNPROVED;
@@ -74,18 +76,30 @@ final class StockPlayerStaticTravel {
 
     static StockPlayerTravel.Turn begin(StockPlayerTravel.Source source,int entity,
             AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel level)throws IOException{
+        return begin(source,entity,snapshot,level,()->{},null,false,false);
+    }
+
+    static StockPlayerTravel.Turn begin(StockPlayerTravel.Source source,int entity,
+            AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel level,Runnable dryBase,
+            NativeResidentChunkReads.Plan prefix,boolean sprintSource,boolean wetExit)throws IOException{
         var motion=source.motion();
+        var pose=snapshot.profile().body().pose();
+        boolean shortExit=wetExit&&pose==PlayerPose.SWIMMING&&motion.stockSwimPose();
         if(source.level()!=level||!motion.snapshot().equals(snapshot)||!level.stockDryPlayerTravelReady(entity,snapshot)
-                ||!motion.knownDryServerEmission()||motion.stockSprintSeen()||motion.stockShift()
-                ||snapshot.profile().body().pose()!=PlayerPose.STANDING
-                ||source.random()!=null&&!source.random().precise())return null;
-        var wanted=motion.heldDryServerVector();if(wanted==null)return null;
+                ||!motion.knownDryServerEmission()||motion.stockSprintSeen()!=sprintSource||motion.stockShift()
+                ||pose!=PlayerPose.STANDING&&!shortExit
+                ||source.random()!=null&&!source.random().precise()
+                ||sprintSource&&(source.random()==null||snapshot.profile().mode()!=AuthoritativeMovement.Mode.SURVIVAL))return null;
+        var wanted=motion.heldDryServerVector(sprintSource,wetExit);if(wanted==null)return null;
         var feet=snapshot.position();var box=snapshot.box();
-        var shell=LiveItemEntities.dryCarryShell(box.sweep(wanted.x(),wanted.y(),wanted.z()));
+        // Old short body still owns the travel and inside leg. Certify the
+        // complete standing envelope too, for its actual final pose query.
+        var poseBox=shortExit?PlayerPose.STANDING.box(feet,1F):box;
+        var shell=LiveItemEntities.dryCarryShell(poseBox.sweep(wanted.x(),wanted.y(),wanted.z()));
         var column=ChunkPos.containing(feet.x(),feet.z());
         if(!ChunkPos.containing(shell.minX(),shell.minZ()).equals(column)||
                 !ChunkPos.containing(shell.maxX(),shell.maxZ()).equals(column)||!source.border().contains(shell)
-                ||!source.items().stockPlayerAirTravelEmpty(box,wanted))return null;
+                ||!source.items().stockPlayerAirTravelEmpty(poseBox,wanted))return null;
         var held=level.editable(column).orElse(null);long publication=level.fullResidencyOrder(column);
         if(held==null||publication==0)return null;
         var world=held.world();
@@ -100,14 +114,25 @@ final class StockPlayerStaticTravel {
             partial|=kind(state)==2;
         }
         if(!partial)return null; // no replacement of unrelated air/full-cube owners
+        var plan=prefix==null?new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(ChunkPos.unpack(k))):prefix;
+        StockPlayerSprintParticle particle=null;
+        if(sprintSource){
+            particle=StockPlayerSprintParticle.plan(source,snapshot,wetExit,plan);
+            if(particle==null)return null;
+            plan=StockPlayerWaterTravel.dryCurrentReads(source,snapshot,level,plan);
+            if(plan==null)return null;
+        }
         var shape=motion.prepareHeldStaticDryTravel(at->{
             if(at.chunk().pack()!=column.pack()||at.x()<x0||at.x()>x1||at.y()<y0||at.y()>y1||at.z()<z0||at.z()>z1)
                 return AuthoritativeMovement.StaticDryMaterial.UNPROVED;
             return material(world.block(at.x()&15,at.y(),at.z()&15));
-        });
+        },sprintSource,wetExit);
         if(shape==null)return null;
         var body=shape.body();var end=body.end();
-        var endBox=snapshot.profile().body().pose().box(end,1F).deflate(ShapeCollision.EPSILON);
+        // Actual native update_pose first checks the swimming fit and
+        // then the desired standing fit. Standing contains swimming for
+        // this exact ordinary scale, so proving it covers both queries.
+        var endBox=PlayerPose.STANDING.box(end,1F).deflate(ShapeCollision.EPSILON);
         // No clipped initial/final deep overlap: the actual native
         // escape/push or changing shapes are not owned by this lane.
         if(!shell.contains(new Vec3(endBox.minX(),endBox.minY(),endBox.minZ()))||!shell.contains(new Vec3(endBox.maxX(),endBox.maxY(),endBox.maxZ()))){
@@ -118,7 +143,6 @@ final class StockPlayerStaticTravel {
                 for(int x=floor(endBox.minX());x<=floor(endBox.maxX());x++)
                     if(overlaps(endBox,world.block(x&15,y,z&15),x,y,z)){body.close();return null;}
         if(body.stepped()&&(source.step()==null||!source.items().stockPlayerStepEmpty(end))){body.close();return null;}
-        var plan=new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(ChunkPos.unpack(k)));
         var at=new BlockPos(floor(feet.x()),floor(feet.y()),floor(feet.z()));plan.load(at);
         if(body.stepped()){
             int x=floor(end.x()),z=floor(end.z());
@@ -130,6 +154,8 @@ final class StockPlayerStaticTravel {
         StockPlayerTravel.Turn turn=null;
         try{
             var random=source.random();
+            if(particle!=null)particle.consume(random);
+            dryBase.run();
             try(var bodyRandom=random!=null&&random.available()?random.lendBody():null){
                 body.bodyBack();
                 if(bodyRandom!=null)bodyRandom.bodyBack();
@@ -140,6 +166,7 @@ final class StockPlayerStaticTravel {
             return turn;
         }catch(RuntimeException failure){
             if(turn!=null)turn.close();else body.close();
+            if(sprintSource)source.random().unproved();
             throw failure;
         }
     }
@@ -149,8 +176,8 @@ final class StockPlayerStaticTravel {
      * source order anyway. Caller owns the same standing shell and
      * closed/empty STEP receiver proof. Never generalize to client input. */
     static boolean inside(TicketedStockLevel level,Vec3 from,Vec3 to,Vec3 asked,WorldChunk world,
-                          NativeResidentChunkReads.Plan plan,NativeResidentChunkReads.Plan walk,PlayerPose pose){
-        if(pose!=PlayerPose.STANDING)return false;
+                          NativeResidentChunkReads.Plan plan,NativeResidentChunkReads.Plan walk,PlayerPose pose,boolean ownedSwim){
+        if(pose!=PlayerPose.STANDING&&(!ownedSwim||pose!=PlayerPose.SWIMMING))return false;
         double dx=to.x()-from.x(),dy=to.y()-from.y(),dz=to.z()-from.z();
         var column=ChunkPos.containing(to.x(),to.z());
         Vec3 p=from;

@@ -182,7 +182,7 @@ final class LivePlayerEnvironment {
                 // no block/inside effects. Walk the real native asked-axis
                 // path, including neutral stone cells, at the same held
                 // cut. Never apply this to the generic accepted-client leg.
-                if(frozen!=0||!StockPlayerStaticTravel.inside(level,from,to,shapeAsked,column,plan,walk,pose))
+                if(frozen!=0||!StockPlayerStaticTravel.inside(level,from,to,shapeAsked,column,plan,walk,pose,ownedSwim))
                     return false;
                 if(level.acceptResidentReads(plan)){quietAccepted=true;fire=-20;}
                 return false;
