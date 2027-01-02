@@ -155,6 +155,7 @@ public final class LivePlayWorld {
     }
     String dimension() { return dimension; }
     boolean hasSky() { return sky; }
+    boolean ownedBy(TicketedStockLevel source){check();return level==source;}
     boolean loadedColumn(int x,int z) { check(); return level.loadedColumn(x,z); }
     boolean fluidSections(int x,int z,int minY,int maxY) { check(); return level.fluidSections(x,z,minY,maxY); }
     int light(BlockPos pos, boolean sky) { check(); return level.light(pos, sky); }

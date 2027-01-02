@@ -109,6 +109,9 @@ final class LivePlayerEnvironment {
     private calcite.game.Vec3 insideTickFeet,insideFrom,insideTo;
     private TicketedStockLevel insideLevel;
     private boolean insideInvalid,quietAccepted,travelReadUnproved;
+    // The wet base can continue only after an actual completed dry/wet
+    // body + inside source. No first-tick or NBT water history is guessed.
+    private boolean travelBaseKnown,travelWasWet;
     private static boolean ordinaryInside(AuthoritativeMovement.Snapshot motion){
         var p=motion.profile();var b=p.body();var posture=p.posture();
         return (p.mode()==AuthoritativeMovement.Mode.SURVIVAL||p.mode()==AuthoritativeMovement.Mode.ADVENTURE)&&
@@ -357,7 +360,7 @@ final class LivePlayerEnvironment {
     double fallDistance(){return fall;}
     void resetFall(){fall=0;fallStart=null;}
     void clampGlidingFall(double vy){if(vy>-.5&&fall>1)fall=1;}
-    void forgetMovement(){insideTickFeet=insideFrom=insideTo=null;insideLevel=null;insideInvalid=false;resetFall();previousPosition=null;previousLevel=null;touchedWater=false;
+    void forgetMovement(){insideTickFeet=insideFrom=insideTo=null;insideLevel=null;insideInvalid=false;resetFall();previousPosition=null;previousLevel=null;touchedWater=false;travelBaseKnown=false;travelWasWet=false;
         if(enteredWater!=null)enteredWater.reset();}
     private void landed(calcite.game.Vec3 position,StockPlayVitals vitals){
         var start=fallStart;
@@ -438,8 +441,13 @@ final class LivePlayerEnvironment {
                       StockPlayVitals vitals,StockPlayInventoryOwner inventory,
                       java.util.function.Consumer<byte[]> tracked,StockPlayerTravel.Source travel)throws IOException {
         if(!motion.loaded()||motion.awaitingTeleport()||!motion.profile().body().alive()||!(vitals.health()>0)){
+            // Native can run an in-level own tick while the client is
+            // still loading. This unrepresented source must not provide
+            // a precise earlier water/splash random history.
+            if(travel!=null&&travel.random()!=null)travel.random().unproved();
             forgetMovement();return List.of();
         }
+        boolean waterObserver=enteredWater!=null&&enteredWater.watches();
         if(enteredWater!=null)enteredWater.tick(motion,level);
         var box=motion.box().deflate((double)1e-5F);
         boolean water=false,lava=false,flame=false,soul=false;
@@ -493,22 +501,29 @@ final class LivePlayerEnvironment {
         }
         long priorFrostSpeed=frostSpeedRevision;
         boolean touchedInside;
-        // The exact local dry player body emits only a witnessed ordinary
-        // material STEP with the physical empty receiver/audience cut. Its
-        // owner has published it before moving on to these inside reads.
+        // Exact local dry or already witnessed free-water body. Positive
+        // material STEP, SPLASH and SWIM require the physical empty
+        // receiver cut and the current registered sound owner.
         // Its server leg is NOT acceptedMove: native owned=false never
         // increases the player's fall or client movement counters here.
         StockPlayerTravel.Turn carried=null;
-        if(travel!=null&&ordinaryServerBody&&!travelReadUnproved&&initialFire<=1&&fire<=0&&!water&&!lava&&!flame&&!climbing&&!touchedWater
-                &&contacts==null&&vitals.status().air()==300&&vitals.status().frozen()==0&&vitals.effects().chain().effects().isEmpty()
+        StockPlayerWaterTravel.Wet wet=null;
+        if(travel!=null&&ordinaryServerBody&&!travelReadUnproved&&initialFire<=1&&fire<=0&&!lava&&!flame&&!climbing
+                &&contacts==null&&vitals.status().frozen()==0&&vitals.effects().chain().effects().isEmpty()
                 &&!insideInvalid&&(insideLevel==null||insideLevel==level)
                 &&(insideTickFeet==null||insideTickFeet.equals(motion.position()))
                 &&(insideFrom==null||insideFrom.equals(motion.position())&&insideTo.equals(motion.position()))
                 &&(previousLevel==null||previousLevel==level&&previousPosition.equals(motion.position()))
                 &&StockPlayerTravel.empty(inventory)){
-            carried=travel.begin(entity,motion,level);
+            if(water&&travelBaseKnown&&!waterObserver&&initialFire<=0){
+                wet=travel.beginWater(entity,motion,level,travelWasWet,vitals.status().air(),vitals.status()::setAir);
+                if(wet!=null)carried=wet.body();
+            }else if(!water&&(!touchedWater||travelBaseKnown&&travelWasWet)&&vitals.status().air()==300){
+                carried=travel.begin(entity,motion,level);
+            }
         }
         if(travel!=null&&carried==null)travel.motion().retireDryServerEmission();
+        travelBaseKnown=false;
         try{
             if(carried!=null){
                 insideFrom=motion.position();motion=carried.snapshot();insideTo=motion.position();insideLevel=level;
@@ -518,35 +533,39 @@ final class LivePlayerEnvironment {
             // persistent native stuck/body effect. Don't restart a dry
             // travel witness from a later air cell with unknown history.
             if(!quietAccepted)travelReadUnproved=true;
+            travelBaseKnown=carried!=null&&quietAccepted;
+            travelWasWet=travelBaseKnown&&wet!=null;
         }finally{
             if(carried!=null){
                 carried.close();motion=carried.snapshot();insideTickFeet=motion.position();
             }
         }
         var feet=motion.position();
-        int ex=floor(feet.x()),ez=floor(feet.z());
-        double eye=feet.y()+(float)motion.profile().body().pose().eyeHeight(motion.profile().body().scale());
-        int ey=floor(eye);var eyeCell=at(level,ex,ey,ez);
-        boolean underwater=eyeCell.water()&&!eyeCell.bubble()&&eye<=cameraWaterTop(level,ex,ey,ez,eyeCell);
-        var effects=vitals.effects().chain();
-        boolean breathes=effects.has(calcite.game.MobEffects.Kind.CONDUIT_POWER)
-                ||effects.has(calcite.game.MobEffects.Kind.WATER_BREATHING);
         var status=vitals.status();
-        if(underwater&&!breathes) {
-            int air=status.air()-1;
-            if(air<=-20) {
-                air=0;
-                var bubbles=calcite.wire.PlayJoinBootstrap.writeEntityEvent(
-                        new calcite.wire.PlayJoinBootstrap.EntityEvent(entity,(byte)67));
-                tracked.accept(bubbles);
-                packets.add(bubbles);
-                if(rules.drowning()) {
-                    var hit=vitals.environmentHit(2,inventory,LiveCombatEnchantments.Source.DROWN,false);
-                    hurt|=hit.accepted();full|=hit.full();
+        if(wet==null){
+            int ex=floor(feet.x()),ez=floor(feet.z());
+            double eye=feet.y()+(float)motion.profile().body().pose().eyeHeight(motion.profile().body().scale());
+            int ey=floor(eye);var eyeCell=at(level,ex,ey,ez);
+            boolean underwater=eyeCell.water()&&!eyeCell.bubble()&&eye<=cameraWaterTop(level,ex,ey,ez,eyeCell);
+            var effects=vitals.effects().chain();
+            boolean breathes=effects.has(calcite.game.MobEffects.Kind.CONDUIT_POWER)
+                    ||effects.has(calcite.game.MobEffects.Kind.WATER_BREATHING);
+            if(underwater&&!breathes) {
+                int air=status.air()-1;
+                if(air<=-20) {
+                    air=0;
+                    var bubbles=calcite.wire.PlayJoinBootstrap.writeEntityEvent(
+                            new calcite.wire.PlayJoinBootstrap.EntityEvent(entity,(byte)67));
+                    tracked.accept(bubbles);
+                    packets.add(bubbles);
+                    if(rules.drowning()) {
+                        var hit=vitals.environmentHit(2,inventory,LiveCombatEnchantments.Source.DROWN,false);
+                        hurt|=hit.accepted();full|=hit.full();
+                    }
                 }
-            }
-            status.setAir(air);
-        } else if(status.air()<300)status.setAir(Math.min(300,status.air()+4));
+                status.setAir(air);
+            } else if(status.air()<300)status.setAir(Math.min(300,status.air()+4));
+        } // Actual wet base supplied the eye/air state before travel.
 
         // A move through water remains wet until the next fluid sample. A saved fall origin
         // is tracked at the player tick (Calx track_fall_start), including later water entry.

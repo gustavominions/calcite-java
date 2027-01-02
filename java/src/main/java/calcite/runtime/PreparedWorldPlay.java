@@ -1596,11 +1596,15 @@ public final class PreparedWorldPlay implements AutoCloseable {
                         &&ticketWorld.liveHooks(dimension).map(h->h.world().stablePassiveSupport()).orElse(false)
                         &&(cohortMovement==null||!cohortMovement.listensForMove()&&!cohortMovement.listensForMoveBlock())){
                     var items=ticketWorld.liveItems(dimension).orElse(null);
-                    if(items!=null)travel=new StockPlayerTravel.Source(entry.motion(),ticketLevel,items,
+                    var hooks=ticketWorld.liveHooks(dimension).orElse(null);
+                    if(items!=null&&hooks!=null)travel=new StockPlayerTravel.Source(entry.motion(),ticketLevel,items,
                             world.liveBorder(dimension).bounds(),p->{publishOrbBody(items,p);followResidents(items,p);},
-                            ticketWorld.liveHooks(dimension).map(LiveSimulationHooks::stockPlayerStep).orElse(null),stockPlayerRandom);
+                            hooks.stockPlayerStep(),stockPlayerRandom,hooks.stockPlayerCurrents());
                 }}catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
-                if(travel==null&&entry.motion().snapshot().loaded())entry.motion().retireDryServerEmission();
+                if(travel==null){
+                    if(entry.motion().snapshot().loaded())entry.motion().retireDryServerEmission();
+                    if(stockPlayerRandom!=null&&play.preparedEntityInLevel())stockPlayerRandom.unproved();
+                }
                 var packets=vitals.environmentTick(entry.join().entityId(),entry.motion().snapshot(),ticketLevel,stockInventory,
                         this::publishTracked,travel);
                 if(stockPlayerRandom!=null&&!entry.motion().knownDryServerEmission())stockPlayerRandom.unproved();

@@ -61,6 +61,7 @@ public final class PlayMotionBinding {
         this.flightInput=flightInput;
     }
 
+    public void observeStockSprintCommand(){controller.observeStockSprintCommand();}
     public boolean ownsOnFootInput(){return onFootInput;}
     public Optional<OnFootInput> onFootInput(){return onFootInput?Optional.of(new OnFootInput(inputFlags,shift)):Optional.empty();}
     public Reply receiveOnFootInput(byte[] body)throws ProtocolException{

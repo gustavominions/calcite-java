@@ -43,16 +43,26 @@ final class StockPlayerTravel {
         private static final Floor[] ROWS=values();
         static Floor of(int state){for(var row:ROWS)if(row.state==state)return row;return null;}
     }
-    record Step(Vec3 at,int entity,String sound){}
+    record Step(Vec3 at,int entity,String sound,float volume,float pitch){
+        Step(Vec3 at,int entity,String sound){this(at,entity,sound,.15F,1F);}
+    }
     record Source(AuthoritativeMovement motion,TicketedStockLevel level,LiveItemEntities items,
-                  BlockRaycast.Border border,Consumer<AuthoritativeMovement.Snapshot> localView,Consumer<Step> step,StockPlayerRandom random){
+                  BlockRaycast.Border border,Consumer<AuthoritativeMovement.Snapshot> localView,Consumer<Step> step,StockPlayerRandom random,LiveFluidCurrents fluids){
         Source(AuthoritativeMovement motion,TicketedStockLevel level,LiveItemEntities items,
                BlockRaycast.Border border,Consumer<AuthoritativeMovement.Snapshot> localView){
-            this(motion,level,items,border,localView,null,null);
+            this(motion,level,items,border,localView,null,null,null);
         }
         Source(AuthoritativeMovement motion,TicketedStockLevel level,LiveItemEntities items,
                BlockRaycast.Border border,Consumer<AuthoritativeMovement.Snapshot> localView,Consumer<Step> step){
-            this(motion,level,items,border,localView,step,null);
+            this(motion,level,items,border,localView,step,null,null);
+        }
+        Source(AuthoritativeMovement motion,TicketedStockLevel level,LiveItemEntities items,
+               BlockRaycast.Border border,Consumer<AuthoritativeMovement.Snapshot> localView,Consumer<Step> step,StockPlayerRandom random){
+            this(motion,level,items,border,localView,step,random,null);
+        }
+        StockPlayerWaterTravel.Wet beginWater(int entity,AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel actual,
+                                             boolean priorWet,int air,java.util.function.IntConsumer baseAir)throws java.io.IOException{
+            return StockPlayerWaterTravel.begin(this,entity,snapshot,actual,priorWet,air,baseAir);
         }
         Source{Objects.requireNonNull(motion);Objects.requireNonNull(level);Objects.requireNonNull(items);
             Objects.requireNonNull(border);Objects.requireNonNull(localView);}
@@ -135,7 +145,7 @@ final class StockPlayerTravel {
         private boolean closed;
         Turn(Source source,AuthoritativeMovement.DryServerTravel body,int entity){this.source=source;this.body=body;this.entity=entity;}
         AuthoritativeMovement.Snapshot snapshot(){return source.motion.snapshot();}
-        private void publishView(){
+        void publishView(){
             var state=snapshot();source.level.moved(entity,state);source.localView.accept(state);
         }
         @Override public void close(){

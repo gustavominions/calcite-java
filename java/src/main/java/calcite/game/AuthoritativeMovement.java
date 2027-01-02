@@ -169,14 +169,18 @@ public final class AuthoritativeMovement {
     // stock server body. An unowned client or earlier unknown turn cannot
     // supply these transient counters from a save or packet position.
     private float dryMoveDistance,dryFlyDistance,dryNextStep=1F;
-    private boolean dryEmissionKnown=true;
+    private boolean dryEmissionKnown=true,stockNeverSprinted=true;
+    /** Observe the already admitted ordinary sprint command route only.
+     * Its sprint/swimming modifier owner is not implemented here; don't
+     * mistake a later standing pose or released input for that history. */
+    public void observeStockSprintCommand(){stockNeverSprinted=false;}
     public void retireDryServerEmission(){dryEmissionKnown=false;}
     /** An unrepresented prior body/packet move cannot supply an exact
      * future movement-emission RNG history for a stochastic travel lane. */
     public boolean knownDryServerEmission(){return dryEmissionKnown;}
 
     /** Native player body_of/travel/body_back, narrowly for an owner-verified
-     * held clear air or an ordinary verified full-cube floor. Not packet input, a
+     * held clear air, an ordinary verified full-cube floor or free water travel. Not packet input, a
      * teleport, or authority to move arbitrarily. */
     public final class DryServerTravel implements AutoCloseable {
         private final Thread owner=Thread.currentThread();
@@ -202,7 +206,7 @@ public final class AuthoritativeMovement {
             if(Thread.currentThread()!=owner||closed)throw new IllegalStateException("stale player travel return");
             closed=true;
             if(published){
-                if(physics!=travelled||profile!=entryProfile)throw new IllegalStateException("player body changed during dry travel");
+                if(physics!=travelled||profile!=entryProfile)throw new IllegalStateException("player body changed during server travel");
                 // Native do_tick restores first-good feet, not retained
                 // motion, ground/support, or movement-emission counters.
                 physics=new Physics(source.position(),travelled.velocity(),travelled.onGround(),
@@ -213,8 +217,13 @@ public final class AuthoritativeMovement {
     }
     /** aiStep's player-specific tiny across snap (coupled), vertical snap
      * and zero-input move_relative. No packet or owner mutation. */
-    public Vec3 heldDryServerVector(){
-        var s=snapshot();var b=profile.body();var v=physics.velocity();
+    public Vec3 heldDryServerVector(){return heldServerVector(physics.velocity(),false);}
+    public Vec3 heldWaterServerVector(Vec3 pushed){
+        if(!stockNeverSprinted||!dryEmissionKnown||physics.onGround()||physics.supportingBlock()!=null)return null;
+        return heldServerVector(pushed,true);
+    }
+    private Vec3 heldServerVector(Vec3 v,boolean needsEmission){
+        var s=snapshot();var b=profile.body();
         if(disconnected!=null||!s.loaded()||s.awaitingTeleport()||
                 (profile.mode()!=Mode.SURVIVAL&&profile.mode()!=Mode.ADVENTURE)||
                 !profile.abilities().equals(Abilities.SURVIVAL)||!profile.posture().equals(Posture.ON_FOOT)||
@@ -226,7 +235,7 @@ public final class AuthoritativeMovement {
         var wanted=new Vec3((tiny?0:v.x())+0.0,(Math.abs(v.y())<.003?0:v.y())+0.0,(tiny?0:v.z())+0.0);
         // Don't read a whole candidate shell after its required emission
         // source has already been retired.
-        return !dryEmissionKnown&&(physics.onGround()||wanted.x()!=0||wanted.z()!=0)?null:wanted;
+        return !dryEmissionKnown&&(needsEmission||physics.onGround()||wanted.x()!=0||wanted.z()!=0)?null:wanted;
     }
     /** Actual held collider; the source owns an ordinary full-cube floor
      * with exact stock friction and no bounce, step-on or speed effect. The old vertical
@@ -270,6 +279,33 @@ public final class AuthoritativeMovement {
         boolean step=groundFloor&&distance>dryNextStep;
         float next=step?(float)((int)distance+1L):dryNextStep;
         return new DryServerTravel(prior,carried,distance,fly,next,step);
+    }
+
+    /** Native non-sprinting player Living.travel_in_water after its
+     * verified base current. The existing collider still owns the actual
+     * movement. Only a completely free path and plain standing water/air
+     * are supplied by the stock source here; no ledge jump or climb. */
+    public DryServerTravel prepareHeldWaterServerTravel(Vec3 pushed,
+            java.util.function.Predicate<Vec3> standingWater){
+        var wanted=heldWaterServerVector(pushed);if(wanted==null)return null;
+        var s=snapshot();var prior=physics;var p=prior.position();var b=profile.body();
+        var snapped=new Physics(p,wanted,false,prior.horizontalCollision(),prior.verticalCollision(),
+                prior.verticalBelow(),null,false);
+        var input=new Snapshot(snapped,s.facing(),s.profile(),s.firstGood(),s.lastGood(),s.knownMovement(),
+                s.tick(),s.movePackets(),s.knownPackets(),s.floating(),s.floatingTicks(),s.loaded(),s.awaitingTeleport());
+        var move=((MovementCollisionWorld)world).heldDryPlayerMove(input,wanted);
+        if(move==null||move.hitX()||move.hitZ()||move.onGround()||move.support()!=null||
+                !move.displacement().equals(wanted)||wanted.y()!=0&&move.verticalCollision())return null;
+        var at=move.updatePosition()?AuthoritativeMovement.add(p,move.displacement()):p;
+        double y=wanted.y()*(double).8F,gravity=b.gravity();
+        if(gravity!=0)y=wanted.y()<=0&&Math.abs(y-.005)>=.003&&Math.abs(y-gravity/16)<.003?-.003:y-gravity/16;
+        var velocity=new Vec3(wanted.x()*(double).8F,y,wanted.z()*(double).8F);
+        var carried=new Physics(at,velocity,false,false,move.verticalCollision(),move.verticalBelow(),null,false);
+        float distance=dryMoveDistance+(float)(Math.sqrt(wanted.x()*wanted.x()+wanted.z()*wanted.z())*(double).6F);
+        float fly=dryFlyDistance+(float)(Math.sqrt(wanted.x()*wanted.x()+wanted.y()*wanted.y()+wanted.z()*wanted.z())*(double).6F);
+        boolean swim=distance>dryNextStep&&standingWater.test(at);
+        float next=swim?(float)((int)distance+1L):dryNextStep;
+        return new DryServerTravel(prior,carried,distance,fly,next,swim);
     }
 
     /** Apply the look carried by a use-item packet without changing position or velocity. */

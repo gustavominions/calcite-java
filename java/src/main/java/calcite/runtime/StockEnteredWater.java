@@ -43,6 +43,7 @@ final class StockEnteredWater {
         this.active=Objects.requireNonNull(active);this.entered=Objects.requireNonNull(entered);
     }
     void reset(){moves.clear();tickFeet=null;level=null;invalid=false;}
+    boolean watches(){return active.getAsBoolean();}
     private static boolean ordinary(AuthoritativeMovement.Snapshot m){
         var p=m.profile();var b=p.body();var posture=p.posture();
         return m.loaded()&&!m.awaitingTeleport()&&b.alive()&&!b.noPhysics()&&!b.gliding()&&!b.spinning()&&
