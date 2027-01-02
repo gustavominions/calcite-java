@@ -244,6 +244,9 @@ public final class LiveItemEntities {
         default void finishNativeItemReads(Vec3 at,NativeItemReads reads){}
         default void nativeSlimeRainFacts(java.util.function.BooleanSupplier raining,StockSpawnSettings climate,int sea){}
         default boolean stockSlimeRainSupported(){return false;}
+        /** Current ordinary held source with known no precipitation, not
+         * an inference from a quiet rain callback or unloaded light. */
+        default boolean stockZombieDrySun(Vec3 feet,float height){return false;}
         default void acceptNativeSlimeRain(Vec3 feet,float height,boolean fast){}
         /** Actual held stock body precipitation; absent means the owner
          * could not prove the source, never synthetic dry weather. */

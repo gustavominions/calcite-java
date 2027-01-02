@@ -3076,6 +3076,12 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         nativeRainActive=Objects.requireNonNull(raining);nativeRainClimate=Objects.requireNonNull(climate);nativeRainSea=sea;
     }
     @Override public boolean stockSlimeRainSupported(){return nativeRainClimate!=null;}
+    @Override public boolean stockZombieDrySun(Vec3 feet,float height){
+        if(nativeRainClimate==null||nativeRainActive.getAsBoolean()||grazingEdits==null
+                ||!grazingEdits.stablePassiveSupport())return false;
+        int y=floor(feet.y());int top=floor(feet.y()+(double)height);
+        return y>=minY&&top<maxY&&level.fullResidencyOrder(ChunkPos.containing(feet.x(),feet.z()))>0;
+    }
     @Override public void acceptNativeSlimeRain(Vec3 feet,float height,boolean fast){
         if(nativeRainClimate==null||!nativeRainActive.getAsBoolean()||grazingEdits==null||!grazingEdits.stablePassiveSupport())return;
         var block=readBlock(feet,0);var top=new BlockPos(block.x(),floor(feet.y()+(double)height),block.z());

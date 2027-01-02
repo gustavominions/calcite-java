@@ -203,6 +203,9 @@ final class LiveResidentMobs {
         // its private constructor/ambient stream before new side effects.
         int shortBurnExpected=-1,extinguishCooldown;
         boolean shortBurnTurn,lateRainFireShown;
+        // Native dry ground-zombie ignite_for_ticks runs after the
+        // shared ON_FIRE flag was settled in Entity.baseTick.
+        boolean lateGroundZombieSunIgnition;
         final ResidentDamageEffects wards;
         final ResidentMotionEffects motionEffects;
         boolean motionEffectsLost;
@@ -472,7 +475,7 @@ final class LiveResidentMobs {
             return bounds;
         }
         View view(){return new View(id,uuid,name,pos,velocity,yaw,pitch,look==null?yaw:look.head(),ground,health,noGravity,(byte)(flags|(groundZombie!=null&&groundZombie.arms()>=5&&groundZombie.untilAttack()<10?4:0)),
-                (byte)((presentation.glowing()?64:0)|(effects.invisible()?32:0)|(visualFireShown||lateRainFireShown||fireTicks>0?1:0)),color,sheared,
+                (byte)((presentation.glowing()?64:0)|(effects.invisible()?32:0)|(visualFireShown||lateRainFireShown||fireTicks>0&&!lateGroundZombieSunIgnition?1:0)),color,sheared,
                 growth!=null&&growth.locked(),baby(),hearts,grazes,growthSequence,growthParticles,eggSequence,eggSound,
                 hurtSequence,appearance,presentation,blaze!=null&&blaze.charged(),mushroomType,rabbit==null?null:new RabbitView(rabbit.variant,(float)width(),(float)height(),eyeHeight()),slime==null?0:slime.size,equipment,effects,sunWearSequence,sunBreakSequence,beforeSunWear,air,drownSequence,drownDamageSequence,frozenTicks,groundSwingSequence);}
         CompoundTag save(){
@@ -2095,7 +2098,7 @@ final class LiveResidentMobs {
         var m=turn.body;var from=turn.from;var owner=turn.phase.owner;var activate=turn.phase.activate;
         m.beforeSunWear=null;
         m.visualFireShown=m.presentation.visualFire();
-        m.lateRainFireShown=false;m.shortBurnTurn=false;
+        m.lateRainFireShown=false;m.shortBurnTurn=false;m.lateGroundZombieSunIgnition=false;
         if(m.extinguishCooldown>0)m.extinguishCooldown--;
         if(m.shortBurnExpected>=0&&m.shortBurnExpected!=m.fireTicks)m.retireSavedAmbient();
         if(m.invulnerableTime>0)m.invulnerableTime--;
@@ -2226,7 +2229,7 @@ final class LiveResidentMobs {
         boolean blazeWet=cut.blazeWet,sunDue=cut.sunDue,wetAtEntry=cut.wetAtEntry;
         Aabb sunEntry=cut.sunEntry;double fallAtEntry=cut.fallAtEntry;int darkening=cut.darkening;
         if(m.groundZombie!=null){
-            if(!sunDue&&tickNativeGroundZombie(m,from,owner,gameTime,difficulty)){
+            if(tickNativeGroundZombie(m,from,owner,gameTime,difficulty,sunDue,darkening)){
                 finishResidentAttack(m,owner);finishAlert(m);turn.complete(BodyPost.GROUND,from);return;
             }
             // An unproved turn may run other goals. Do not restart a
@@ -3027,9 +3030,11 @@ final class LiveResidentMobs {
         for(var player:players.values())if(sweep.intersects(player.box()))return false;
         return true;
     }
-    private boolean tickNativeGroundZombie(Mob m,ChunkPos from,LiveItemEntities owner,long gameTime,int difficulty)throws IOException{
+    private boolean tickNativeGroundZombie(Mob m,ChunkPos from,LiveItemEntities owner,long gameTime,int difficulty,
+                                           boolean sunDue,int darkening)throws IOException{
         if(owner==null||ambientSounds==null||!canonicalGroundZombie(m)||m.movementEmissionLost||inRain(m)
-                ||sunBurning==null||!world.stockGroundNavigation()||m.wanderTarget!=null||m.retaliating||m.externallyAlerted
+                ||sunBurning==null||sunDue&&!world.stockZombieDrySun(m.pos,(float)m.height())
+                ||!world.stockGroundNavigation()||m.wanderTarget!=null||m.retaliating||m.externallyAlerted
                 ||!Objects.equals(m.target,m.groundZombie.target())||!world.residentSearchAccessible(from)
                 ||world.residentInWater(m.box())||world.residentInLava(m.box())
                 ||world.fluid(m.pos)!=LiveItemEntities.Fluid.NONE||players.isEmpty()||mobs.size()!=1
@@ -3087,7 +3092,8 @@ final class LiveResidentMobs {
             var floor=world.simpleDryFloorCarry(m.pos,m.width(),m.height(),wanted,true);
             if(floor==null||floor.honey()||floor.friction()!=.6F||floor.speed()!=1F||!floor.move().onGround())return false;
             var moved=floor.move();var at=moved.position();var before=m.pos;
-            if(!from.equals(ChunkPos.containing(at.x(),at.z())))return false;
+            if(!from.equals(ChunkPos.containing(at.x(),at.z()))
+                    ||sunDue&&!world.stockZombieDrySun(at,(float)m.height()))return false;
             var actual=new Vec3(at.x()-m.pos.x(),at.y()-m.pos.y(),at.z()-m.pos.z());
             float distance=m.moveEmissionDistance+(float)(Math.sqrt(wanted.x()*wanted.x()+wanted.z()*wanted.z())*(double).6F);
             boolean audible=distance>m.nextEmissionStep;
@@ -3108,7 +3114,6 @@ final class LiveResidentMobs {
             m.yaw=control.yaw();m.pitch=m.look.tick(m.pos,m.eyeHeight(),!path.done());m.look.body(m.pos,at,m.yaw);
             var c=moved.velocity();m.velocity=StockGroundMotion.velocity(new Vec3(c.x(),0,c.z()),true,false);
             m.fallDistance=0;m.groundZombie=null;relocate(m,at);m.ground=true;m.groundZombie=step.next();
-            if(m.nativeBodyRandom)m.aiRandom.restore(m.groundZombie.random());
             if(step.strike()){
                 // Native unarmed swing (main hand, default attack, six
                 // ticks) precedes the actual world-owned attack receipt.
@@ -3118,6 +3123,23 @@ final class LiveResidentMobs {
                 attacks.addLast(new Attack(++serial,m.id,who,before,m.attackDamage,0,m.id,m.uuid,null));
                 while(attacks.size()>4096)attacks.removeFirst();
             }
+            // The already-admitted neutral physical source excludes the
+            // native wet/powder/inside branches. The current held no-rain
+            // stock fact certifies in_rain=false. Only now, after the
+            // carried endpoint and existing goal receipts, consume the
+            // native burnUndead light/roll/sky phase on this same private
+            // body random; no head armor or level wear draw is introduced.
+            if(sunDue){
+                var eyes=eyesAt(m);
+                var sun=StockGroundZombieChase.sun(m.groundZombie,magicLight(eyes,darkening),
+                        ()->world.light(eyes,true)>=15);
+                m.groundZombie=sun.next();
+                if(sun.ignites()){
+                    m.fireTicks=Math.max(m.fireTicks,m.defense.burning(160));
+                    m.lateGroundZombieSunIgnition=m.fireTicks>0;
+                }
+            }
+            if(m.nativeBodyRandom)m.aiRandom.restore(m.groundZombie.random());
             return true;
         }finally{world.discardNativeResidentReads();}
     }

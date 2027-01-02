@@ -1,0 +1,37 @@
+// Native source-only projection for burn_undead's terminal held dry,
+// unarmored ground chase. Pre-sun raw cursors 38179373567259 and
+// 222809144990362 are turn1 and turn15 in the previously sealed
+// actual stock_ground_zombie_chase_fixture native trajectory.
+// Actual LegacyRandom + Level.magic_light + Mob.burn_undead source
+// formula. ON_FIRE was settled by Entity.baseTick before this phase.
+module test.stock_ground_zombie_sun
+import random.legacy.{LegacyRandom}
+pub fn main(){
+    let inputs=[
+        (0,38179373567259i64,0,15,0,true),(1,222809144990362i64,0,15,0,true),
+        (2,222809144990362i64,15,0,0,true),(3,38179373567259i64,0,15,15,true),
+        (4,222809144990362i64,0,15,0,false),(5,4703296434077i64,0,15,3,true),
+        (6,37028927945543i64,0,15,1,true)
+    ]
+    for (scene,seed,block,sky,darken,enabled) in inputs{
+        var random=LegacyRandom.from_raw(seed)
+        let raw=block.max(sky-darken)
+        let v=f32.nearest(f64(raw))/15.0f32
+        let curve=v/(4.0f32-3.0f32*v)
+        let light=curve+0.0f32*(1.0f32-curve)
+        var fire=0
+        var draw=false
+        var sees=false
+        if enabled and light>0.5f32{
+            draw=true
+            if random.next_float()*30.0f32<(light-0.4f32)*2.0f32{
+                // Earlier source proves dry, no powder, and no rain.
+                sees=true
+                if sky>=15{fire=160}
+            }
+        }
+        // No late mutation of SHARED_FLAGS; native ignite_for_ticks
+        // changes the retained Fire and clears frozen (already zero).
+        println("{scene}\t{seed}\t{block}\t{sky}\t{darken}\t{enabled}\t{light.to_bits()}\t{draw}\t{sees}\t{random.raw_seed()}\t{fire}\t0")
+    }
+}

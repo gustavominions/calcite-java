@@ -18,6 +18,17 @@ final class StockGroundZombieChase {
             return new State(random,0,null,0,0,0,0,0,0,new Vec3(0,0,0),new StockGroundFollow(),null);
         }
     }
+    /** Native Mob.burn_undead at the actual dry carried endpoint,
+     * after the ordinary goal/travel's private random continuation. */
+    record SunTurn(State next,boolean ignites){}
+    static SunTurn sun(State before,float light,java.util.function.BooleanSupplier seesSky){
+        if(!(light>.5F))return new SunTurn(before,false);
+        var random=WorldgenRandom.Legacy.fromState(before.random());
+        boolean hit=random.nextFloat()*30F<(light-.4F)*2F;
+        boolean ignite=hit&&seesSky.getAsBoolean();
+        return new SunTurn(new State(random.snapshot(),before.quiet(),before.target(),before.unseen(),before.lastCheck(),
+                before.recalc(),before.untilAttack(),before.arms(),before.removeBlockDelay(),before.pathed(),before.nav(),before.fence()),ignite);
+    }
     record View(long lastCheck,int recalc,int untilAttack,int arms,boolean aggressive,int unseen,StockGroundFollow.View navigation,int removeBlockDelay){}
     static View view(State n){
         return new View(n.lastCheck(),n.recalc(),n.untilAttack(),n.arms(),n.arms()>=5&&n.untilAttack()<10,n.unseen(),n.nav().view(),n.removeBlockDelay());
