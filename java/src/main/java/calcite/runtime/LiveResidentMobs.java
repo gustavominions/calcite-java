@@ -296,7 +296,7 @@ final class LiveResidentMobs {
             }
             if(sheepEat!=null){sheepEat=null;ambientUnproved=true;}
             if(sheepTravel!=null){sheepTravel=null;ambientUnproved=true;path.clear();pathTarget=null;nativeGroundEntityPath=false;stockEntityPath=false;}
-            if(pigStroll!=null){pigStroll=null;farmTempt=false;ambientUnproved=true;path.clear();nativeGroundEntityPath=false;stockEntityPath=false;pathTarget=null;}
+            if(pigStroll!=null){pigStroll=null;pigStrollJump=StockGroundMotion.Jump.REST;farmTempt=false;ambientUnproved=true;path.clear();nativeGroundEntityPath=false;stockEntityPath=false;pathTarget=null;}
             if(nativeParent!=null){nativeParent=null;ambientUnproved=true;path.clear();nativeGroundEntityPath=false;stockEntityPath=false;pathTarget=null;}
             if(airBreed!=null){airBreed=null;ambientUnproved=true;}
             if(groundBreed!=null){groundBreed=null;ambientUnproved=true;path.clear();nativeGroundEntityPath=false;stockEntityPath=false;pathTarget=null;}
@@ -330,6 +330,7 @@ final class LiveResidentMobs {
         StockGroundFollow.Fence groundFollowFence;
         StockGroundMotion.Voice groundMotion;
         StockGroundMotion.Jump groundJump=StockGroundMotion.Jump.REST;
+        StockGroundMotion.Jump pigStrollJump=StockGroundMotion.Jump.REST;
         float groundMotionEntryYaw;
         final ResidentTemptGoal tempt;
         Vec3 wanderTarget,panicTarget;
@@ -2257,7 +2258,7 @@ final class LiveResidentMobs {
             if(tickNativeFarmStroll(m,from,owner,gameTime)){
                 tickAnimal(m,owner,activate);turn.complete(BodyPost.GROUND,from);return;
             }
-            m.pigStroll=null;m.farmTempt=false;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
+            m.pigStroll=null;m.pigStrollJump=StockGroundMotion.Jump.REST;m.farmTempt=false;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
             m.nativeGroundEntityPath=false;m.stockEntityPath=false;
         }
         if(m.sheepTravel!=null){
@@ -3939,6 +3940,11 @@ final class LiveResidentMobs {
                 ||!ordinaryFarmCohort(m,from,owner)||!owner.simpleVerticalResidents(from)
                 ||m.panicTicks!=0||m.target!=null||m.parent!=null||m.mate!=null||!m.farmTempt&&m.tempt.player()!=null
                 ||m.wanderTarget!=null||inRain(m)||m.movementEmissionLost)return false;
+        // The existing solitary passive pig owns its continuous jump
+        // operation across uneven full-cube terrain. Other goals, peers,
+        // active farm cohorts and geometry keep their existing fences.
+        boolean terrace=noPlayers&&!sheep&&!m.farmTempt&&mobs.size()==1&&!m.noGravity&&m.name.equals("minecraft:pig");
+        if(!terrace&&!m.pigStrollJump.equals(StockGroundMotion.Jump.REST))return false;
         var before=sheep?sheepBefore.stroll():m.pigStroll;
         StockPigStroll.LookInput lookInput=null;
         if(observer!=null){
@@ -3978,19 +3984,20 @@ final class LiveResidentMobs {
             var upper=sheep?StockSheepTravel.step(sheepBefore,m.id,m.age+1,m.noAction+1,voice,m.pos,m.presentation.silent(),
                     nativeFarmSearch(m),meal->world.nativeSheepTravelFood(m.pos,meal)):null;
             var turn=sheep?(upper==null?null:upper.stroll()):StockPigStroll.step(before,m.id,m.age+1,m.noAction+1,voice,m.pos,m.presentation.silent(),
-                    1F,nativeFarmSearch(m),temptPriority,lookInput);
+                    1F,terrace?(attempts,land)->world.nativePigTerraceStrollSelect(attempts,land,
+                            p->magicLight(p,magicDarkening.getAsInt())):nativeFarmSearch(m),temptPriority,lookInput);
             if(turn==null||sheep&&upper.meal()!=StockSheepEat.Food.NONE&&!owner.noSlimeReceivers(m.pos))return false;
             var nav=turn.nav();var fence=turn.fence();
             if(turn.started()&&m.ground){
                 // The held Stroll choice already proved air over the
-                // complete neutral grass surface. Its native getChunkNow
-                // / target normalization is in the read prefix.
+                // neutral surface, including a prior solid-rise scan
+                // for this passive pig. Normalize via the same prefix.
                 var goal=turn.target();
-                if(goal==null||goal.y()!=m.pos.y())return false;
+                if(goal==null||!terrace&&goal.y()!=m.pos.y())return false;
                 var path=world.nativeGroundAnimalPath(m.pos,goal,(float)m.width(),(float)m.height());
                 // The selected grounded place requires its actual native
                 // path, not an invented failed search or detour.
-                if(path==null||path.nodes().stream().anyMatch(n->n.pos().y()!=m.pos.y()))return false;
+                if(path==null||!terrace&&path.nodes().stream().anyMatch(n->n.pos().y()!=m.pos.y()))return false;
                 fence=noPlayers?world.nativePassiveFarmFollowFence(m.pos):world.nativeGroundFollowFence(m.pos);
                 if(fence==null)return false;
                 nav.request(path,m.pos,1.0);
@@ -4021,15 +4028,17 @@ final class LiveResidentMobs {
             var waypoint=nav.tick(m.pos,(float)m.width(),m.ground,gameTime);
             if(waypoint!=null){
                 Double y=world.nativeGroundFollowY(waypoint,(float)m.height());
-                if(y==null||y!=m.pos.y()||!m.ground)return false;
+                if(y==null||!terrace&&(y!=m.pos.y()||!m.ground))return false;
                 nav.groundedWanted(y);
             }
             nav.controls(m.pos,sheep?(double).23F:m.name.equals("minecraft:pig")?.25:(double).2F);
-            var control=StockGroundMotion.control(m.pos,m.velocity,m.yaw,m.ground,nav.wanted(),nav.moveSpeed(),StockGroundMotion.Jump.REST);
-            if(control.lifted()||control.jump().moving()||m.farmTempt&&!m.ground)return false;
+            var control=StockGroundMotion.control(m.pos,m.velocity,m.yaw,m.ground,nav.wanted(),nav.moveSpeed(),terrace?m.pigStrollJump:StockGroundMotion.Jump.REST);
+            if(!terrace&&(control.lifted()||control.jump().moving())||m.farmTempt&&!m.ground)return false;
             var wanted=control.wanted();
             if(!isolatedDryCarry(m,wanted))return false;
             LiveItemEntities.Move move;
+            var resolved=wanted;
+            boolean neutralCarry=false;
             if(edge){
                 // A new path/control or a movement beyond the accepted
                 // held-center air witness cannot consume this prefix.
@@ -4046,11 +4055,18 @@ final class LiveResidentMobs {
                 if(carried==null||carried.displacement().x()!=wanted.x()||carried.displacement().z()!=wanted.z())return false;
                 move=carried.move();
                 if(!move.onGround()&&carried.displacement().y()!=wanted.y())return false;
-            }else move=m.ground?null:world.simpleDryAir(m.pos,m.width(),m.height(),wanted);
+            }else move=m.ground||terrace&&m.pigStrollJump.moving()?null:world.simpleDryAir(m.pos,m.width(),m.height(),wanted);
             if(move==null){
-                var floor=world.simpleDryFloorCarry(m.pos,m.width(),m.height(),wanted,m.ground);
-                if(floor==null||floor.honey()||floor.friction()!=.6F||floor.speed()!=1F)return false;
-                move=floor.move();
+                var floor=terrace&&control.lifted()?null:world.simpleDryFloorCarry(m.pos,m.width(),m.height(),wanted,m.ground);
+                if(floor!=null&&!floor.honey()&&floor.friction()==.6F&&floor.speed()==1F)move=floor.move();
+                else if(terrace){
+                    // Real native full-cube collision resolves the
+                    // horizontal clips, jump and fall; no flat-plane
+                    // assumption or invented waypoint movement.
+                    var carried=world.nativeGroundAnimalCarry(m.pos,m.width(),m.height(),wanted,m.ground,control.lifted());
+                    if(carried==null)return false;
+                    move=carried.move();resolved=carried.displacement();neutralCarry=true;
+                }else return false;
             }
             var at=move.position();
             if(m.farmTempt&&(!move.onGround()||at.y()!=m.pos.y()))return false;
@@ -4059,8 +4075,8 @@ final class LiveResidentMobs {
             var fall=calcite.game.BodyKinematics.fall(m.fallDistance,actual.y(),false,false,move.onGround());
             // The ordinary non-damaging native fall is owned here; no
             // unproved late health, dust or damage/drop sequence is guessed.
-            if(fall.landedDistance().isPresent()&&fall.landedDistance().getAsDouble()>3)return false;
-            float distance=m.moveEmissionDistance+(float)(Math.sqrt(wanted.x()*wanted.x()+wanted.z()*wanted.z())*(double).6F);
+            if(terrace&&fall.pendingDistance()>3||fall.landedDistance().isPresent()&&fall.landedDistance().getAsDouble()>3)return false;
+            float distance=m.moveEmissionDistance+(float)(Math.sqrt(resolved.x()*resolved.x()+resolved.z()*resolved.z())*(double).6F);
             boolean step=move.onGround()&&distance>m.nextEmissionStep;
             var sound=step?neutralAdultStep(m,at):null;
             if(step||fall.landedDistance().isPresent()){
@@ -4096,7 +4112,8 @@ final class LiveResidentMobs {
             if(temptTick){var player=players.get(temptCandidate.player());m.look.at(player.position(),player.eyes(),95F);}
             nav.publishRemaining(m.path);m.pathTarget=nav.target();m.nativeGroundEntityPath=true;m.stockEntityPath=true;
             m.pitch=m.look.tick(m.pos,m.eyeHeight(),!m.path.isEmpty());m.look.body(m.pos,at,m.yaw);
-            m.velocity=StockGroundMotion.velocity(new Vec3(wanted.x(),move.onGround()?0:wanted.y(),wanted.z()),m.ground,m.noGravity);
+            m.velocity=StockGroundMotion.velocity(neutralCarry?move.velocity():new Vec3(wanted.x(),move.onGround()?0:wanted.y(),wanted.z()),m.ground,m.noGravity);
+            if(terrace)m.pigStrollJump=control.jump();
             m.fallDistance=fall.pendingDistance();
             // The authoritative self-move alone continues this private
             // history. Generic/foreign relocation still retires it.

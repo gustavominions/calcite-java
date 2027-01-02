@@ -381,6 +381,11 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(!captureResidentReads||!headlessFrameAudienceFree()||light==null)return null;
         return searchDryStroll(attempts,land,true,species,light);
     }
+    @Override public StockDryStroll.Selection nativePigTerraceStrollSelect(List<BlockPos> attempts,boolean land,
+            java.util.function.ToDoubleFunction<BlockPos> light){
+        if(!captureResidentReads||!headlessFrameAudienceFree()||light==null)return null;
+        return searchDryStroll(attempts,land,true,"minecraft:pig",light,true);
+    }
     @Override public StockDryStroll.Selection nativeGroundStrollSelect(List<BlockPos> attempts,boolean land){
         // Same native ten held neutral grass/air choices as the existing
         // airborne selector, now followed by the actual grounded path
@@ -401,11 +406,19 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     }
     private StockDryStroll.Selection searchDryStroll(List<BlockPos> attempts,boolean land,boolean cachedSeam,String species,
             java.util.function.ToDoubleFunction<BlockPos> light){
+        return searchDryStroll(attempts,land,cachedSeam,species,light,false);
+    }
+    private boolean terraceCell(int state){
+        return climbExitAir(state)||state==STROLL_GRASS||state==STROLL_DIRT||state==EMBEDDED_STONE;
+    }
+    private StockDryStroll.Selection searchDryStroll(List<BlockPos> attempts,boolean land,boolean cachedSeam,String species,
+            java.util.function.ToDoubleFunction<BlockPos> light,boolean terrace){
         if(attempts.size()!=10||baseResidentReads==null)return null;
         boolean sheep="minecraft:sheep".equals(species),mooshroom="minecraft:mooshroom".equals(species),blaze="minecraft:blaze".equals(species);
         var choices=new ArrayList<BlockPos>();
         try(var reads=new HeldCollisionReads(level)){
-            for(var p:attempts){
+            for(var attempt:attempts){
+                var p=attempt;
                 if(p.y()<=minY||p.y()>=maxY-1)return null;
                 var below=p.offset(0,-1,0);var state=reads.state(below);
                 if(state.isEmpty()){
@@ -421,7 +434,25 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 // stable_within's solid-render test precedes path type,
                 // and an air support rejects before any other block read.
                 if(climbExitAir(s))continue;
-                if(!strollSupport(s,sheep,blaze))return null;
+                if(terrace){
+                    if(!terraceCell(s))return null;
+                    // LandRandomPos first establishes stable support, then
+                    // moves up out of solid. DefaultRandomPos does not.
+                    // These three pinned full cubes are solid-render and
+                    // legacy solid; the only other admitted state is air.
+                    int cell=reads.state(p).orElse(-1);
+                    if(!terraceCell(cell))return null;
+                    if(land){
+                        baseResidentReads.load(p);
+                        while(!climbExitAir(cell)){
+                            p=p.offset(0,1,0);
+                            if(p.y()>=maxY-1)return null;
+                            cell=reads.state(p).orElse(-1);
+                            if(!terraceCell(cell))return null;
+                            baseResidentReads.load(p);
+                        }
+                    }else if(!climbExitAir(cell))continue; // native BLOCKED: malus -1
+                }else if(!strollSupport(s,sheep,blaze))return null;
                 // The three-by-three native PathTypeStatic neighborhood
                 // is all one FULL column here, so cache hit/miss changes no
                 // source chunk keys. Any seam malus probe stays unproved.
@@ -437,10 +468,14 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 }
                 for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++)for(int dy=-1;dy<=1;dy++){
                     int sample=reads.state(p.offset(dx,dy,dz)).orElse(-1);
-                    if(dy==-1?!strollSupport(sample,sheep,blaze):!climbExitAir(sample))return null;
+                    // For a neutral terrace the native around scan
+                    // sees only OPEN/BLOCKED, neither is a special
+                    // neighboring malus. The center air over the last
+                    // actual solid cube is therefore WALKABLE.
+                    if(terrace?!terraceCell(sample):(dy==-1?!strollSupport(sample,sheep,blaze):!climbExitAir(sample)))return null;
                 }
-                // Both LandRandomPos (no solid rise, no water) and
-                // DefaultRandomPos now have native WALKABLE, malus zero.
+                // Both LandRandomPos (after its proved solid rise)
+                // and DefaultRandomPos have native WALKABLE, malus zero.
                 choices.add(p);
             }
         }
@@ -455,7 +490,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             var below=p.offset(0,-1,0);
             baseResidentReads.load(below);
             int state=level.block(below).orElse(-1);
-            if(!strollSupport(state,sheep,blaze))return null;
+            if(terrace?!terraceCell(state)||climbExitAir(state):!strollSupport(state,sheep,blaze))return null;
             float score;
             if(!mooshroom&&!blaze&&state==STROLL_GRASS)score=10F;
             else{
