@@ -304,6 +304,16 @@ public final class StockAdvancementCatalog {
         }
         return true;
     }
+    /** No omitted hurt-player criteria for an unarmed attackerless
+     * ordinary fire hit. The verified stock one requires blocking. */
+    boolean quietStockFireHurt(){
+        if(!verifiedBundle)return false;
+        for(var row:triggeredBy("minecraft:entity_hurt_player")){
+            if(!(row.criterion().conditions().get("damage") instanceof Map<?,?> damage)||
+                    !Boolean.TRUE.equals(damage.get("blocked")))return false;
+        }
+        return true;
+    }
     boolean waterEntryPlan(Map<?,?> conditions){return waterEntryPlans.contains(conditions);}
     List<Listener> recipeCandidates(String id){return recipes.getOrDefault(id,List.of());}
     List<Listener> triggeredBy(String trigger){return triggers.getOrDefault(trigger,List.of());}

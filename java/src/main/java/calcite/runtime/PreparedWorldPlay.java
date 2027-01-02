@@ -592,6 +592,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private MovementShapeCatalog ticketShapes;
     private PinnedVanillaRegistrySnapshot ticketRegistries;
     private boolean stockLavaVerified;
+    private StockPlayerFireDamage.Facts stockFireDamageFacts;
     private ResidentHostileSight.Masks residentMasks;
     private PlayJoinBootstrap.Bootstrap ticketBootstrap;
     private volatile boolean localPlayDrained;
@@ -954,6 +955,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 vitals.initializeSavedXpSeed(joined.savedData(),stockPlayerRandom);
             }
             vitals.bindEnvironmentRules(ticketWorld::stockEnvironmentalDamageRules);
+            if(stockFireDamageFacts!=null)vitals.bindStockFireDamage(stockFireDamageFacts);
             vitals.bindOtherStockDamage(()->stockDirectCombatInterval.other(playerTicks));
             if(vitals.health()<=0){
                 var mode=motion.snapshot().profile().mode();
@@ -2677,6 +2679,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
         ticketRegistries=Objects.requireNonNull(registry);
         stockLavaVerified=StockPlayerLavaTravel.verifiedFireTag(registry)
                 &&world.advancements().map(StockAdvancementCatalog::quietStockLavaEntry).orElse(true);
+        if(stockLavaVerified&&world.advancements().map(StockAdvancementCatalog::quietStockFireHurt).orElse(true))
+            stockFireDamageFacts=StockPlayerFireDamage.verify(registry);
         residentMasks=ResidentHostileSight.Masks.read(registry);
         ticketWorld = Objects.requireNonNull(world);
     }

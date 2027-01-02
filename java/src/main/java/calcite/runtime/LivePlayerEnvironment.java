@@ -46,7 +46,7 @@ final class LivePlayerEnvironment {
     private boolean stockSprint,stockSwim,stockSprintSpeedOwner;
     private long stockSprintRevision,stockSprintFlagRevision;
     private static final String SPRINT_SPEED="minecraft:sprinting";
-    private final boolean ordinarySpeedBase,ordinaryServerBody,ordinaryLavaFire;
+    private final boolean ordinarySpeedBase,ordinaryServerBody,ordinaryLavaFire,ordinaryLavaDamage;
     private final StockPlayerRespiration respiration=new StockPlayerRespiration();
     void bindStockRespiration(calcite.wire.PinnedVanillaRegistrySnapshot registry)throws IOException{respiration.bind(registry);}
     boolean stockRespirationEligible(StockPlayInventoryOwner inv){return respiration.eligible(inv);}
@@ -126,17 +126,21 @@ final class LivePlayerEnvironment {
     private boolean insideInvalid,quietAccepted,travelReadUnproved;
     // The wet base can continue only after an actual completed dry/wet
     // body + inside source. No first-tick or NBT water history is guessed.
-    private boolean travelBaseKnown,travelWasWet,travelDryAfterWater,travelDryAfterSlowFall,travelWasLava,stockLavaBaseBurning;
+    private boolean travelBaseKnown,travelWasWet,travelDryAfterWater,travelDryAfterSlowFall,travelWasLava,travelDryAfterLava,stockLavaBaseBurning;
     /** Only a known ordinary held dry or lava body (or its actual first
      * loaded clear stock source); never guess a lost wet or fire history. */
     boolean stockLavaCandidate(AuthoritativeMovement.Snapshot motion){
         boolean first=!travelBaseKnown&&previousLevel==null&&insideTickFeet==null&&insideFrom==null&&insideLevel==null;
         return ordinaryServerBody&&ordinaryLavaFire&&!travelReadUnproved&&!insideInvalid&&(travelBaseKnown||first)
-                &&!travelWasWet&&!travelDryAfterWater&&!touchedWater&&(fire<=0||travelWasLava)
+                &&!travelWasWet&&!travelDryAfterWater&&!touchedWater&&(fire<=0||travelWasLava||travelDryAfterLava)
                 &&motion.loaded()&&!motion.awaitingTeleport()&&!motion.physics().onGround()
                 &&motion.physics().supportingBlock()==null&&motion.profile().mode()==AuthoritativeMovement.Mode.SURVIVAL
                 &&motion.profile().body().equals(AuthoritativeMovement.Body.PLAYER)
                 &&(enteredWater==null||!enteredWater.watches());
+    }
+    boolean ordinaryLavaDamage(){return ordinaryLavaDamage;}
+    boolean stockFireDryCandidate(AuthoritativeMovement.Snapshot motion){
+        return stockLavaCandidate(motion)&&travelBaseKnown&&(travelWasLava||travelDryAfterLava)&&fire>0;
     }
     boolean stockDrownCandidate(AuthoritativeMovement.Snapshot motion){
         return ordinaryServerBody&&travelBaseKnown&&!travelReadUnproved&&!insideInvalid&&fire<=0
@@ -320,6 +324,8 @@ final class LivePlayerEnvironment {
         ordinarySpeedBase=ordinarySpeedBase(saved);ordinaryServerBody=ordinaryServerBody(saved);
         ordinaryLavaFire=saved==null||!saved.children().containsKey("HasVisualFire")||
                 number(saved.children().get("HasVisualFire"),Double.NaN)==0;
+        ordinaryLavaDamage=saved==null||List.of("Silent","Invulnerable","invulnerable_time").stream().allMatch(k->
+                !saved.children().containsKey(k)||number(saved.children().get(k),Double.NaN)==0);
         if(saved==null)return;
         var fields=saved.children();
         fire=(int)number(fields.get("Fire"),-20);
@@ -409,7 +415,7 @@ final class LivePlayerEnvironment {
         double multiplier=StockEquipmentSlots.attribute(equipment,"minecraft:fall_damage_multiplier",1);
         return StockLanding.damage(level.block(on).orElse(0),StockShapes.CATALOG,distance,safe,multiplier);
     }
-    private boolean visibleBurning(){return travelWasLava?stockLavaBaseBurning:fire>0;}
+    private boolean visibleBurning(){return travelWasLava||travelDryAfterLava?stockLavaBaseBurning:fire>0;}
     private byte flags(AuthoritativeMovement.Snapshot motion) {
         var pose=motion.profile().body().pose();
         return (byte)((visibleBurning()?1:0)|(pose==calcite.game.PlayerPose.CROUCHING?2:0)
@@ -431,7 +437,7 @@ final class LivePlayerEnvironment {
     double fallDistance(){return fall;}
     void resetFall(){fall=0;fallStart=null;}
     void clampGlidingFall(double vy){if(vy>-.5&&fall>1)fall=1;}
-    void forgetMovement(){insideTickFeet=insideFrom=insideTo=null;insideLevel=null;insideInvalid=false;resetFall();previousPosition=null;previousLevel=null;touchedWater=false;travelBaseKnown=false;travelWasWet=false;travelDryAfterWater=false;travelDryAfterSlowFall=false;travelWasLava=stockLavaBaseBurning=false;
+    void forgetMovement(){insideTickFeet=insideFrom=insideTo=null;insideLevel=null;insideInvalid=false;resetFall();previousPosition=null;previousLevel=null;touchedWater=false;travelBaseKnown=false;travelWasWet=false;travelDryAfterWater=false;travelDryAfterSlowFall=false;travelWasLava=travelDryAfterLava=stockLavaBaseBurning=false;
         if(enteredWater!=null)enteredWater.reset();}
     private void landed(calcite.game.Vec3 position,StockPlayVitals vitals){
         var start=fallStart;
@@ -559,27 +565,55 @@ final class LivePlayerEnvironment {
         boolean stockEquipment=equipmentCut!=null||respiration.bareEligible(inventory);
         var gearUpdates=new ArrayList<PlayAttributePackets.Attribute>();
         Runnable equipmentBase=()->gearUpdates.addAll(respiration.settle(equipmentCut,inventory));
-        // Rule-spared native lava: the actual base sample precedes
-        // body travel; ignition happens ONLY at the later inside cut.
-        StockPlayerTravel.Turn lavaTurn=null;
-        if(vitals.stockLavaPending()&&travel!=null&&lava&&!water&&!flame&&!climbing&&contacts==null
-                &&!waterObserver&&!rules.fire()&&vitals.status().frozen()==0&&stockLavaCandidate(motion)
+        // Native fire base before effects/travel, and LavaHurt only
+        // on the actual later inside cut. The ordinary nonlethal offer
+        // must be valid at its phase, with the private cursor returned.
+        StockPlayerTravel.Turn lavaTurn=null,fireTurn=null;
+        StockPlayerFireDamage lavaDamage=null,baseDamage=null;
+        boolean fireSourceReady=vitals.stockLavaPending()&&travel!=null&&!water&&!flame&&!climbing&&contacts==null
+                &&!waterObserver&&vitals.status().frozen()==0&&stockLavaCandidate(motion)
+                &&(!rules.fire()||ordinaryLavaDamage&&!travel.items().listensForPlayerDamage())
                 &&stockEquipment&&StockPlayerTravel.empty(inventory)
                 &&(insideLevel==null||insideLevel==level)
                 &&(insideTickFeet==null||insideTickFeet.equals(motion.position()))
                 &&(insideFrom==null||insideFrom.equals(motion.position())&&insideTo.equals(motion.position()))
-                &&(previousLevel==null||previousLevel==level&&previousPosition.equals(motion.position()))){
-            lavaTurn=StockPlayerLavaTravel.begin(travel,entity,motion,level,()->{
-                if(fire>0)fire--;
-                stockLavaBaseBurning=fire>0;
-                vitals.status().setAir(300);vitals.finishStockBreathingBase();equipmentBase.run();
-            });
+                &&(previousLevel==null||previousLevel==level&&previousPosition.equals(motion.position()));
+        if(fireSourceReady&&lava){
+            // Native Fire Resistance used by LavaHurt after countdown,
+            // unlike the periodic base on_fire below.
+            var offered=rules.fire()?StockPlayerFireDamage.prepare(travel,entity,vitals,inventory,
+                    StockPlayerFireDamage.Kind.LAVA,vitals.effects().stockFireResistanceAfterCountdown(),tracked,packets):null;
+            if(!rules.fire()||offered!=null){
+                lavaTurn=StockPlayerLavaTravel.begin(travel,entity,motion,level,offered,()->{
+                    if(fire>0)fire--;
+                    stockLavaBaseBurning=fire>0;
+                    vitals.status().setAir(300);vitals.finishStockBreathingBase();equipmentBase.run();
+                });
+                if(lavaTurn!=null)lavaDamage=offered;
+            }
+        }else if(fireSourceReady&&!lava&&stockFireDryCandidate(motion)){
+            boolean due=rules.fire()&&fire>0&&fire%20==0;
+            var entering=motion.position();
+            var offered=due?StockPlayerFireDamage.prepare(travel,entity,vitals,inventory,StockPlayerFireDamage.Kind.ON_FIRE,
+                    vitals.effects().chain().has(calcite.game.MobEffects.Kind.FIRE_RESISTANCE),tracked,packets):null;
+            if(!due||offered!=null){
+                fireTurn=travel.beginDryFire(entity,motion,level,offered,()->{
+                    if(offered!=null)offered.apply(entering);
+                    if(fire>0)fire--;
+                    stockLavaBaseBurning=fire>0;
+                    vitals.status().setAir(300);vitals.finishStockBreathingBase();equipmentBase.run();
+                });
+                if(fireTurn!=null)baseDamage=offered;
+            }
         }
-        if(lavaTurn==null){
+        if(lavaTurn==null&&fireTurn==null){
             // The previous actual lava flag is not authority for an
             // unsupported new body. Keep its legacy fallback unchanged.
-            travelWasLava=stockLavaBaseBurning=false;
-            if(vitals.stockLavaPending())vitals.finishDeferredBaseFood().ifPresent(packets::add);
+            travelWasLava=travelDryAfterLava=stockLavaBaseBurning=false;
+            if(vitals.stockLavaPending()){
+                vitals.finishDeferredBaseFood().ifPresent(packets::add);
+                protectedFire=vitals.effects().chain().has(calcite.game.MobEffects.Kind.FIRE_RESISTANCE);
+            }
             if(fire>0) {
                 if(fire%20==0&&!lava&&rules.fire()&&!protectedFire) {
                     var hit=vitals.environmentHit(1,inventory,LiveCombatEnchantments.Source.ON_FIRE,false);hurt|=hit.accepted();full|=hit.full();
@@ -614,10 +648,10 @@ final class LivePlayerEnvironment {
         // receiver cut and the current registered sound owner.
         // Its server leg is NOT acceptedMove: native owned=false never
         // increases the player's fall or client movement counters here.
-        StockPlayerTravel.Turn carried=lavaTurn;
+        StockPlayerTravel.Turn carried=lavaTurn!=null?lavaTurn:fireTurn;
         StockPlayerWaterTravel.Wet wet=null;
         StockPlayerTravel.DrySprint drySprint=null;
-        boolean dryAirOwned=lavaTurn!=null,drySlowFallOwned=false;
+        boolean dryAirOwned=carried!=null,drySlowFallOwned=false;
         StockPlayerDrowning drowning=null;
         boolean dryExitSource=travelBaseKnown&&(travelWasWet||travelDryAfterWater);
         boolean slowFallContinuation=travelBaseKnown&&travelDryAfterSlowFall;
@@ -631,7 +665,7 @@ final class LivePlayerEnvironment {
         // A first already supported dry full-air body may carry a passive
         // aquatic effect; it supplies no unobserved prior wet history.
         boolean dryAnchorBreathing=travel!=null&&travel.drowningType()>=0&&!travelBaseKnown&&!water&&vitals.effects().stockPassiveAquaticOnly();
-        if(lavaTurn==null&&travel!=null&&ordinaryServerBody&&!travelReadUnproved&&initialFire<=1&&fire<=0&&!lava&&!flame&&!climbing
+        if(carried==null&&travel!=null&&ordinaryServerBody&&!travelReadUnproved&&initialFire<=1&&fire<=0&&!lava&&!flame&&!climbing
                 &&contacts==null&&vitals.status().frozen()==0&&(vitals.effects().chain().effects().isEmpty()||breathing||dryAnchorBreathing)
                 &&!insideInvalid&&(insideLevel==null||insideLevel==level)
                 &&(insideTickFeet==null||insideTickFeet.equals(motion.position()))
@@ -709,11 +743,15 @@ final class LivePlayerEnvironment {
             if(carried!=null){
                 insideFrom=motion.position();motion=carried.snapshot();insideTo=motion.position();insideLevel=level;
             }
-            if(lavaTurn!=null){
-                // The already certified actual native inside collector:
-                // zero frozen, ignite_for(300), LavaHurt spared before
-                // any hurt/observer/burn-sound draw. No water or rain.
-                fire=Math.max(fire,300);quietAccepted=true;touchedInside=false;
+            if(lavaTurn!=null||fireTurn!=null){
+                // Real preflight inside cut, after body_back/current view.
+                // Lava ignites before its ordinary nonlethal damage;
+                // clear air retains its positive base fire, or waits -20.
+                if(lavaTurn!=null){
+                    fire=Math.max(fire,300);
+                    if(lavaDamage!=null)lavaDamage.apply(motion.position());
+                }else if(fire<=0)fire=-20;
+                quietAccepted=true;touchedInside=false;
                 insideTickFeet=motion.position();insideLevel=level;insideFrom=insideTo=null;insideInvalid=false;
             }else touchedInside=quietInside(motion,level,vitals,inventory,initialFire,wet!=null||drySprint!=null&&drySprint.wetExit(),
                     carried==null?null:carried.shapeAsked(),carried==null?null:carried.shapeWater());
@@ -724,6 +762,7 @@ final class LivePlayerEnvironment {
             travelBaseKnown=carried!=null&&quietAccepted;
             travelWasWet=travelBaseKnown&&wet!=null;
             travelWasLava=travelBaseKnown&&lavaTurn!=null;
+            travelDryAfterLava=travelBaseKnown&&fireTurn!=null&&fire>0;
             travelDryAfterWater=travelBaseKnown&&wet==null&&dryExitSource&&dryAirOwned;
             travelDryAfterSlowFall=travelBaseKnown&&wet==null&&drySlowFallOwned;
             if(travelWasWet){
@@ -816,13 +855,14 @@ final class LivePlayerEnvironment {
         boolean motionFlagsDirty=priorSprintFlags!=stockSprintFlagRevision||priorSprint!=stockSprint||priorSwim!=stockSwim;
         boolean poseDirty=priorPose!=motion.profile().body().pose()||priorSwim&&!stockSwim;
         boolean drownHealth=drowning!=null&&drowning.healthDirty(),drownAbsorption=drowning!=null&&drowning.absorptionDirty();
-        if(status.air()!=sentAir||burning!=sentBurning||frozenDirty||motionFlagsDirty||poseDirty||drownHealth||drownAbsorption) {
+        boolean fireHealth=lavaDamage!=null&&lavaDamage.healthDirty()||baseDamage!=null&&baseDamage.healthDirty();
+        if(status.air()!=sentAir||burning!=sentBurning||frozenDirty||motionFlagsDirty||poseDirty||drownHealth||drownAbsorption||fireHealth) {
             var fields=new ArrayList<PlayEntityMetadata.Field>();
             if(burning!=sentBurning||motionFlagsDirty)fields.add(new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny(flags(motion))));
             if(status.air()!=sentAir)fields.add(new PlayEntityMetadata.Field(1,new PlayEntityMetadata.IntegerField(1,status.air())));
             if(poseDirty)fields.add(new PlayEntityMetadata.Field(6,new PlayEntityMetadata.IntegerField(20,motion.profile().body().pose().wireId())));
             if(frozenDirty)fields.add(new PlayEntityMetadata.Field(7,new PlayEntityMetadata.IntegerField(1,status.frozen())));
-            if(drownHealth)fields.add(new PlayEntityMetadata.Field(9,new PlayEntityMetadata.Decimal(status.health())));
+            if(drownHealth||fireHealth)fields.add(new PlayEntityMetadata.Field(9,new PlayEntityMetadata.Decimal(status.health())));
             if(drownAbsorption)fields.add(new PlayEntityMetadata.Field(17,new PlayEntityMetadata.Decimal(status.absorption())));
             packets.add(PlayEntityMetadata.write(new PlayEntityMetadata.Update(entity,fields)));
             sentAir=status.air();sentBurning=burning;if(frozenDirty)sentFrozen=status.frozen();
@@ -833,6 +873,14 @@ final class LivePlayerEnvironment {
         if(!gearUpdates.isEmpty()){
             var update=PlayAttributePackets.write(new PlayAttributePackets.Update(entity,gearUpdates));
             tracked.accept(update);packets.add(update);
+        }
+        // Native syncVelocity is feedback of the settled velocity,
+        // not a push or a change to accepted client motion.
+        if(lavaDamage!=null&&lavaDamage.full()||baseDamage!=null&&baseDamage.full()){
+            var v=motion.physics().velocity();
+            var packet=calcite.wire.PlayEntityPackets.write(new calcite.wire.PlayEntityPackets.Velocity(entity,false,
+                    new calcite.wire.PackedVelocity.Vec(v.x(),v.y(),v.z())));
+            tracked.accept(packet);packets.add(packet);
         }
         return packets;
     }

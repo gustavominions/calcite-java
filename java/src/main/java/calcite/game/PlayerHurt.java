@@ -93,9 +93,12 @@ public final class PlayerHurt {
     }
     /** The native whole-hit presentation still sees ten; the body turn
      * starts after the base tick's one newly assigned HurtTime decrement. */
-    public void finishStockBaseDrowning(Result hit){
+    public void finishStockBaseDrowning(Result hit){finishStockBaseHit(hit);}
+    /** A newly full base hurt is aged once before aiStep; an inside
+     * hurt starts after that age and retains ten. */
+    public void finishStockBaseHit(Result hit){
         if(hit.full()){
-            if(hurtTime!=10)throw new IllegalStateException("stale base drowning hurt time");
+            if(hurtTime!=10)throw new IllegalStateException("stale stock base hurt time");
             hurtTime--;
         }
     }

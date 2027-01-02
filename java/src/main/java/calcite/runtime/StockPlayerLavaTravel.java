@@ -6,9 +6,10 @@ import calcite.world.VanillaWorldRegistries;
 import calcite.world.WorldChunk;
 import java.util.List;
 
-/** Existing ordinary rule-spared player in a currently held neutral
- * airborne lava sweep. Native base/current and inside ignition, without
- * a damage, step, new collider/contact, or movement-admission path. */
+/** Existing ordinary player in a currently held neutral airborne lava
+ * sweep. Native base/current and inside ignition, with a certified
+ * existing nonlethal damage owner when the rule is active. No step,
+ * new collider/contact, or movement-admission path. */
 final class StockPlayerLavaTravel {
     private StockPlayerLavaTravel(){}
     private static final VanillaWorldRegistries REG=VanillaWorldRegistries.v26_4_1();
@@ -42,7 +43,7 @@ final class StockPlayerLavaTravel {
      * or body is changed. Lava's only later collector effects are the
      * already certified clear-freeze and ignite, never an invented hurt. */
     static StockPlayerTravel.Turn begin(StockPlayerTravel.Source source,int entity,AuthoritativeMovement.Snapshot snapshot,
-            TicketedStockLevel level,Runnable afterBase)throws java.io.IOException{
+            TicketedStockLevel level,StockPlayerFireDamage damage,Runnable afterBase)throws java.io.IOException{
         var motion=source.motion();var fluids=source.fluids();var random=source.random();
         if(source.level()!=level||!motion.snapshot().equals(snapshot)||!level.stockDryPlayerTravelReady(entity,snapshot)
                 ||fluids==null||!fluids.ownedBy(level)||random==null||!random.precise()
@@ -80,6 +81,11 @@ final class StockPlayerLavaTravel {
             body.close();return null;
         }
         plan.append(walk);
+        if(damage!=null){
+            if(!damage.ready(body.end())){body.close();return null;}
+            damage.appendReads(plan,body.end());
+            plan.load(new BlockPos(floor(body.end().x()),floor(body.end().y()),floor(body.end().z())));
+        }
         if(!level.acceptResidentReads(plan)){body.close();return null;}
         StockPlayerTravel.Turn turn=null;
         try{

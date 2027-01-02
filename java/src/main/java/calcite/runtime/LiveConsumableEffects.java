@@ -102,6 +102,7 @@ final class LiveConsumableEffects implements PlayerEffects.State {
      * same countdown/promotion as PlayerEffects.end. The real owner still
      * ticks once after base air and must agree before body_back. */
     boolean stockGraceAfterCountdown(){return stockRetainedAfterCountdown(MobEffects.Kind.DOLPHINS_GRACE);}
+    boolean stockFireResistanceAfterCountdown(){return stockRetainedAfterCountdown(MobEffects.Kind.FIRE_RESISTANCE);}
     boolean stockSlowFallAfterCountdown(){return stockRetainedAfterCountdown(MobEffects.Kind.SLOW_FALLING);}
     private boolean stockRetainedAfterCountdown(MobEffects.Kind kind){
         for(var e:effects.effects())if(e.kind()==kind){
@@ -119,6 +120,14 @@ final class LiveConsumableEffects implements PlayerEffects.State {
                 ||!sentAttributes.isEmpty()||!attributes.activeIds().isEmpty()
                 ||listensRemoval!=null&&listensRemoval.getAsBoolean())return false;
         return effects.effects().size()==1;
+    }
+    boolean stockFireResistanceOnly(){
+        return effects.has(MobEffects.Kind.FIRE_RESISTANCE)&&effects.effects().size()==1&&!effects.hasPendingEvents()
+                &&sentAttributes.isEmpty()&&attributes.activeIds().isEmpty()
+                &&(listensRemoval==null||!listensRemoval.getAsBoolean());
+    }
+    boolean stockFireEffects(){
+        return !effects.hasPendingEvents()&&(effects.effects().isEmpty()||stockFireResistanceOnly());
     }
     List<calcite.wire.PlayPreChunkJoin.ActiveEffect> initialEffects() {
         return effects.effects().stream().map(e -> new calcite.wire.PlayPreChunkJoin.ActiveEffect(

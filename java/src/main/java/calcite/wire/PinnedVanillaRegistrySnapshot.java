@@ -177,6 +177,15 @@ public final class PinnedVanillaRegistrySnapshot {
         return Map.copyOf(out);
     }
 
+    /** Exact stock fire damage definitions, no custom damage source. */
+    public Map<String,NbtCodec.CompoundTag> stockFireDamageData()throws IOException{
+        if(!pristineVerifiedExport())return Map.of();
+        var all=completeCompoundRegistry("minecraft:damage_type");
+        var out=new LinkedHashMap<String,NbtCodec.CompoundTag>();
+        for(var key:List.of("minecraft:lava","minecraft:on_fire"))if(all.containsKey(key))out.put(key,all.get(key));
+        return Map.copyOf(out);
+    }
+
     /** Exact effective dimensions for the final stock holder freeze. */
     public Map<String,NbtCodec.CompoundTag> dimensionTypeData()throws IOException{
         return completeCompoundRegistry("minecraft:dimension_type");

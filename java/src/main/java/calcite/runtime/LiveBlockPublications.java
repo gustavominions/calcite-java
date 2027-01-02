@@ -287,11 +287,14 @@ public final class LiveBlockPublications {
     /** Registered native player-owned positional sound: STEP, splash
      * or swim. Level seed remains independent of the player's random. */
     void stockPlayerTravelSound(String dimension,Vec3 at,int entity,String stockSound,float volume,float pitch,long seed){
+        stockPlayerTravelSound(dimension,at,entity,stockSound,volume,pitch,seed,false);
+    }
+    void stockPlayerTravelSound(String dimension,Vec3 at,int entity,String stockSound,float volume,float pitch,long seed,boolean includeSelf){
         checkOwner();int id=ScalarItemStacks.builtin().stockSoundId(stockSound);
         if(id<0)throw new IllegalArgumentException("unknown witnessed player travel sound");
         var sound=new PlaySoundPackets.At(new PlaySoundPackets.Registered(id),PlaySoundPackets.Source.PLAYERS,
                 PlaySoundPackets.Position.fromBlocks(at.x(),at.y(),at.z()),volume,pitch,seed);
-        try{effects.add(new Packet(dimension,ChunkPos.containing(at.x(),at.z()),false,sound.encode(),at,16*Math.max(1F,volume),entity));}
+        try{effects.add(new Packet(dimension,ChunkPos.containing(at.x(),at.z()),false,sound.encode(),at,16*Math.max(1F,volume),includeSelf?-1:entity));}
         catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
     /** Native held BucketItem's playSound(except, ...): pickup at the player,

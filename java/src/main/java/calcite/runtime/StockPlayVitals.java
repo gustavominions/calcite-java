@@ -163,13 +163,40 @@ public final class StockPlayVitals {
     private record DeferredBaseFood(int difficulty,boolean regenerates){}
     private DeferredBaseFood deferredBaseFood;
     private boolean deferredBreathing,deferredLava,breathingPresentation;
+    private StockPlayerFireDamage.Facts stockFireDamage;
+    void bindStockFireDamage(StockPlayerFireDamage.Facts facts){
+        check();if(stockFireDamage!=null)throw new IllegalStateException("stock fire damage owner already bound");
+        stockFireDamage=java.util.Objects.requireNonNull(facts);
+    }
+    record FireOffer(StockPlayerFireDamage.Type type,boolean immune,PlayerHurt.Offer hit,float health){}
+    FireOffer stockFireOffer(StockPlayerFireDamage.Kind kind,boolean immune){
+        check();if(stockFireDamage==null||deferredBaseFood==null||!currentEnvironmentRules().fire()||status.air()!=300
+                ||status.absorption()!=0||invulnerable()||!effects.stockFireEffects())return null;
+        var type=stockFireDamage.type(kind);var hit=immune?null:hurt.offer(type.amount());
+        if(hit!=null&&hit.portion()>=status.health())return null;
+        return new FireOffer(type,immune,hit,status.health());
+    }
+    PlayerHurt.Result commitStockFire(FireOffer offer,StockPlayInventoryOwner inventory){
+        check();if(stockFireDamage==null||deferredBaseFood==null||!currentEnvironmentRules().fire()
+                ||offer.health()!=status.health()||status.absorption()!=0||!StockPlayerTravel.empty(inventory)
+                ||offer.immune()!=effects.chain().has(calcite.game.MobEffects.Kind.FIRE_RESISTANCE)
+                ||!offer.immune()&&!java.util.Objects.equals(offer.hit(),hurt.offer(offer.type().amount())))
+            throw new IllegalStateException("stale stock fire offer");
+        if(offer.hit()==null)return new PlayerHurt.Result(CombatRules.Hit.IGNORE,0,0,false);
+        var hit=hurt.applyStockDirect(offer.type().amount(),0F,offer.type().exhaustion(),value->value);
+        if(!hit.accepted()||hit.lethal())throw new IllegalStateException("unproved stock fire hit");
+        inventory.countDirectVictimDamage("damage_absorbed",hit.absorbed());
+        if(hit.healthDamage()>0){otherStockDamage.run();inventory.countDirectVictimDamage("damage_taken",hit.healthDamage());}
+        return hit;
+    }
+    void finishStockBaseFire(PlayerHurt.Result hit){check();hurt.finishStockBaseHit(hit);}
     boolean canDeferStockLava(int difficulty,boolean regenerates,StockPlayInventoryOwner inventory,
             calcite.game.AuthoritativeMovement.Snapshot motion,TicketedStockLevel level,boolean quietEntries){
-        check();return quietEntries&&!currentEnvironmentRules().fire()&&status.air()==300&&status.health()>0
+        check();return quietEntries&&(!currentEnvironmentRules().fire()||stockFireDamage!=null&&status.absorption()==0&&environment.ordinaryLavaDamage())&&status.air()==300&&status.health()>0
                 &&status.food()>=2&&status.food()<=20&&(difficulty!=0||!regenerates)&&!invulnerable()&&status.frozen()==0
-                &&effects.chain().effects().isEmpty()&&!effects.chain().hasPendingEvents()
+                &&effects.stockFireEffects()
                 &&(listensForHeal==null||!listensForHeal.getAsBoolean())&&StockPlayerTravel.empty(inventory)
-                &&environment.stockLavaCandidate(motion)&&StockPlayerLavaTravel.lavaAtFeet(level,motion);
+                &&environment.stockLavaCandidate(motion)&&(StockPlayerLavaTravel.lavaAtFeet(level,motion)||environment.stockFireDryCandidate(motion));
     }
     boolean stockLavaPending(){check();return deferredLava;}
     /** Deferred passive aquatic or clear-air motion effect, before
@@ -215,8 +242,8 @@ public final class StockPlayVitals {
         check();if(deferredBaseFood!=null||deferredBreathing||deferredLava||breathingPresentation)throw new IllegalStateException("unsettled stock base tick");
         if(status.health()<=0)return java.util.Optional.empty();hurt.tick();
         if(deferLava){
-            if(deferDrowning||deferBreathing||currentEnvironmentRules().fire()||status.air()!=300
-                    ||(difficulty==0&&regenerates)||!effects.chain().effects().isEmpty()||effects.chain().hasPendingEvents())
+            if(deferDrowning||deferBreathing||currentEnvironmentRules().fire()&&(stockFireDamage==null||status.absorption()!=0)||status.air()!=300
+                    ||(difficulty==0&&regenerates)||!effects.stockFireEffects())
                 throw new IllegalStateException("unproved stock lava base order");
             deferredLava=true;ticks++;deferredBaseFood=new DeferredBaseFood(difficulty,regenerates);
             return java.util.Optional.empty();

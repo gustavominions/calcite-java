@@ -43,8 +43,9 @@ final class StockPlayerTravel {
         private static final Floor[] ROWS=values();
         static Floor of(int state){for(var row:ROWS)if(row.state==state)return row;return null;}
     }
-    record Step(Vec3 at,int entity,String sound,float volume,float pitch){
-        Step(Vec3 at,int entity,String sound){this(at,entity,sound,.15F,1F);}
+    record Step(Vec3 at,int entity,String sound,float volume,float pitch,boolean includeSelf){
+        Step(Vec3 at,int entity,String sound,float volume,float pitch){this(at,entity,sound,volume,pitch,false);}
+        Step(Vec3 at,int entity,String sound){this(at,entity,sound,.15F,1F,false);}
     }
     static boolean drawnFloor(int state){return Floor.of(state)!=null||StockPlayerStaticTravel.neutralStone(state);}
     record DrySprint(Turn body,boolean sprint,long sprintRevision,long sprintFlagRevision,boolean wetExit){}
@@ -113,6 +114,21 @@ final class StockPlayerTravel {
             var reads=StockPlayerWaterTravel.dryCurrentReads(this,snapshot,actual,null);
             if(reads==null)return null;
             return begin(entity,snapshot,actual,afterBase,reads,false,false,slowFalling);
+        }
+        /** Known ordinary clear-air after a real lava source. A base
+         * fire hurt, where due, has its actual entering event read cut. */
+        Turn beginDryFire(int entity,AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel actual,
+                          StockPlayerFireDamage damage,Runnable afterBase)throws java.io.IOException{
+            if(!motion.knownDryServerEmission()||motion.stockSprintSeen()||motion.stockShift()||motion.stockSwimPose()
+                    ||snapshot.physics().onGround()||snapshot.physics().supportingBlock()!=null
+                    ||snapshot.profile().mode()!=AuthoritativeMovement.Mode.SURVIVAL)return null;
+            var reads=StockPlayerWaterTravel.dryCurrentReads(this,snapshot,actual,null);
+            if(reads==null)return null;
+            if(damage!=null){
+                if(!damage.ready(snapshot.position()))return null;
+                damage.appendReads(reads,snapshot.position());
+            }
+            return begin(entity,snapshot,actual,afterBase,reads,false,false,false);
         }
         private Turn begin(int entity,AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel actual,Runnable dryBase,
                            NativeResidentChunkReads.Plan dryBaseReads,boolean sprintSource,boolean wetExit,boolean slowFalling)throws java.io.IOException{
