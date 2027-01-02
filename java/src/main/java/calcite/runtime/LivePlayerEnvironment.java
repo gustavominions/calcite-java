@@ -691,7 +691,7 @@ final class LivePlayerEnvironment {
             }else if(water&&travelBaseKnown&&!waterObserver&&initialFire<=0){
                 if(!breathing&&vitals.status().air()==-19)drowning=StockPlayerDrowning.prepare(travel,entity,motion,vitals,inventory,rules,tracked,packets,equipmentCut);
                 wet=travel.beginWater(entity,motion,level,travelWasWet,vitals.status().air(),baseBreathes,
-                        equipmentCut==null?0:equipmentCut.bonus(),equipmentCut==null?0F:equipmentCut.waterEfficiency(),dolphinGrace,vitals.status()::setAir,()->{
+                        equipmentCut==null?0:equipmentCut.bonus(),equipmentCut==null?0F:equipmentCut.waterEfficiency(),dolphinGrace,fallStart==null||!completedFallObserved,vitals.status()::setAir,()->{
                     vitals.finishStockBreathingBase();
                     if(vitals.effects().chain().has(calcite.game.MobEffects.Kind.DOLPHINS_GRACE)!=dolphinGrace)
                         throw new IllegalStateException("stale stock water effect cut");
@@ -752,6 +752,13 @@ final class LivePlayerEnvironment {
                     if(lavaDamage!=null)lavaDamage.apply(motion.position());
                 }else if(fire<=0)fire=-20;
                 quietAccepted=true;touchedInside=false;
+                insideTickFeet=motion.position();insideLevel=level;insideFrom=insideTo=null;insideInvalid=false;
+            }else if(wet!=null&&wet.bubbles()!=null){
+                // Native body_back after each Touched.Bubble, before the
+                // extinguish collector and pose/snap. The real prior
+                // fall-start observer is fenced at preparation.
+                carried.finishSubmergedBubbles(wet.bubbles());motion=carried.snapshot();
+                resetFall();fire=-20;quietAccepted=true;touchedInside=wet.bubbles().water();
                 insideTickFeet=motion.position();insideLevel=level;insideFrom=insideTo=null;insideInvalid=false;
             }else touchedInside=quietInside(motion,level,vitals,inventory,initialFire,wet!=null||drySprint!=null&&drySprint.wetExit(),
                     carried==null?null:carried.shapeAsked(),carried==null?null:carried.shapeWater());

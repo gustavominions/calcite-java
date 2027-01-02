@@ -218,7 +218,8 @@ public final class AuthoritativeMovement {
      * teleport, or authority to move arbitrarily. */
     public final class DryServerTravel implements AutoCloseable {
         private final Thread owner=Thread.currentThread();
-        private final Physics source,travelled;
+        private final Physics source;
+        private Physics travelled;
         private final Profile entryProfile;
         private Profile settledProfile;
         private final float distance,fly,nextStep;
@@ -226,7 +227,7 @@ public final class AuthoritativeMovement {
         private final Boolean waterPose;
         private final boolean wetStep;
         private final Vec3 emissionVelocity;
-        private boolean published,closed,poseSettled;
+        private boolean published,closed,poseSettled,bubblesSettled;
         private DryServerTravel(Physics source,Physics travelled,float distance,float fly,float nextStep,boolean step,Boolean waterPose,boolean wetStep,Vec3 emissionVelocity){
             this.source=source;this.travelled=travelled;entryProfile=profile;settledProfile=profile;
             this.distance=distance;this.fly=fly;this.nextStep=nextStep;known=dryEmissionKnown;this.step=step;this.waterPose=waterPose;this.wetStep=wetStep;this.emissionVelocity=emissionVelocity;
@@ -241,6 +242,19 @@ public final class AuthoritativeMovement {
                 throw new IllegalStateException("stale player body loan");
             physics=travelled;published=true;
             if(known){dryMoveDistance=distance;dryFlyDistance=fly;dryNextStep=nextStep;}
+        }
+        /** Actual existing water body's ordered submerged block effects,
+         * after its movement/STEP and before native update_pose/snap.
+         * Only fixed native bubble pushes, never arbitrary motion. */
+        public void finishSubmergedBubbles(java.util.List<Boolean> drag){
+            if(Thread.currentThread()!=owner||!published||closed||poseSettled||bubblesSettled||waterPose==null
+                    ||physics!=travelled||profile!=entryProfile||drag.isEmpty())
+                throw new IllegalStateException("stale submerged bubble body");
+            var v=travelled.velocity();double y=v.y();
+            for(boolean down:drag)y=BodyKinematics.bubble(y,down,false,false,false).verticalVelocity();
+            travelled=new Physics(travelled.position(),new Vec3(v.x(),y,v.z()),travelled.onGround(),travelled.horizontalCollision(),
+                    travelled.verticalCollision(),travelled.verticalBelow(),travelled.supportingBlock(),travelled.blockless());
+            physics=travelled;bubblesSettled=true;
         }
         public void finishWaterPose(){
             if(Thread.currentThread()!=owner||!published||closed||poseSettled||waterPose==null||physics!=travelled||profile!=entryProfile)
