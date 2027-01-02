@@ -1657,6 +1657,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         physics.farmlandDraw(simulation::drawFarmlandFall);
         physics.mobFarmlandDraw(simulation::mobFarmlandFall);
         physics.livingHoneyDraws(simulation::drawLivingHoney);
+        physics.oreStepDraws(simulation::drawOreStepFace);
         if(hooks instanceof LiveSimulationHooks live){
             physics.residentFluids(live.currents());
             physics.blockImpacts(live.blocks());

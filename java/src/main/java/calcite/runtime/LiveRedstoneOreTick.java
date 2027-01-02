@@ -14,6 +14,7 @@ final class LiveRedstoneOreTick {
     private LiveRedstoneOreTick(){}
     private static int state(String name,boolean lit){return R.blockStates().decode(new CompoundTag(Map.of("id",new StringTag("minecraft:"+name),
             "properties",new CompoundTag(Map.of("lit",new StringTag(Boolean.toString(lit)))))));}
+    static int lit(int before){return before==ORE?LIT:before==DEEP?DEEP_LIT:before;}
     static int unlit(int before){return before==LIT?ORE:before==DEEP_LIT?DEEP:before;}
     static boolean handles(int state){return state==ORE||state==LIT||state==DEEP||state==DEEP_LIT;}
     static boolean tick(int state,BlockPos at,LivePlayWorld world)throws IOException{

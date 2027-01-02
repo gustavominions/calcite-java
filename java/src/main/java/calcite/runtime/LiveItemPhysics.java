@@ -58,12 +58,13 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     }
     private static final int HONEY=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:honey_block"));
     private static final int FARMLAND=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:farmland");
-    private sealed interface BodyPost permits GroundLanding,ProjectileShoot,ItemBounce,ResidentDamagePost {}
+    private sealed interface BodyPost permits GroundLanding,ProjectileShoot,ItemBounce,ResidentDamagePost,OreStepPost {}
     record GroundLanding(java.util.UUID source,Vec3 feet,int supportState,float height,String event) implements BodyPost {
         GroundLanding(java.util.UUID source,Vec3 feet,int supportState,float height){this(source,feet,supportState,height,"minecraft:hit_ground");}
     }
     record ProjectileShoot(java.util.UUID owner,Vec3 feet) implements BodyPost {}
     record ResidentDamagePost(java.util.UUID source,Vec3 feet) implements BodyPost {}
+    private record OreStepPost(java.util.UUID source,BlockPos ore) implements BodyPost {}
     private java.util.function.Consumer<ResidentDamagePost> residentDamagePost;
     void nativeResidentDamagePosts(java.util.function.Consumer<ResidentDamagePost> sink){residentDamagePost=Objects.requireNonNull(sink);}
     record ItemBounce(java.util.UUID source,Vec3 feet) implements BodyPost {}
@@ -849,7 +850,9 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             }else if(post instanceof ItemBounce bounce){
                 if(!bounce.source().equals(item)||!StockSavedItemConstructor.dampens(stack))bouncePost.accept(bounce);
             }else if(post instanceof ResidentDamagePost damage)residentDamagePost.accept(damage);
-            else projectilePost.accept((ProjectileShoot)post);
+            else if(post instanceof OreStepPost ore){
+                try{finishOreStep(ore);}catch(IOException failed){throw new java.io.UncheckedIOException(failed);}
+            }else projectilePost.accept((ProjectileShoot)post);
         }
     }
     private java.util.function.IntSupplier livingHoneyDraws;
@@ -3228,6 +3231,55 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // witness are the same held column, before the later freeze damage.
         var plan=residentReadPlan();plan.load(readBlock(feet,0));return level.acceptResidentReads(plan);
     }
+    private static final int ORE_STEP_STONE=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:stone")),
+            ORE_STEP_GLASS=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:glass"));
+    private Runnable oreFaceDraw;
+    void oreStepDraws(Runnable draw){oreFaceDraw=Objects.requireNonNull(draw);}
+    /** A current retained grounded NoAI body on the actual full ore
+     * support, with its entire still inside shell and six neighbor reads
+     * held. Full collision is not a proxy for native solidRender. */
+    @Override public boolean nativeStillOre(Aabb body,Vec3 feet,float width,float height,boolean admission){
+        if(oreFaceDraw==null||!headlessFrameAudienceFree()||residentFluids==null||nativeRainActive.getAsBoolean()
+                ||feet.y()!=Math.floor(feet.y()))return false;
+        var at=readBlock(feet,.2F);int ore=level.block(at).orElse(-1);
+        if(!LiveRedstoneOreTick.handles(ore))return false;
+        var cover=simpleDryCover(feet,width,height,SavedBodyMotion.REST);var col=ChunkPos.containing(feet.x(),feet.z());
+        if(cover==null||(cover.x0>>4)!=(cover.x1>>4)||(cover.z0>>4)!=(cover.z1>>4)||!level.fullResident(col)
+                ||!admission&&!level.blocksTicking(col))return false;
+        try(var reads=new HeldCollisionReads(level)){
+            for(int y=cover.y0;y<=cover.y1;y++)for(int z=cover.z0;z<=cover.z1;z++)for(int x=cover.x0;x<=cover.x1;x++){
+                int state=reads.state(new BlockPos(x,y,z)).orElse(-1);
+                if(climbExitAir(state))continue;
+                // No dynamic, projecting, fluid or block-intersection
+                // effect in the live body, or unsupported shape below it.
+                if(state<0||y>=feet.y()||ResidentPistonShape.moving(state)||ResidentSpawnPosition.lidded(state)
+                        ||state!=ORE_STEP_STONE&&state!=ORE_STEP_GLASS&&!LiveRedstoneOreTick.handles(state))return false;
+            }
+        }
+        return StockOreStep.observe(at,ore,level::block)!=null;
+    }
+    @Override public boolean queueNativeOreStep(java.util.UUID source,Vec3 feet){
+        if(source==null||!bodyReceipts.isEmpty()||oreFaceDraw==null||!acceptStillBodyLocal(feet))return false;
+        var at=readBlock(feet,.2F);
+        if(!LiveRedstoneOreTick.handles(level.block(at).orElse(-1)))return false;
+        bodyReceipts.addLast(new OreStepPost(source,at));return true;
+    }
+    private void finishOreStep(OreStepPost post)throws IOException{
+        // Shown.Lit is reduced after the actual body; like Level.light_ore
+        // read the *current* ore and its actual neighbors at that point.
+        if(oreFaceDraw==null||!headlessFrameAudienceFree())throw new IOException("lost stock ore owner");
+        var at=post.ore();int state=level.block(at).orElse(-1);
+        if(!LiveRedstoneOreTick.handles(state))return;
+        var cut=StockOreStep.observe(at,state,level::block);
+        if(cut==null)throw new IOException("lost held ore neighbor");
+        if(cut.before()!=cut.after()){
+            var current=level.editable(ChunkPos.containing(at.x(),at.z())).orElse(null);
+            if(current==null||!calcite.world.LiveChunkEditor.canReplace(current,new calcite.world.BlockPos(at.x(),at.y(),at.z()),cut.after()))
+                throw new IOException("lost held ore lighting edit");
+        }
+        StockOreStep.draw(cut,oreFaceDraw);
+        if(cut.before()!=cut.after()&&grazingEdits.replace(at,cut.after(),3).isEmpty())throw new IOException("stock ore edit refused");
+    }
     private static final int MAGMA_STEP=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:magma_block"));
     /** NoAI still skips travel, but Living.step_on_block_fast runs on
      * the actual retained ground. The complete local dry shell makes
@@ -3249,7 +3301,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         }
         return true;
     }
-    @Override public boolean acceptStillMagmaLocal(Vec3 feet){return acceptStillDamageLocal(feet);}
+    @Override public boolean acceptStillMagmaLocal(Vec3 feet){return acceptStillBodyLocal(feet);}
     @Override public int nativeStillCactus(Aabb body,Vec3 feet,float width,float height,boolean admission){
         if(!headlessFrameAudienceFree()||residentFluids==null||residentDamagePost==null||nativeRainActive.getAsBoolean())return 0;
         boolean possible=false;
@@ -3277,8 +3329,8 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 ||!climbExitAir(level.block(readBlock(feet,.2F)).orElse(-1)))return 0;
         return ResidentFallContact.fullCellContacts(residentFluids,feet,width,height,still,still,registry.blockType(SOURCE_CACTUS)).size();
     }
-    @Override public boolean acceptStillCactusLocal(Vec3 feet){return acceptStillDamageLocal(feet);}
-    private boolean acceptStillDamageLocal(Vec3 feet){
+    @Override public boolean acceptStillCactusLocal(Vec3 feet){return acceptStillBodyLocal(feet);}
+    private boolean acceptStillBodyLocal(Vec3 feet){
         if(!headlessFrameAudienceFree()||!level.blocksTicking(ChunkPos.containing(feet.x(),feet.z())))return false;
         // Every qualified local base/eye/inside and final fall read has
         // this FULL key. Repeat it after the actual damage dispatcher,

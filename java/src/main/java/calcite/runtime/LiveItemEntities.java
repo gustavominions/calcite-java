@@ -282,6 +282,8 @@ public final class LiveItemEntities {
         default boolean acceptStillCactusLocal(Vec3 feet){return false;}
         default boolean nativeStillMagma(Aabb body,Vec3 feet,float width,float height,boolean admission){return false;}
         default boolean acceptStillMagmaLocal(Vec3 feet){return false;}
+        default boolean nativeStillOre(Aabb body,Vec3 feet,float width,float height,boolean admission){return false;}
+        default boolean queueNativeOreStep(java.util.UUID source,Vec3 feet){return false;}
         default NativeItemFire nativeItemFire(Aabb body,Vec3 feet,Vec3 wanted,int fire,int health,boolean noGravity,boolean admission){return null;}
         default NativeItemCactus nativeItemCactus(Aabb body,Vec3 feet,Vec3 wanted,int health,boolean noGravity,boolean admission){return null;}
         default NativeItemHoney nativeItemHoney(Aabb body,Vec3 feet,Vec3 wanted,double prior,boolean noGravity,boolean admission){return null;}
