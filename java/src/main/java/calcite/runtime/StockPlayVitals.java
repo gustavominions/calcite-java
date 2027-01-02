@@ -157,8 +157,31 @@ public final class StockPlayVitals {
         status.heal(amount,cap);
     }
 
-    private record DeferredDrownFood(int difficulty,boolean regenerates){}
-    private DeferredDrownFood deferredDrownFood;
+    private record DeferredBaseFood(int difficulty,boolean regenerates){}
+    private DeferredBaseFood deferredBaseFood;
+    private boolean deferredBreathing,breathingPresentation;
+    boolean canDeferStockBreathing(int difficulty,boolean regenerates,StockPlayInventoryOwner inventory,
+            calcite.game.AuthoritativeMovement.Snapshot motion){
+        check();return status.air()>=-19&&status.air()<=300&&status.health()>0&&status.food()>=2&&status.food()<=20
+                &&(difficulty!=0||!regenerates)&&!invulnerable()&&status.frozen()==0
+                &&environment.stockDrownCandidate(motion)&&effects.stockBreathingOnly()
+                &&(listensForHeal==null||!listensForHeal.getAsBoolean())&&StockPlayerTravel.empty(inventory);
+    }
+    boolean stockBreathingPending(){check();return deferredBreathing;}
+    /** Called at the actual base-air cut, before borrowing the body. */
+    void finishStockBreathingBase(){
+        check();if(!deferredBreathing)return;
+        deferredBreathing=false;effects.tick();
+        if(effectOutput!=null)try{effects.flushNotices(effectEntity,effectOutput);}
+        catch(java.io.IOException failure){throw new java.io.UncheckedIOException(failure);}
+        breathingPresentation=true;
+    }
+    private void finishStockBreathingPresentation(){
+        check();if(!breathingPresentation)return;
+        breathingPresentation=false;
+        if(effectOutput!=null)try{effects.flushPresentation(effectEntity,effectOutput,effectEquipment.get());}
+        catch(java.io.IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
     boolean canDeferStockDrownFood(int difficulty,boolean regenerates,StockPlayInventoryOwner inventory,
             calcite.game.AuthoritativeMovement.Snapshot motion){
         check();return status.air()==-19&&status.health()>0&&status.food()>=2&&status.food()<=20
@@ -168,12 +191,21 @@ public final class StockPlayVitals {
     }
     public java.util.Optional<byte[]> tick(int difficulty,boolean regenerates){return tick(difficulty,regenerates,false);}
     java.util.Optional<byte[]> tick(int difficulty,boolean regenerates,boolean deferDrowning){
-        check();if(deferredDrownFood!=null)throw new IllegalStateException("unsettled stock drowning food tick");
+        return tick(difficulty,regenerates,deferDrowning,false);
+    }
+    java.util.Optional<byte[]> tick(int difficulty,boolean regenerates,boolean deferDrowning,boolean deferBreathing){
+        check();if(deferredBaseFood!=null||deferredBreathing||breathingPresentation)throw new IllegalStateException("unsettled stock base tick");
         if(status.health()<=0)return java.util.Optional.empty();hurt.tick();
+        if(deferBreathing){
+            if(deferDrowning||(difficulty==0&&regenerates)||!effects.stockBreathingOnly())throw new IllegalStateException("unproved breathing base order");
+            deferredBreathing=true;ticks++;
+            deferredBaseFood=new DeferredBaseFood(difficulty,regenerates);
+            return java.util.Optional.empty();
+        }
         effects.tick();flushEffects();ticks++;
         if(deferDrowning){
             if(status.air()!=-19||(difficulty==0&&regenerates)||!effects.chain().effects().isEmpty())throw new IllegalStateException("unproved drowning food order");
-            deferredDrownFood=new DeferredDrownFood(difficulty,regenerates);
+            deferredBaseFood=new DeferredBaseFood(difficulty,regenerates);
             return java.util.Optional.empty();
         }
         if(status.regenerationStep(ticks,difficulty==0,regenerates,20))gameHeal(1F,20F,"peaceful");
@@ -190,16 +222,19 @@ public final class StockPlayVitals {
         }
         return status.pollHealth(false).map(PlayRespawnPackets::writeHealth);
     }
-    java.util.Optional<byte[]> finishDeferredDrownFood(){
-        check();var pending=deferredDrownFood;if(pending==null)return java.util.Optional.empty();
-        deferredDrownFood=null;return foodAndHealth(pending.difficulty(),pending.regenerates());
+    java.util.Optional<byte[]> finishDeferredBaseFood(){
+        check();var pending=deferredBaseFood;if(pending==null)return java.util.Optional.empty();
+        // Unsupported held body falls back to the existing effect/food
+        // owner once, without consuming a claimed respiratory base.
+        finishStockBreathingBase();finishStockBreathingPresentation();
+        deferredBaseFood=null;return foodAndHealth(pending.difficulty(),pending.regenerates());
     }
     record DrownOffer(boolean enabled,PlayerHurt.Offer hit,float health,float absorption){
         boolean postsDamage(){return hit!=null&&Math.max(hit.portion()-absorption,0F)>0;}
         boolean full(){return hit!=null&&hit.timing().hit()==CombatRules.Hit.FULL;}
     }
     DrownOffer stockDrownOffer(boolean enabled){
-        check();if(deferredDrownFood==null||status.air()!=-19||invulnerable()||!effects.chain().effects().isEmpty())return null;
+        check();if(deferredBaseFood==null||status.air()!=-19||invulnerable()||!effects.chain().effects().isEmpty())return null;
         var hit=enabled?hurt.offer(2F):null;
         // Exact ordinary damage only while the already admitted living
         // player remains alive. Death/totem/other effect owners are not
@@ -208,7 +243,7 @@ public final class StockPlayVitals {
         return new DrownOffer(enabled,hit,status.health(),status.absorption());
     }
     PlayerHurt.Result commitStockDrowning(DrownOffer offer,StockPlayInventoryOwner inventory){
-        check();if(deferredDrownFood==null||status.air()!=0||offer==null||offer.health()!=status.health()||offer.absorption()!=status.absorption()
+        check();if(deferredBaseFood==null||status.air()!=0||offer==null||offer.health()!=status.health()||offer.absorption()!=status.absorption()
                 ||offer.enabled()&&!java.util.Objects.equals(offer.hit(),hurt.offer(2F)))throw new IllegalStateException("stale stock drowning base");
         if(!offer.enabled()||offer.hit()==null)return new PlayerHurt.Result(CombatRules.Hit.IGNORE,0,0,false);
         var hit=hurt.applyStockBaseDrowning();
@@ -239,7 +274,7 @@ public final class StockPlayVitals {
             StockPlayerTravel.Source travel){
         check();try{
             var packets=environment.tick(entity,motion,level,currentEnvironmentRules(),this,inventory,tracked,travel);
-            var late=finishDeferredDrownFood();
+            var late=finishDeferredBaseFood();
             if(late.isEmpty())return packets;
             var completed=new java.util.ArrayList<>(packets);completed.add(late.orElseThrow());return completed;
         }catch(java.io.IOException failure){throw new java.io.UncheckedIOException(failure);}

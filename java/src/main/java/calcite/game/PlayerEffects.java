@@ -87,6 +87,7 @@ public final class PlayerEffects<S> {
     public List<Snapshot> effects() { return list.stream().map(Snapshot::of).toList(); }
     public long modCount() { return modCount; }
     public boolean dirty() { return dirty; }
+    public boolean hasPendingEvents() { return !told.isEmpty(); }
 
     public List<Event<S>> drainEvents() {
         var out = List.copyOf(told);

@@ -82,6 +82,16 @@ final class LiveConsumableEffects implements PlayerEffects.State {
     }
 
     PlayerEffects<Stack> chain() { return effects; }
+    /** Ordinary potion effects with no tick action, attribute modifier,
+     * or external removal observer. Read the actual pre-countdown chain. */
+    boolean stockBreathingOnly(){
+        if(!effects.has(MobEffects.Kind.WATER_BREATHING)&&!effects.has(MobEffects.Kind.CONDUIT_POWER))return false;
+        if(effects.hasPendingEvents()||!sentAttributes.isEmpty()||!attributes.activeIds().isEmpty()
+                ||listensRemoval!=null&&listensRemoval.getAsBoolean())return false;
+        var active=effects.effects();
+        return !active.isEmpty()&&active.stream().allMatch(e->
+                e.kind()==MobEffects.Kind.WATER_BREATHING||e.kind()==MobEffects.Kind.CONDUIT_POWER);
+    }
     List<calcite.wire.PlayPreChunkJoin.ActiveEffect> initialEffects() {
         return effects.effects().stream().map(e -> new calcite.wire.PlayPreChunkJoin.ActiveEffect(
                 e.kind().id(), e.now().amplifier(), e.now().duration(), e.now().ambient(),
@@ -118,6 +128,11 @@ final class LiveConsumableEffects implements PlayerEffects.State {
     }
 
     void flush(int entity, Consumer<byte[]> send, java.util.Map<Equipment,Stack> equipment) throws java.io.IOException {
+        flushNotices(entity,send);
+        flushPresentation(entity,send,equipment);
+    }
+
+    void flushNotices(int entity, Consumer<byte[]> send)throws java.io.IOException{
         for (var event : effects.drainEvents()) {
             switch (event) {
                 case PlayerEffects.Added<Stack> added -> {
@@ -139,6 +154,9 @@ final class LiveConsumableEffects implements PlayerEffects.State {
                 default -> { }
             }
         }
+    }
+
+    void flushPresentation(int entity, Consumer<byte[]> send, java.util.Map<Equipment,Stack> equipment)throws java.io.IOException{
         var currentAttributes=packetAttributes(equipment);
         if (!currentAttributes.equals(sentAttributes)) {
             var updates=new ArrayList<PlayAttributePackets.Attribute>(currentAttributes);

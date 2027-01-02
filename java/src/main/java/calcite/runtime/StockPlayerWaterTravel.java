@@ -27,12 +27,12 @@ final class StockPlayerWaterTravel {
         return (float)Math.sqrt(v.x()*v.x()*(double).2F+v.y()*v.y()+v.z()*v.z()*(double).2F);
     }
     static Wet begin(StockPlayerTravel.Source source,int entity,AuthoritativeMovement.Snapshot snapshot,
-            TicketedStockLevel level,boolean priorWet,int air,IntConsumer baseAir,StockPlayerDrowning drowning)throws IOException{
-        var ordinary=begin(source,entity,snapshot,level,priorWet,air,baseAir,drowning,false);
-        return ordinary!=null?ordinary:begin(source,entity,snapshot,level,priorWet,air,baseAir,drowning,true);
+            TicketedStockLevel level,boolean priorWet,int air,boolean breathes,IntConsumer baseAir,StockPlayerDrowning drowning)throws IOException{
+        var ordinary=begin(source,entity,snapshot,level,priorWet,air,breathes,baseAir,drowning,false);
+        return ordinary!=null?ordinary:begin(source,entity,snapshot,level,priorWet,air,breathes,baseAir,drowning,true);
     }
     private static Wet begin(StockPlayerTravel.Source source,int entity,AuthoritativeMovement.Snapshot snapshot,
-            TicketedStockLevel level,boolean priorWet,int air,IntConsumer baseAir,StockPlayerDrowning drowning,boolean shaped)throws IOException{
+            TicketedStockLevel level,boolean priorWet,int air,boolean breathes,IntConsumer baseAir,StockPlayerDrowning drowning,boolean shaped)throws IOException{
         var motion=source.motion();var random=source.random();var delegate=source.fluids();
         if(source.level()!=level||!motion.snapshot().equals(snapshot)||!level.stockDryPlayerTravelReady(entity,snapshot)
                 ||random==null||!random.precise()||delegate==null||!delegate.ownedBy(level)
@@ -54,7 +54,7 @@ final class StockPlayerWaterTravel {
         var fluid=FluidCurrents.at(reads,box,false,new FluidCurrents.Eyes(floor(feet.x()),eye,floor(feet.z())));
         if(!reads.valid||!(fluid.waterDepth()>0)||fluid.lavaDepth()>0||fluid.lavaEyes()||!fluid.swimmable()
                 ||fluid.waterEyes()!=fluid.swimmableEyes())return null;
-        boolean boundary=fluid.waterEyes()&&air==-19;
+        boolean boundary=fluid.waterEyes()&&!breathes&&air==-19;
         if(boundary&&drowning==null)return null;
         // Flag onset uses the entering eye/body, retention uses
         // in_swimmable at the current actual cut.
@@ -138,7 +138,7 @@ final class StockPlayerWaterTravel {
                 source.step().accept(new StockPlayerTravel.Step(feet,entity,
                         volume<.25F?"minecraft:entity.player.splash":"minecraft:entity.player.splash.high_speed",volume,pitch));
             }
-            if(boundary)drowning.apply();else baseAir.accept(fluid.waterEyes()?air-1:Math.min(300,air+4));
+            if(boundary)drowning.apply();else baseAir.accept(fluid.waterEyes()&&!breathes?air-1:Math.min(300,air+4));
             StockPlayerTravel.Step sound=null;
             try(var bodyRandom=random.lendBody()){
                 if(audible){

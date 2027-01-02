@@ -516,6 +516,8 @@ final class LivePlayerEnvironment {
                 ||feetBlock.equals("minecraft:cave_vines_plant");
         var packets=new ArrayList<byte[]>();
         boolean full=false, hurt=false;
+        if(vitals.stockBreathingPending()&&(travel==null||waterObserver||fire>0||lava||flame||climbing||contacts!=null))
+            vitals.finishDeferredBaseFood().ifPresent(packets::add);
         boolean protectedFire=vitals.effects().chain().has(calcite.game.MobEffects.Kind.FIRE_RESISTANCE);
         int initialFire=fire;
         if(fire>0) {
@@ -557,16 +559,23 @@ final class LivePlayerEnvironment {
         boolean dryAirOwned=false;
         StockPlayerDrowning drowning=null;
         boolean dryExitSource=travelBaseKnown&&(travelWasWet||travelDryAfterWater);
+        boolean breathing=vitals.stockBreathingPending();
+        // A first already supported dry full-air body may carry a passive
+        // breathing-only effect; it supplies no unobserved prior wet history.
+        boolean dryAnchorBreathing=travel!=null&&travel.drowningType()>=0&&!travelBaseKnown&&!water&&vitals.effects().stockBreathingOnly();
         if(travel!=null&&ordinaryServerBody&&!travelReadUnproved&&initialFire<=1&&fire<=0&&!lava&&!flame&&!climbing
-                &&contacts==null&&vitals.status().frozen()==0&&vitals.effects().chain().effects().isEmpty()
+                &&contacts==null&&vitals.status().frozen()==0&&(vitals.effects().chain().effects().isEmpty()||breathing||dryAnchorBreathing)
                 &&!insideInvalid&&(insideLevel==null||insideLevel==level)
                 &&(insideTickFeet==null||insideTickFeet.equals(motion.position()))
                 &&(insideFrom==null||insideFrom.equals(motion.position())&&insideTo.equals(motion.position()))
                 &&(previousLevel==null||previousLevel==level&&previousPosition.equals(motion.position()))
                 &&StockPlayerTravel.empty(inventory)){
             if(water&&travelBaseKnown&&!waterObserver&&initialFire<=0){
-                if(vitals.status().air()==-19)drowning=StockPlayerDrowning.prepare(travel,entity,motion,vitals,inventory,rules,tracked,packets);
-                wet=travel.beginWater(entity,motion,level,travelWasWet,vitals.status().air(),vitals.status()::setAir,drowning);
+                if(!breathing&&vitals.status().air()==-19)drowning=StockPlayerDrowning.prepare(travel,entity,motion,vitals,inventory,rules,tracked,packets);
+                wet=travel.beginWater(entity,motion,level,travelWasWet,vitals.status().air(),breathing,air->{
+                    vitals.status().setAir(air);
+                    vitals.finishStockBreathingBase();
+                },drowning);
                 if(wet!=null)carried=wet.body();
             }else if(!water&&(!touchedWater||travelBaseKnown&&travelWasWet)){
                 int air=vitals.status().air();
@@ -574,16 +583,20 @@ final class LivePlayerEnvironment {
                     // Native sprint_particle consults the preceding
                     // dry/wet base before current fluids. On a wet exit
                     // the old short dimensions remain through travel.
-                    drySprint=travel.beginDrySprint(entity,motion,level,()->vitals.status().setAir(Math.min(300,air+4)),travelWasWet);
+                    drySprint=travel.beginDrySprint(entity,motion,level,()->{
+                        vitals.status().setAir(Math.min(300,air+4));vitals.finishStockBreathingBase();
+                    },travelWasWet);
                     if(drySprint!=null){carried=drySprint.body();dryAirOwned=true;}
-                }else if(dryExitSource&&!waterObserver&&air>=-19&&air<=300){
+                }else if((dryExitSource||breathing)&&!waterObserver&&air>=-19&&air<=300){
                     // The native base query peeks current FULL before the
                     // dry body. Even after its first dry turn, retain the
                     // continuous proved fluid/air history, not a fresh
                     // body-only receipt from an unrelated dry cell.
                     var reads=StockPlayerWaterTravel.dryExitReads(travel,motion,level);
                     if(reads!=null){
-                        carried=travel.begin(entity,motion,level,()->vitals.status().setAir(Math.min(300,air+4)),reads);
+                        carried=travel.begin(entity,motion,level,()->{
+                            vitals.status().setAir(Math.min(300,air+4));vitals.finishStockBreathingBase();
+                        },reads);
                         dryAirOwned=carried!=null;
                     }
                 }else if(!dryExitSource&&!travel.motion().stockSprintSeen()&&air==300)carried=travel.begin(entity,motion,level);
@@ -638,7 +651,7 @@ final class LivePlayerEnvironment {
         if(wet==null&&!dryAirOwned){
             // An unsupported boundary stays with the preexisting fallback;
             // settle its deferred ordinary food before fallback hurts.
-            vitals.finishDeferredDrownFood().ifPresent(packets::add);
+            vitals.finishDeferredBaseFood().ifPresent(packets::add);
             int ex=floor(feet.x()),ez=floor(feet.z());
             double eye=feet.y()+(float)motion.profile().body().pose().eyeHeight(motion.profile().body().scale());
             int ey=floor(eye);var eyeCell=at(level,ex,ey,ez);
@@ -680,9 +693,9 @@ final class LivePlayerEnvironment {
         // the end of player_inside. The next accepted fall still sees it.
         touchedWater=touchedInside;
         if(fall>0&&fallStart==null)fallStart=feet;
-        // Exact stock base drowning precedes travel and the native food
-        // step; health synchronization sees the settled net final state.
-        vitals.finishDeferredDrownFood().ifPresent(packets::add);
+        // Exact stock base drowning/breathing precedes travel and the
+        // native food step; health sees the settled net final state.
+        vitals.finishDeferredBaseFood().ifPresent(packets::add);
         if(hurt)inventory.broadcastCommandInventory(packets::add);
         if(full)packets.add(new PlayCombatPackets.HurtAnimation(entity,0).encode());
         if(hurt)packets.add(vitals.healthPacket());

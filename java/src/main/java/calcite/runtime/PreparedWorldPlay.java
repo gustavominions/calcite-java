@@ -1590,7 +1590,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     &&cohortMovement==null&&cohortHeal==null&&replayRandom==null&&stockViewAudit==null
                     ?ticketRegistries.networkId("minecraft:damage_type","minecraft:drown").orElse(-1):-1;
             boolean deferDrowning=drowningType>=0&&vitals.canDeferStockDrownFood(difficulty,regenerates,stockInventory,entry.motion().snapshot());
-            vitals.tick(difficulty,regenerates,deferDrowning).ifPresent(packet->play.emitPreparedPeer(List.of(packet)));
+            boolean deferBreathing=drowningType>=0&&vitals.canDeferStockBreathing(difficulty,regenerates,stockInventory,entry.motion().snapshot());
+            vitals.tick(difficulty,regenerates,deferDrowning,deferBreathing).ifPresent(packet->play.emitPreparedPeer(List.of(packet)));
             var pluginExperience=vitals.takePluginExperience(entry.join().entityId());
             if(!pluginExperience.isEmpty())play.emitPreparedPeer(pluginExperience);
             if(ticketLevel!=null&&entry!=null&&stockInventory!=null){
