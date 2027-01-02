@@ -126,11 +126,27 @@ final class LivePlayerEnvironment {
     private boolean insideInvalid,quietAccepted,travelReadUnproved;
     // The wet base can continue only after an actual completed dry/wet
     // body + inside source. No first-tick or NBT water history is guessed.
-    private boolean travelBaseKnown,travelWasWet,travelDryAfterWater;
+    private boolean travelBaseKnown,travelWasWet,travelDryAfterWater,travelDryAfterSlowFall;
     boolean stockDrownCandidate(AuthoritativeMovement.Snapshot motion){
         return ordinaryServerBody&&travelBaseKnown&&!travelReadUnproved&&!insideInvalid&&fire<=0
                 &&motion.loaded()&&!motion.awaitingTeleport()&&motion.profile().body().alive()
                 &&(enteredWater==null||!enteredWater.watches());
+    }
+    /** Already witnessed dry free flight or the actual first clear-air
+     * loaded stock body (not a restart after unrepresented reads).
+     * A prior fall advancement
+     * observer's callbacks/rewards are not part of this body cut; never
+     * consume its real trigger merely to admit a movement effect. */
+    boolean stockSlowFallCandidate(AuthoritativeMovement.Snapshot motion){
+        boolean first=ordinaryServerBody&&!travelBaseKnown&&!travelReadUnproved&&!insideInvalid
+                &&previousLevel==null&&insideTickFeet==null&&insideFrom==null&&insideLevel==null&&fire<=0
+                &&motion.loaded()&&!motion.awaitingTeleport()&&motion.profile().body().alive()
+                &&(enteredWater==null||!enteredWater.watches());
+        return (stockDrownCandidate(motion)||first)&&!travelWasWet&&!travelDryAfterWater&&!touchedWater
+                &&!motion.physics().onGround()&&motion.physics().supportingBlock()==null
+                &&motion.profile().mode()==AuthoritativeMovement.Mode.SURVIVAL
+                &&motion.profile().body().equals(AuthoritativeMovement.Body.PLAYER)
+                &&(fallStart==null||!completedFallObserved);
     }
     private static boolean ordinaryInside(AuthoritativeMovement.Snapshot motion){return ordinaryInside(motion,false);}
     private static boolean ordinaryInside(AuthoritativeMovement.Snapshot motion,boolean ownedSwim){
@@ -284,8 +300,9 @@ final class LivePlayerEnvironment {
         enteredWater=new StockEnteredWater(active,entered);
     }
     private java.util.function.BiConsumer<calcite.game.Vec3,calcite.game.Vec3> completedFall=(from,to)->{};
+    private boolean completedFallObserved;
     void completedFall(java.util.function.BiConsumer<calcite.game.Vec3,calcite.game.Vec3> observer){
-        completedFall=java.util.Objects.requireNonNull(observer);
+        completedFall=java.util.Objects.requireNonNull(observer);completedFallObserved=true;
     }
 
     LivePlayerEnvironment(CompoundTag saved) {
@@ -400,7 +417,7 @@ final class LivePlayerEnvironment {
     double fallDistance(){return fall;}
     void resetFall(){fall=0;fallStart=null;}
     void clampGlidingFall(double vy){if(vy>-.5&&fall>1)fall=1;}
-    void forgetMovement(){insideTickFeet=insideFrom=insideTo=null;insideLevel=null;insideInvalid=false;resetFall();previousPosition=null;previousLevel=null;touchedWater=false;travelBaseKnown=false;travelWasWet=false;travelDryAfterWater=false;
+    void forgetMovement(){insideTickFeet=insideFrom=insideTo=null;insideLevel=null;insideInvalid=false;resetFall();previousPosition=null;previousLevel=null;touchedWater=false;travelBaseKnown=false;travelWasWet=false;travelDryAfterWater=false;travelDryAfterSlowFall=false;
         if(enteredWater!=null)enteredWater.reset();}
     private void landed(calcite.game.Vec3 position,StockPlayVitals vitals){
         var start=fallStart;
@@ -560,14 +577,17 @@ final class LivePlayerEnvironment {
         StockPlayerTravel.Turn carried=null;
         StockPlayerWaterTravel.Wet wet=null;
         StockPlayerTravel.DrySprint drySprint=null;
-        boolean dryAirOwned=false;
+        boolean dryAirOwned=false,drySlowFallOwned=false;
         StockPlayerDrowning drowning=null;
         boolean dryExitSource=travelBaseKnown&&(travelWasWet||travelDryAfterWater);
+        boolean slowFallContinuation=travelBaseKnown&&travelDryAfterSlowFall;
         // Native player_base_hurts reads the pre-countdown chain, while
         // Living.travel uses the chain after player_tick_effects.
         boolean breathing=vitals.stockBreathingPending();
         boolean baseBreathes=breathing&&vitals.effects().stockBreathesNow();
         boolean dolphinGrace=breathing&&vitals.effects().stockGraceAfterCountdown();
+        boolean slowFallBase=breathing&&vitals.effects().stockSlowFallOnly();
+        boolean slowFallAfter=slowFallBase&&vitals.effects().stockSlowFallAfterCountdown();
         var equipmentCut=travel!=null&&travel.drowningType()>=0?respiration.cut(inventory):null;
         boolean stockEquipment=equipmentCut!=null||respiration.bareEligible(inventory);
         var gearUpdates=new ArrayList<PlayAttributePackets.Attribute>();
@@ -582,7 +602,23 @@ final class LivePlayerEnvironment {
                 &&(insideFrom==null||insideFrom.equals(motion.position())&&insideTo.equals(motion.position()))
                 &&(previousLevel==null||previousLevel==level&&previousPosition.equals(motion.position()))
                 &&stockEquipment){
-            if(water&&travelBaseKnown&&!waterObserver&&initialFire<=0){
+            if(slowFallBase){
+                // Native base air precedes effect countdown; aiStep resets
+                // fall at the actual entering feet only if the retained
+                // effect survives the current countdown. No proof from a
+                // ground, wet, unknown-history, or external trigger cut.
+                if(!water&&!waterObserver&&initialFire<=0&&vitals.status().air()==300
+                        &&stockSlowFallCandidate(motion)&&StockPlayerTravel.empty(inventory)){
+                    carried=travel.beginSlowFall(entity,motion,level,slowFallAfter,()->{
+                        vitals.status().setAir(300);vitals.finishStockBreathingBase();
+                        if(vitals.effects().chain().has(calcite.game.MobEffects.Kind.SLOW_FALLING)!=slowFallAfter)
+                            throw new IllegalStateException("stale stock slow-falling cut");
+                        equipmentBase.run();
+                        if(slowFallAfter)resetFall();
+                    });
+                    dryAirOwned=drySlowFallOwned=carried!=null;
+                }
+            }else if(water&&travelBaseKnown&&!waterObserver&&initialFire<=0){
                 if(!breathing&&vitals.status().air()==-19)drowning=StockPlayerDrowning.prepare(travel,entity,motion,vitals,inventory,rules,tracked,packets,equipmentCut);
                 wet=travel.beginWater(entity,motion,level,travelWasWet,vitals.status().air(),baseBreathes,
                         equipmentCut==null?0:equipmentCut.bonus(),equipmentCut==null?0F:equipmentCut.waterEfficiency(),dolphinGrace,vitals.status()::setAir,()->{
@@ -594,28 +630,40 @@ final class LivePlayerEnvironment {
                 if(wet!=null)carried=wet.body();
             }else if(!water&&(!touchedWater||travelBaseKnown&&travelWasWet)){
                 int air=vitals.status().air();
-                if(travel.motion().stockSprintSeen()&&travelBaseKnown&&!waterObserver&&air>=-19&&air<=300){
-                    // Native sprint_particle consults the preceding
-                    // dry/wet base before current fluids. On a wet exit
-                    // the old short dimensions remain through travel.
-                    drySprint=travel.beginDrySprint(entity,motion,level,()->{
-                        vitals.status().setAir(Math.min(300,air+4));vitals.finishStockBreathingBase();equipmentBase.run();
-                    },travelWasWet);
-                    if(drySprint!=null){carried=drySprint.body();dryAirOwned=true;}
-                }else if((dryExitSource||breathing)&&!waterObserver&&air>=-19&&air<=300){
-                    // The native base query peeks current FULL before the
-                    // dry body. Even after its first dry turn, retain the
-                    // continuous proved fluid/air history, not a fresh
-                    // body-only receipt from an unrelated dry cell.
-                    var reads=StockPlayerWaterTravel.dryExitReads(travel,motion,level);
-                    if(reads!=null){
-                        carried=travel.begin(entity,motion,level,()->{
+                // After expiry the previous exact clear-air base still
+                // peeks the actual fluid sections. Do not restart its
+                // ordinary shortcut and issue an unrelated UNKNOWN.
+                if(slowFallContinuation&&!waterObserver&&air==300&&stockSlowFallCandidate(motion)
+                        &&vitals.effects().chain().effects().isEmpty()&&StockPlayerTravel.empty(inventory)){
+                    carried=travel.beginSlowFall(entity,motion,level,false,()->{
+                        vitals.status().setAir(300);equipmentBase.run();
+                    });
+                    dryAirOwned=drySlowFallOwned=carried!=null;
+                }
+                if(carried==null){
+                    if(travel.motion().stockSprintSeen()&&travelBaseKnown&&!waterObserver&&air>=-19&&air<=300){
+                        // Native sprint_particle consults the preceding
+                        // dry/wet base before current fluids. On a wet exit
+                        // the old short dimensions remain through travel.
+                        drySprint=travel.beginDrySprint(entity,motion,level,()->{
                             vitals.status().setAir(Math.min(300,air+4));vitals.finishStockBreathingBase();equipmentBase.run();
-                        },reads);
-                        dryAirOwned=carried!=null;
-                    }
-                }else if(!dryExitSource&&!travel.motion().stockSprintSeen()&&air==300)
-                    carried=travel.beginInitial(entity,motion,level,equipmentBase);
+                        },travelWasWet);
+                        if(drySprint!=null){carried=drySprint.body();dryAirOwned=true;}
+                    }else if((dryExitSource||breathing)&&!waterObserver&&air>=-19&&air<=300){
+                        // The native base query peeks current FULL before the
+                        // dry body. Even after its first dry turn, retain the
+                        // continuous proved fluid/air history, not a fresh
+                        // body-only receipt from an unrelated dry cell.
+                        var reads=StockPlayerWaterTravel.dryExitReads(travel,motion,level);
+                        if(reads!=null){
+                            carried=travel.begin(entity,motion,level,()->{
+                                vitals.status().setAir(Math.min(300,air+4));vitals.finishStockBreathingBase();equipmentBase.run();
+                            },reads);
+                            dryAirOwned=carried!=null;
+                        }
+                    }else if(!dryExitSource&&!travel.motion().stockSprintSeen()&&air==300)
+                        carried=travel.beginInitial(entity,motion,level,equipmentBase);
+                }
             }
         }
         if(carried==null)respiration.failed(equipmentCut,inventory);
@@ -634,6 +682,7 @@ final class LivePlayerEnvironment {
             travelBaseKnown=carried!=null&&quietAccepted;
             travelWasWet=travelBaseKnown&&wet!=null;
             travelDryAfterWater=travelBaseKnown&&wet==null&&dryExitSource&&dryAirOwned;
+            travelDryAfterSlowFall=travelBaseKnown&&wet==null&&drySlowFallOwned;
             if(travelWasWet){
                 // Native update_pose uses the temporary feet. The held
                 // water source checked both height envelopes there; the

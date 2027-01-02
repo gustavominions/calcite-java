@@ -76,14 +76,14 @@ final class StockPlayerTravel {
             return beginInitial(entity,snapshot,actual,()->{});
         }
         Turn beginInitial(int entity,AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel actual,Runnable base)throws java.io.IOException{
-            var flat=begin(entity,snapshot,actual,base,null,false,false);
+            var flat=begin(entity,snapshot,actual,base,null,false,false,false);
             return flat!=null?flat:StockPlayerStaticTravel.begin(this,entity,snapshot,actual,base,null,false,false);
         }
         /** Exact base air recovery of a previously witnessed wet body
          * leaving into this proved dry shell; commit it before body_back
          * and the existing step / temporary view callbacks. */
         Turn begin(int entity,AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel actual,Runnable dryBase,NativeResidentChunkReads.Plan dryBaseReads)throws java.io.IOException{
-            var flat=begin(entity,snapshot,actual,dryBase,dryBaseReads,false,false);
+            var flat=begin(entity,snapshot,actual,dryBase,dryBaseReads,false,false,false);
             // Recompute the actual base prefix if the flat candidate was
             // refused. Do not inherit any uncommitted flat-body reads.
             if(flat!=null)return flat;
@@ -98,12 +98,24 @@ final class StockPlayerTravel {
                                  Runnable dryBase,boolean priorWet)throws java.io.IOException{
             if(!motion.stockSprintSeen()||random==null||!random.precise()||!motion.knownDryServerEmission()||
                     motion.stockShift()||snapshot.profile().mode()!=AuthoritativeMovement.Mode.SURVIVAL)return null;
-            var body=begin(entity,snapshot,actual,dryBase,null,true,priorWet);
+            var body=begin(entity,snapshot,actual,dryBase,null,true,priorWet,false);
             if(body==null)body=StockPlayerStaticTravel.begin(this,entity,snapshot,actual,dryBase,null,true,priorWet);
             return body==null?null:new DrySprint(body,motion.stockSprintRequested(),motion.stockSprintRevision(),motion.stockSprintFlagRevision(),priorWet);
         }
+        /** Only the existing clear-air body; no new collider/landing,
+         * water, command, or client movement path. Native fluids/base
+         * read the actual held shell before the passive effect settles. */
+        Turn beginSlowFall(int entity,AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel actual,
+                           boolean slowFalling,Runnable afterBase)throws java.io.IOException{
+            if(!motion.knownDryServerEmission()||motion.stockSprintSeen()||motion.stockShift()||motion.stockSwimPose()
+                    ||snapshot.physics().onGround()||snapshot.physics().supportingBlock()!=null
+                    ||snapshot.profile().mode()!=AuthoritativeMovement.Mode.SURVIVAL)return null;
+            var reads=StockPlayerWaterTravel.dryCurrentReads(this,snapshot,actual,null);
+            if(reads==null)return null;
+            return begin(entity,snapshot,actual,afterBase,reads,false,false,slowFalling);
+        }
         private Turn begin(int entity,AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel actual,Runnable dryBase,
-                           NativeResidentChunkReads.Plan dryBaseReads,boolean sprintSource,boolean wetExit)throws java.io.IOException{
+                           NativeResidentChunkReads.Plan dryBaseReads,boolean sprintSource,boolean wetExit,boolean slowFalling)throws java.io.IOException{
             if(level!=actual||!motion.snapshot().equals(snapshot)||!level.stockDryPlayerTravelReady(entity,snapshot))return null;
             var wanted=motion.heldDryServerVector(sprintSource,wetExit);if(wanted==null)return null;
             boolean ground=snapshot.physics().onGround();
@@ -147,7 +159,7 @@ final class StockPlayerTravel {
                 reads=StockPlayerWaterTravel.dryCurrentReads(this,snapshot,actual,reads);
                 if(reads==null)return null;
             }
-            var body=motion.prepareHeldDryServerTravel(ground,entering.friction,sprintSource,wetExit);
+            var body=motion.prepareHeldDryServerTravel(ground,entering.friction,sprintSource,wetExit,slowFalling);
             if(body==null)return null;
             Floor stepped=null;
             if(body.stepped()){

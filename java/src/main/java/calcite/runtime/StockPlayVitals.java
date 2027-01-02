@@ -163,12 +163,14 @@ public final class StockPlayVitals {
     private record DeferredBaseFood(int difficulty,boolean regenerates){}
     private DeferredBaseFood deferredBaseFood;
     private boolean deferredBreathing,breathingPresentation;
-    /** Deferred passive aquatic chain, before its native base air cut. */
+    /** Deferred passive aquatic or clear-air motion effect, before
+     * its native base air cut. */
     boolean canDeferStockBreathing(int difficulty,boolean regenerates,StockPlayInventoryOwner inventory,
             calcite.game.AuthoritativeMovement.Snapshot motion){
         check();return status.air()>=-19&&status.air()<=300&&status.health()>0&&status.food()>=2&&status.food()<=20
                 &&(difficulty!=0||!regenerates)&&!invulnerable()&&status.frozen()==0
-                &&environment.stockDrownCandidate(motion)&&effects.stockPassiveAquaticOnly()
+                &&(environment.stockDrownCandidate(motion)&&effects.stockPassiveAquaticOnly()
+                ||status.air()==300&&environment.stockSlowFallCandidate(motion)&&StockPlayerTravel.empty(inventory)&&effects.stockSlowFallOnly())
                 &&(listensForHeal==null||!listensForHeal.getAsBoolean())&&environment.stockRespirationEligible(inventory);
     }
     boolean stockBreathingPending(){check();return deferredBreathing;}
@@ -201,7 +203,7 @@ public final class StockPlayVitals {
         check();if(deferredBaseFood!=null||deferredBreathing||breathingPresentation)throw new IllegalStateException("unsettled stock base tick");
         if(status.health()<=0)return java.util.Optional.empty();hurt.tick();
         if(deferBreathing){
-            if(deferDrowning||(difficulty==0&&regenerates)||!effects.stockPassiveAquaticOnly())throw new IllegalStateException("unproved aquatic effect base order");
+            if(deferDrowning||(difficulty==0&&regenerates)||!(effects.stockPassiveAquaticOnly()||status.air()==300&&effects.stockSlowFallOnly()))throw new IllegalStateException("unproved passive effect base order");
             deferredBreathing=true;ticks++;
             deferredBaseFood=new DeferredBaseFood(difficulty,regenerates);
             return java.util.Optional.empty();

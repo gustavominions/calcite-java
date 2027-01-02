@@ -312,6 +312,12 @@ public final class AuthoritativeMovement {
         return prepareHeldDryServerTravel(groundFloor,groundFriction,sprintSource,false);
     }
     public DryServerTravel prepareHeldDryServerTravel(boolean groundFloor,float groundFriction,boolean sprintSource,boolean wetExit){
+        return prepareHeldDryServerTravel(groundFloor,groundFriction,sprintSource,wetExit,false);
+    }
+    /** Native clear-air effective gravity from the actual retained slow
+     * falling effect. Never mutate the profile, input or client checks. */
+    public DryServerTravel prepareHeldDryServerTravel(boolean groundFloor,float groundFriction,boolean sprintSource,boolean wetExit,boolean slowFalling){
+        if(slowFalling&&(groundFloor||sprintSource||wetExit||!dryEmissionKnown))return null;
         var wanted=heldDryServerVector(sprintSource,wetExit);if(wanted==null||groundFriction!=.6F&&groundFriction!=.98F&&groundFriction!=.989F)return null;
         var s=snapshot();var b=profile.body();var p=physics.position();var prior=physics;
         if(groundFloor!=prior.onGround()||!groundFloor&&prior.supportingBlock()!=null||
@@ -337,7 +343,8 @@ public final class AuthoritativeMovement {
         double restitution=groundFloor&&wanted.y()<0?(-wanted.y())*0.0:wanted.y();
         float base=groundFloor?1F-(1F-groundFriction)*1F:1F;
         float across=base*(1F-(1F-.91F)*1F),drag=1F-(1F-.98F)*1F;
-        var velocity=new Vec3(wanted.x()*(double)across,(restitution-b.gravity())*(double)drag,wanted.z()*(double)across);
+        double gravity=slowFalling&&restitution<=0?Math.min(b.gravity(),.01):b.gravity();
+        var velocity=new Vec3(wanted.x()*(double)across,(restitution-gravity)*(double)drag,wanted.z()*(double)across);
         var carried=new Physics(at,velocity,move.onGround(),false,move.verticalCollision(),move.verticalBelow(),
                 move.support(),false);
         // Living.emit increments its distances using the raw resolved

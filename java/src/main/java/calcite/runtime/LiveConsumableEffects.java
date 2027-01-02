@@ -65,7 +65,7 @@ final class LiveConsumableEffects implements PlayerEffects.State {
         return switch (kind) {
             case REGENERATION, ABSORPTION, HUNGER, POISON, WITHER, INSTANT_HEALTH, INSTANT_DAMAGE, SATURATION,
                     RESISTANCE, FIRE_RESISTANCE, WATER_BREATHING, NAUSEA, HASTE, MINING_FATIGUE, CONDUIT_POWER,
-                    NIGHT_VISION, DARKNESS, STRENGTH, WEAKNESS, BLINDNESS, DOLPHINS_GRACE -> true;
+                    NIGHT_VISION, DARKNESS, STRENGTH, WEAKNESS, BLINDNESS, DOLPHINS_GRACE, SLOW_FALLING -> true;
             default -> false;
         };
     }
@@ -101,14 +101,24 @@ final class LiveConsumableEffects implements PlayerEffects.State {
     /** Preflight on a detached copy of the exact active effect, using the
      * same countdown/promotion as PlayerEffects.end. The real owner still
      * ticks once after base air and must agree before body_back. */
-    boolean stockGraceAfterCountdown(){
-        for(var e:effects.effects())if(e.kind()==MobEffects.Kind.DOLPHINS_GRACE){
+    boolean stockGraceAfterCountdown(){return stockRetainedAfterCountdown(MobEffects.Kind.DOLPHINS_GRACE);}
+    boolean stockSlowFallAfterCountdown(){return stockRetainedAfterCountdown(MobEffects.Kind.SLOW_FALLING);}
+    private boolean stockRetainedAfterCountdown(MobEffects.Kind kind){
+        for(var e:effects.effects())if(e.kind()==kind){
             var active=new MobEffects.Active(e.kind(),e.now(),e.hidden());
             if(!active.remaining())return false;
             active.tickDown();
             return active.remaining();
         }
         return false;
+    }
+    /** No levitation, attribute/action, mixed effect, or removal observer
+     * in this already admitted ordinary airborne slow-falling lane. */
+    boolean stockSlowFallOnly(){
+        if(!effects.has(MobEffects.Kind.SLOW_FALLING)||effects.hasPendingEvents()
+                ||!sentAttributes.isEmpty()||!attributes.activeIds().isEmpty()
+                ||listensRemoval!=null&&listensRemoval.getAsBoolean())return false;
+        return effects.effects().size()==1;
     }
     List<calcite.wire.PlayPreChunkJoin.ActiveEffect> initialEffects() {
         return effects.effects().stream().map(e -> new calcite.wire.PlayPreChunkJoin.ActiveEffect(
