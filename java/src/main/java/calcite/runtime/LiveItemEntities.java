@@ -411,10 +411,10 @@ public final class LiveItemEntities {
         /** Native Stroll's ten actual held local land/default choices. */
         default StockDryStroll.Selection nativeDryFarmStrollSelect(List<BlockPos> attempts,boolean land,String species,
                   java.util.function.ToDoubleFunction<BlockPos> light){return null;}
-        /** Current passive adult pig only, with the same ten source
-         * attempts over proved dry neutral full-cube terraces. */
-        default StockDryStroll.Selection nativePigTerraceStrollSelect(List<BlockPos> attempts,boolean land,
-                  java.util.function.ToDoubleFunction<BlockPos> light){return nativeDryFarmStrollSelect(attempts,land,"minecraft:pig",light);}
+        /** Current solitary ordinary adult farm body, with the same ten
+         * source attempts over proved dry neutral full-cube terraces. */
+        default StockDryStroll.Selection nativeFarmTerraceStrollSelect(List<BlockPos> attempts,boolean land,String species,
+                  java.util.function.ToDoubleFunction<BlockPos> light){return nativeDryFarmStrollSelect(attempts,land,species,light);}
         default StockDryStroll.Selection nativeGroundStrollSelect(List<BlockPos> attempts,boolean land){return null;}
         /** Current held neutral adult kin's ground-navigation target. */
         default BlockPos nativeParentTarget(Vec3 feet,float height){return null;}

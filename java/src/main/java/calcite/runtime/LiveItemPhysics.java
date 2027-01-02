@@ -381,10 +381,12 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(!captureResidentReads||!headlessFrameAudienceFree()||light==null)return null;
         return searchDryStroll(attempts,land,true,species,light);
     }
-    @Override public StockDryStroll.Selection nativePigTerraceStrollSelect(List<BlockPos> attempts,boolean land,
+    @Override public StockDryStroll.Selection nativeFarmTerraceStrollSelect(List<BlockPos> attempts,boolean land,String species,
             java.util.function.ToDoubleFunction<BlockPos> light){
         if(!captureResidentReads||!headlessFrameAudienceFree()||light==null)return null;
-        return searchDryStroll(attempts,land,true,"minecraft:pig",light,true);
+        if(!species.equals("minecraft:pig")&&!species.equals("minecraft:cow")&&!species.equals("minecraft:mooshroom")
+                &&!species.equals("minecraft:sheep")&&!species.equals("minecraft:chicken"))return null;
+        return searchDryStroll(attempts,land,true,species,light,true);
     }
     @Override public StockDryStroll.Selection nativeGroundStrollSelect(List<BlockPos> attempts,boolean land){
         // Same native ten held neutral grass/air choices as the existing

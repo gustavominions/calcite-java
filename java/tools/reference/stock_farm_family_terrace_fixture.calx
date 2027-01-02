@@ -1,0 +1,283 @@
+module test.stock_farm_family_terrace_fixture
+
+import world.entities.{Entities,StackSizes,EntityTicking}
+import world.goals.{Goal}
+import world.uuids.{uuid_tag}
+import server.log.{Entry}
+import server.counters.{Seeds}
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry,Tag as RegistryTag}
+import resources.identifier.{Identifier}
+import world.attributes.{Wearing}
+import world.body.{BodyFacts, EntitySound}
+import world.chunk.{BlockStates}
+import world.collision.{CollisionBlocks}
+import world.inside.{GatewayExit, Gateways, Rain}
+import world.movement.{MovementStates}
+import worldgen.facts.{Facts}
+import world.entity_facts.{path_block_tag_blocks,path_block_tag_names,path_fluid_tag_fluids,path_fluid_tag_names}
+
+
+import world.experience_orb.{Follower}
+import world.living.{LivingFacts,Warding,Shown}
+import world.loot.{LootParams}
+import world.mob.{Mob,MobLight}
+import world.variants.{MobFacts}
+import world.navigation.{NavLevel,SentBlock}
+import random.source.{RandomSource}
+fn full(name: String) -> Identifier {
+    if let c = name.find(":") {
+        return Identifier { namespace: name[..c], path: name[c + 1..] }
+    }
+    return Identifier { namespace: "minecraft", path: name.copy() }
+}
+
+fn registry(index: usize, name: str) -> Registry {
+    var r = Registry.new(full(String(name)), false)
+    for e in builtin_entries(index) {
+        r.add(full(e), none)
+    }
+    return r
+}
+
+fn facts()->Facts{
+    var blocks=registry(5,"block")
+    let names=path_block_tag_names();let held=path_block_tag_blocks()
+    for i in 0..names.len(){blocks.tags.push(RegistryTag{name:full(names[i].copy()),values:held[i].copy()})}
+    var fluids=registry(2,"fluid")
+    let fnames=path_fluid_tag_names();let fheld=path_fluid_tag_fluids()
+    for i in 0..fnames.len(){fluids.tags.push(RegistryTag{name:full(fnames[i].copy()),values:fheld[i].copy()})}
+    fluids.tags.push(RegistryTag{name:full("entity_floatable"),values:[1]})
+    return Facts.new(blocks,fluids,BlockStates.new([1],[1],1))!
+}
+struct Air{pub stone:u32; pub dirt:u32; pub eaten:List<(i32,i32,i32)>; pub scene:i32; pub gradient:bool; pub ticking:bool; pub listing:bool; pub time:i64}
+impl CollisionBlocks for Air{
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        let top=if self.scene==0{if x>=10{64}else{63}}else{if z>=10{64}else if z<=6{62}else{63}}
+        return some(if y>=60 and y<=top{if self.eaten.contains((x,y,z)){self.dirt}else{self.stone}}else{0u32})
+    }
+}
+impl EntityTicking for Air{
+    fn ticks_entities(self,chunk_x:i32,chunk_z:i32)->bool{return self.ticking and chunk_z==0 and chunk_x==0}
+    fn listed(self,chunk_x:i32,chunk_z:i32)->bool{return self.listing and chunk_z==0 and chunk_x==0}
+}
+impl Rain for Air {
+    fn rains_on(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn precipitates_on(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl Gateways for Air {
+    fn gateway_open(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn gateway_exit(self, x: i32, y: i32, z: i32) -> GatewayExit {
+        _ = x + y + z
+        return GatewayExit.Nowhere
+    }
+
+    fn gateways_allowed(self) -> bool {
+        return true
+    }
+
+    fn end_leads_within(self) -> bool {
+        return false
+    }
+
+    fn end_exit_within(self) -> (f64, f64, f64, f32, f32)? {
+        return none
+    }
+
+    fn powered_at(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl MobLight for Air {
+    fn magic_light(self, x: i32, y: i32, z: i32) -> f32 {
+        _ = y + z
+        if self.gradient{
+            let v=f32.nearest(f64(x&15))/15.0f32
+            return v/(4.0f32-3.0f32*v)
+        }
+        return 0.0f32
+    }
+
+    fn monsters_burn(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+
+    fn sees_sky(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return true
+    }
+
+    fn villager_activities_at(self, x: i32, y: i32, z: i32) -> (i32, i32)? {
+        _ = x + y + z
+        return none
+    }
+
+    fn bright_outside(self) -> bool {
+        return false
+    }
+
+    fn zombifies(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+}
+
+impl Warding for Air {
+    fn protection<R: RandomSource, V: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R, theirs: mut V) -> (f32, List<String>) {
+        _ = worn.len()
+        _ = params.this_entity
+        return (0.0f32, List<String>())
+    }
+
+    fn immune<R: RandomSource>(self, worn: List<Tag?>, params: LootParams, random: mut R) -> (bool, List<String>) {
+        _ = worn.len()
+        _ = params.this_entity
+        return (false, List<String>())
+    }
+}
+
+impl NavLevel for Air {
+    fn level_time(self) -> i64 {
+        return self.time
+    }
+
+    fn top_y(self) -> i32 {
+        return 319
+    }
+
+    fn sent_first(self) -> u64 {
+        return 0
+    }
+
+    fn sent_total(self) -> u64 {
+        return u64(self.eaten.len())
+    }
+
+    fn sent_at(self, i: u64) -> SentBlock {
+        let (x,y,z)=self.eaten[usize.wrap(i)]
+        return SentBlock { x: x, y: y, z: z, old: self.stone, now: self.dirt }
+    }
+}
+
+struct Sizes {}
+impl StackSizes for Sizes {
+    fn stack_most(self, stack:Tag)->i32 { _=stack; return 64 }
+}
+impl Wearing for Sizes {
+    fn worn_component(self, stack: Tag, name: String) -> Tag? {
+        _ = stack
+        _ = name
+        return none
+    }
+
+    fn worn_types(self, set: Tag) -> List<i32> { _=set; return List<i32>() }
+    fn worn_enchantments(self, stack: Tag) -> List<(i32, JavaHashMap<String, Tag>)> {
+        _=stack;return List<(i32,JavaHashMap<String,Tag>)>()
+    }
+}
+
+fn row(species:str,silent:bool)->JavaHashMap<String,Tag>{
+    let Tag.Compound(data)=match parse(String(#"{id:"minecraft:sheep",Pos:[8.5d,64.0d,8.5d],Motion:[0.0d,-0.08d,0.0d],Rotation:[0.0f,0.0f],Fire:0s,Air:300s,OnGround:1b,Invulnerable:0b,PortalCooldown:0,fall_distance:0.0d,Health:8.0f,DeathTime:0s,HurtTime:0s,AbsorptionAmount:0.0f,current_impulse_context_reset_grace_time:0,CanPickUpLoot:0b,PersistenceRequired:1b,LeftHanded:0b,Age:0,ForcedAge:0,InLove:0,Color:5b,Sheared:1b}"#)){ok(v)=>v,err(e)=>panic("{e}")} else panic("tag")
+    var r=data.copy();r.insert(String("UUID"),uuid_tag((3171i64,78i64)))
+    r.insert(String("id"),Tag.Str("minecraft:{species}"))
+    if species!="sheep"{
+        r.insert(String("Health"),Tag.Float(if species=="chicken"{4.0f32}else{10.0f32}))
+        _=r.remove(String("Color"));_=r.remove(String("Sheared"))
+    }
+    if species=="chicken"{r.insert(String("EggLayTime"),Tag.Int(9000))}
+    if silent{r.insert(String("Silent"),Tag.Byte(1i8))}
+    return r
+}
+pub fn main(){
+    let f=facts();let m=MovementStates.new(f);let t=BodyFacts.new(f);let lf=LivingFacts.new(f);let mf=MobFacts.vanilla(4,[1],[2])
+    let grass=f.default_state(f.block_named(String("minecraft:grass_block"))!)
+    let dirt=f.default_state(f.block_named(String("minecraft:dirt"))!)
+    for scene in 0..2{for species in ["cow","mooshroom","sheep","chicken"]{
+    let sheep=species=="sheep"
+    let kind_name=species
+    let gradient=false
+    var kind=0u32
+    for (i,name) in builtin_entries(7).enumerate(){if name==kind_name{kind=u32.wrap(i);break}}
+    var cases=List<i32>()
+    if sheep{for i in [99,461,1781,1361,2562,3983,1420]{cases.push(i)}}else{for i in [1361,2562,2652,120,1420,3983]{cases.push(i)}}
+    for start_id in cases{
+        var es=Entities.new();var seeds=Seeds{base:some(1785i64)}
+        let grief=sheep and (start_id==99 or start_id==461)
+        let silent=start_id==1781 or start_id==2652
+        es.mob_drops=false;es.mob_griefing=grief
+        var lines=List<Entry>();var id=start_id
+        es.add_mob(Mob.loaded(lf,mf,kind,id,seeds.take(id,0u64),row(species,silent),mut lines)!)
+        es.tick_again(id,0u64)
+        var changed=List<(i32,i32,i32)>()
+        let length=100
+        for turn in 1..=length{
+            if start_id==2562 and turn==42{
+                let Tag.Compound(saved)=es.saved(id) else panic("cold")
+                es=Entities.new();es.mob_drops=false;es.mob_griefing=grief;id+=1
+                es.add_mob(Mob.loaded(lf,mf,kind,id,seeds.take(id,0u64),saved,mut lines)!)
+                es.tick_again(id,0u64)
+            }
+            let entry=es.mob(id);let (px,py,pz)=(entry.living.body.x,entry.living.body.y,entry.living.body.z)
+            es.game_time=i64(turn)
+            let air=Air{stone:grass,dirt:dirt,eaten:changed.copy(),scene:scene,gradient:gradient,ticking:true,listing:true,time:i64(turn)}
+            var sounds=List<EntitySound>()
+            es.begin_tick()
+            while es.tick_next(u64.MAX,f,m,t,lf,Sizes{},air,-64,false,List<Follower>(),mut sounds){}
+            es.end_tick()
+            let a=es.mob(id)
+            var events=List<(String,f64,f64,f64,i32)>()
+            var starts=0;var grazed=0;var gx=0;var gy=0;var gz=0
+            let who=es.shown_by.copy();let shown=es.take_shown()
+            for (i,event) in shown.enumerate(){
+                if let Shown.Event(value)=event{if value==10i8{starts+=1}}
+                if let Shown.Grazed(g)=event{
+                    if who[i]!=id or g.whole or g.y!=i32.saturate(py.floor())-1 or g.x!=i32.saturate(px.floor()) or g.z!=i32.saturate(pz.floor()){panic("graze owner")}
+                    grazed+=1;gx=g.x;gy=g.y;gz=g.z
+                    if grief{if changed.contains((gx,gy,gz)){panic("double grass")};changed.push((gx,gy,gz))}
+                }
+                if let Shown.GameEvent((name,(x,y,z),state,_,asked))=event{
+                    if name=="minecraft:step" or name=="minecraft:hit_ground" or name=="minecraft:eat" or name=="minecraft:flap"{
+                        let (ex,ey,ez)=if name=="minecraft:eat"{(px,py,pz)}else{(a.living.body.x,a.living.body.y,a.living.body.z)}
+                        if who[i]!=id or x!=ex or y!=ey or z!=ez or not asked{panic("movement event owner")}
+                        events.push((name.copy(),x,y,z,if let b=state{i32.wrap(b)}else{-1}))
+                    }
+                }
+            }
+            let nav=a.live_navigation()
+            if a.living.body.x<1.0 or a.living.body.x>=15.0 or a.living.body.z<1.0 or a.living.body.z>=15.0{break}
+            var remaining=0;var eating=false;var strolling=false;var target=(0.0,0.0,0.0)
+            for (_,active,g) in a.live_goals().debug_entries(){
+                if let Goal.EatBlock(state)=g{remaining=state.tick;eating=active}
+                if let Goal.Stroll(state)=g{strolling=active;target=(state.wanted_x,state.wanted_y,state.wanted_z)}
+            }
+            let (tx,ty,tz)=target
+            let sheared=if sheep{a.sheared()}else{false}
+            print("{scene} {species} {start_id} {turn} {id} {a.living.body.x.to_bits()} {a.living.body.y.to_bits()} {a.living.body.z.to_bits()} {a.living.body.vx.to_bits()} {a.living.body.vy.to_bits()} {a.living.body.vz.to_bits()} {a.living.body.y_rot.to_bits()} {a.living.body.x_rot.to_bits()} {a.living.y_head_rot.to_bits()} {a.living.body.on_ground} {a.living.body.fall.to_bits()} {a.living.body.random.raw_seed()} {a.no_action_time} {remaining} {eating} {starts} {grazed} {gx} {gy} {gz} {sheared} {changed.len()} {strolling} {tx.to_bits()} {ty.to_bits()} {tz.to_bits()} {nav.next} {nav.paths_made()} {a.living.attributes.value(lf.movement_speed).to_bits()} {a.living.flap_speed.to_bits()} {a.living.next_flap.to_bits()} {a.egg_time} {events.len()} {sounds.len()}")
+            for (name,x,y,z,state) in events{print(" {name} {x.to_bits()} {y.to_bits()} {z.to_bits()} {state}")}
+            for sound in sounds{print(" {sound.sound} {sound.volume.to_bits()} {sound.pitch.to_bits()}")}
+            println("")
+            if grief and grazed>0{
+                let updated=Air{stone:grass,dirt:dirt,eaten:changed.copy(),scene:scene,gradient:false,ticking:true,listing:true,time:i64(turn)}
+                es.renavigate(lf,f,m,updated,-64)
+            }
+        }
+    }
+    }
+}}
