@@ -691,7 +691,8 @@ final class LivePlayerEnvironment {
             }else if(water&&travelBaseKnown&&!waterObserver&&initialFire<=0){
                 if(!breathing&&vitals.status().air()==-19)drowning=StockPlayerDrowning.prepare(travel,entity,motion,vitals,inventory,rules,tracked,packets,equipmentCut);
                 wet=travel.beginWater(entity,motion,level,travelWasWet,vitals.status().air(),baseBreathes,
-                        equipmentCut==null?0:equipmentCut.bonus(),equipmentCut==null?0F:equipmentCut.waterEfficiency(),dolphinGrace,fallStart==null||!completedFallObserved,vitals.status()::setAir,()->{
+                        equipmentCut==null?0:equipmentCut.bonus(),equipmentCut==null?0F:equipmentCut.waterEfficiency(),dolphinGrace,fallStart==null||!completedFallObserved,
+                        !breathing||vitals.stockSurfaceBreathingReady(),vitals.status()::setAir,()->{
                     vitals.finishStockBreathingBase();
                     if(vitals.effects().chain().has(calcite.game.MobEffects.Kind.DOLPHINS_GRACE)!=dolphinGrace)
                         throw new IllegalStateException("stale stock water effect cut");
@@ -761,7 +762,7 @@ final class LivePlayerEnvironment {
                 // observer is fenced at preparation.
                 for(var contact:wet.bubbles().contacts()){
                     carried.finishBubbleContact(contact);
-                    if(contact.above())wet.bubbles().surface().emit(level,contact.at());
+                    if(contact.above())wet.presentation().emit(contact.at());
                     else resetFall();
                 }
                 motion=carried.snapshot();fire=-20;quietAccepted=true;touchedInside=wet.bubbles().water();
@@ -856,6 +857,7 @@ final class LivePlayerEnvironment {
         if(fall>0&&fallStart==null)fallStart=feet;
         // Exact stock base drowning/breathing precedes travel and the
         // native food step; health sees the settled net final state.
+        var surfaceEffectFields=wet!=null&&wet.presentation()!=null?vitals.takeSurfaceBreathingPresentation():List.<PlayEntityMetadata.Field>of();
         vitals.finishDeferredBaseFood().ifPresent(packets::add);
         if(hurt)inventory.broadcastCommandInventory(packets::add);
         if(full)packets.add(new PlayCombatPackets.HurtAnimation(entity,0).encode());
@@ -869,13 +871,14 @@ final class LivePlayerEnvironment {
         boolean poseDirty=priorPose!=motion.profile().body().pose()||priorSwim&&!stockSwim;
         boolean drownHealth=drowning!=null&&drowning.healthDirty(),drownAbsorption=drowning!=null&&drowning.absorptionDirty();
         boolean fireHealth=lavaDamage!=null&&lavaDamage.healthDirty()||baseDamage!=null&&baseDamage.healthDirty();
-        if(status.air()!=sentAir||burning!=sentBurning||frozenDirty||motionFlagsDirty||poseDirty||drownHealth||drownAbsorption||fireHealth) {
+        if(status.air()!=sentAir||burning!=sentBurning||frozenDirty||motionFlagsDirty||poseDirty||drownHealth||drownAbsorption||fireHealth||!surfaceEffectFields.isEmpty()) {
             var fields=new ArrayList<PlayEntityMetadata.Field>();
             if(burning!=sentBurning||motionFlagsDirty)fields.add(new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny(flags(motion))));
             if(status.air()!=sentAir)fields.add(new PlayEntityMetadata.Field(1,new PlayEntityMetadata.IntegerField(1,status.air())));
             if(poseDirty)fields.add(new PlayEntityMetadata.Field(6,new PlayEntityMetadata.IntegerField(20,motion.profile().body().pose().wireId())));
             if(frozenDirty)fields.add(new PlayEntityMetadata.Field(7,new PlayEntityMetadata.IntegerField(1,status.frozen())));
             if(drownHealth||fireHealth)fields.add(new PlayEntityMetadata.Field(9,new PlayEntityMetadata.Decimal(status.health())));
+            fields.addAll(surfaceEffectFields);
             if(drownAbsorption)fields.add(new PlayEntityMetadata.Field(17,new PlayEntityMetadata.Decimal(status.absorption())));
             packets.add(PlayEntityMetadata.write(new PlayEntityMetadata.Update(entity,fields)));
             sentAir=status.air();sentBurning=burning;if(frozenDirty)sentFrozen=status.frozen();

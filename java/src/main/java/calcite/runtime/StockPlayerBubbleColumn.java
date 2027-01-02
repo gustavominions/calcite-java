@@ -10,7 +10,7 @@ import java.util.*;
 /** Actual ordered BubbleColumnBlock.entityInside cut for the already
  * held ordinary stock player water body. A surface contact is admitted
  * only with the actual current level random and immediate centered
- * particle owner, after the prior native sound cut is quiet. */
+ * particle owner, including the native per-turn heard sound flush. */
 final class StockPlayerBubbleColumn {
     private static final VanillaWorldRegistries REG=VanillaWorldRegistries.v26_4_1();
     private static final int UP=state(false),DOWN=state(true);
@@ -28,18 +28,49 @@ final class StockPlayerBubbleColumn {
     record Contact(BlockPos at,boolean drag,boolean above){}
     record Cut(List<Contact> contacts,boolean water,Surface surface){
         Cut{contacts=List.copyOf(contacts);}
+        boolean hasSurface(){return contacts.stream().anyMatch(Contact::above);}
     }
-    record Surface(TicketedStockSimulation simulation,StockLevelRandom random,LiveBlockPublications publications,String dimension){
-        Surface{Objects.requireNonNull(simulation);Objects.requireNonNull(random);Objects.requireNonNull(publications);Objects.requireNonNull(dimension);}
+    record Surface(TicketedStockSimulation simulation,StockLevelRandom random,LiveBlockPublications publications,String dimension,
+                   java.util.function.LongSupplier soundSeeds){
+        Surface(TicketedStockSimulation simulation,StockLevelRandom random,LiveBlockPublications publications,String dimension){
+            this(simulation,random,publications,dimension,publications.soundSeeds(dimension));
+        }
+        Surface{Objects.requireNonNull(simulation);Objects.requireNonNull(random);Objects.requireNonNull(publications);Objects.requireNonNull(dimension);Objects.requireNonNull(soundSeeds);}
         boolean ready(TicketedStockLevel level){
             return simulation.ownsStockPlayerLevelRandom(level,random)&&publications.stockSurfaceBubbleReady(dimension);
         }
-        void emit(TicketedStockLevel level,BlockPos block){
-            if(!ready(level))throw new IllegalStateException("stale actual surface bubble owner");
-            // Native Level.bubbles takes all eight doubles from the
-            // level's own cursor before emitting its splash/bubble pairs.
-            var drawn=new double[8];for(int i=0;i<drawn.length;i++)drawn[i]=random.nextDouble();
-            for(int i=0;i<4;i++)publications.stockSurfaceBubbleParticle(dimension,block,drawn[2*i],drawn[2*i+1],(i&1)==0);
+        Presentation begin(TicketedStockLevel level,boolean hasSound){
+            return ready(level)&&(!hasSound||publications.stockSurfaceSoundReady(dimension))?new Presentation(this,level):null;
+        }
+    }
+    /** The native level's quiet heard prefix, restricted to this actual
+     * surface player's SPLASH and SWIM. The base own_sound queues its
+     * packet/seed, effect notices can run, then moved_from/play_steps
+     * flushes it. A stayed body instead flushes at the first surface
+     * Level.bubbles, after that level's eight draws. */
+    static final class Presentation{
+        private final Surface surface;private final TicketedStockLevel level;
+        private final List<LiveBlockPublications.Packet> sounds=new ArrayList<>(2);
+        private boolean flushed;
+        Presentation(Surface surface,TicketedStockLevel level){this.surface=surface;this.level=level;}
+        void stage(StockPlayerTravel.Step step){
+            if(flushed||!surface.ready(level)||!surface.publications.stockSurfaceSoundReady(surface.dimension))
+                throw new IllegalStateException("stale surface heard prefix");
+            sounds.add(surface.publications.prepareStockSurfaceSound(surface.dimension,step,surface.soundSeeds.getAsLong()));
+        }
+        void flush(){
+            if(flushed)return;
+            if(!surface.ready(level))throw new IllegalStateException("stale surface presentation");
+            for(var sound:sounds)surface.publications.publishStockSurfaceSound(sound);
+            sounds.clear();flushed=true;
+        }
+        void emit(BlockPos block){
+            if(!surface.ready(level))throw new IllegalStateException("stale actual surface bubble owner");
+            // Native Level.bubbles takes all eight doubles before it
+            // appends the four particles and sends the level's heard.
+            var drawn=new double[8];for(int i=0;i<drawn.length;i++)drawn[i]=surface.random.nextDouble();
+            flush();
+            for(int i=0;i<4;i++)surface.publications.stockSurfaceBubbleParticle(surface.dimension,block,drawn[2*i],drawn[2*i+1],(i&1)==0);
         }
     }
     static Cut prepare(TicketedStockLevel level,LiveFluidCurrents fluids,WorldChunk world,ChunkPos column,

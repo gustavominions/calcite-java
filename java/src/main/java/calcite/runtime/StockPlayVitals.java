@@ -218,6 +218,17 @@ public final class StockPlayVitals {
         catch(java.io.IOException failure){throw new java.io.UncheckedIOException(failure);}
         breathingPresentation=true;
     }
+    boolean stockSurfaceBreathingReady(){
+        check();return effectOutput!=null&&effects.stockPassiveAquaticOnly();
+    }
+    /** Native updateDirtyEffects joins the tracker's same settled air,
+     * shared flags and pose data, after immediate effect notices and
+     * the surface's actual heard sequence. No other body is changed. */
+    java.util.List<calcite.wire.PlayEntityMetadata.Field> takeSurfaceBreathingPresentation(){
+        check();if(!breathingPresentation)return java.util.List.of();
+        if(effectOutput==null)throw new IllegalStateException("missing native passive effect notice owner");
+        breathingPresentation=false;return effects.takeSurfacePresentation();
+    }
     private void finishStockBreathingPresentation(){
         check();if(!breathingPresentation)return;
         breathingPresentation=false;

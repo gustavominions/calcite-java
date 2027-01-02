@@ -1770,6 +1770,7 @@ public final class PreparedCohortService {
                         Thread pluginOwner=Thread.currentThread();
                         if(publications!=null)publications.bindFrameLoadSounds(sound->{
                             for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished
+                                    &&(sound.except()<0||slot.owner.peerEntityId()!=sound.except())
                                     &&slot.owner.seesEffect(sound.dimension(),sound.effect(),sound.radius()))
                                 slot.owner.sendPeer(List.of(sound.body()));
                         });

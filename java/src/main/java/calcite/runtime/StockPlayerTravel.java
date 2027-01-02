@@ -72,8 +72,8 @@ final class StockPlayerTravel {
             this(motion,level,items,border,localView,step,random,null);
         }
         StockPlayerWaterTravel.Wet beginWater(int entity,AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel actual,
-                                             boolean priorWet,int air,boolean breathes,int oxygenBonus,float waterEfficiency,boolean dolphinGrace,boolean bubbleResetReady,java.util.function.IntConsumer baseAir,Runnable afterBase,StockPlayerDrowning drowning)throws java.io.IOException{
-            return StockPlayerWaterTravel.begin(this,entity,snapshot,actual,priorWet,air,breathes,oxygenBonus,waterEfficiency,dolphinGrace,bubbleResetReady,baseAir,afterBase,drowning);
+                                             boolean priorWet,int air,boolean breathes,int oxygenBonus,float waterEfficiency,boolean dolphinGrace,boolean bubbleResetReady,boolean surfacePresentationReady,java.util.function.IntConsumer baseAir,Runnable afterBase,StockPlayerDrowning drowning)throws java.io.IOException{
+            return StockPlayerWaterTravel.begin(this,entity,snapshot,actual,priorWet,air,breathes,oxygenBonus,waterEfficiency,dolphinGrace,bubbleResetReady,surfacePresentationReady,baseAir,afterBase,drowning);
         }
         Source{Objects.requireNonNull(motion);Objects.requireNonNull(level);Objects.requireNonNull(items);
             Objects.requireNonNull(border);Objects.requireNonNull(localView);}

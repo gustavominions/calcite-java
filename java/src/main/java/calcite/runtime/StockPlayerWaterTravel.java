@@ -15,7 +15,7 @@ final class StockPlayerWaterTravel {
     private static final VanillaWorldRegistries REG=VanillaWorldRegistries.v26_4_1();
     private static final int WATER=REG.blockTypeId("minecraft:water"),
             STONE=REG.blockStates().decode(new calcite.wire.NbtCodec.StringTag("minecraft:stone"));
-    record Wet(StockPlayerTravel.Turn body,boolean sprint,boolean swimming,long sprintRevision,long sprintFlagRevision,StockPlayerBubbleColumn.Cut bubbles){}
+    record Wet(StockPlayerTravel.Turn body,boolean sprint,boolean swimming,long sprintRevision,long sprintFlagRevision,StockPlayerBubbleColumn.Cut bubbles,StockPlayerBubbleColumn.Presentation presentation){}
     static boolean water(int state){return state>0&&state<REG.blockStates().size()&&REG.blockType(state)==WATER;}
     private static int floor(double x){return (int)Math.floor(x);}
     private static void eventReads(NativeResidentChunkReads.Plan plan,Vec3 p){
@@ -27,12 +27,12 @@ final class StockPlayerWaterTravel {
         return (float)Math.sqrt(v.x()*v.x()*(double).2F+v.y()*v.y()+v.z()*v.z()*(double).2F);
     }
     static Wet begin(StockPlayerTravel.Source source,int entity,AuthoritativeMovement.Snapshot snapshot,
-            TicketedStockLevel level,boolean priorWet,int air,boolean breathes,int oxygenBonus,float waterEfficiency,boolean dolphinGrace,boolean bubbleResetReady,IntConsumer baseAir,Runnable afterBase,StockPlayerDrowning drowning)throws IOException{
-        var ordinary=begin(source,entity,snapshot,level,priorWet,air,breathes,oxygenBonus,waterEfficiency,dolphinGrace,bubbleResetReady,baseAir,afterBase,drowning,false);
-        return ordinary!=null?ordinary:begin(source,entity,snapshot,level,priorWet,air,breathes,oxygenBonus,waterEfficiency,dolphinGrace,bubbleResetReady,baseAir,afterBase,drowning,true);
+            TicketedStockLevel level,boolean priorWet,int air,boolean breathes,int oxygenBonus,float waterEfficiency,boolean dolphinGrace,boolean bubbleResetReady,boolean surfacePresentationReady,IntConsumer baseAir,Runnable afterBase,StockPlayerDrowning drowning)throws IOException{
+        var ordinary=begin(source,entity,snapshot,level,priorWet,air,breathes,oxygenBonus,waterEfficiency,dolphinGrace,bubbleResetReady,surfacePresentationReady,baseAir,afterBase,drowning,false);
+        return ordinary!=null?ordinary:begin(source,entity,snapshot,level,priorWet,air,breathes,oxygenBonus,waterEfficiency,dolphinGrace,bubbleResetReady,surfacePresentationReady,baseAir,afterBase,drowning,true);
     }
     private static Wet begin(StockPlayerTravel.Source source,int entity,AuthoritativeMovement.Snapshot snapshot,
-            TicketedStockLevel level,boolean priorWet,int air,boolean breathes,int oxygenBonus,float waterEfficiency,boolean dolphinGrace,boolean bubbleResetReady,IntConsumer baseAir,Runnable afterBase,StockPlayerDrowning drowning,boolean shaped)throws IOException{
+            TicketedStockLevel level,boolean priorWet,int air,boolean breathes,int oxygenBonus,float waterEfficiency,boolean dolphinGrace,boolean bubbleResetReady,boolean surfacePresentationReady,IntConsumer baseAir,Runnable afterBase,StockPlayerDrowning drowning,boolean shaped)throws IOException{
         var motion=source.motion();var random=source.random();var delegate=source.fluids();
         if(source.level()!=level||!motion.snapshot().equals(snapshot)||!level.stockDryPlayerTravelReady(entity,snapshot)
                 ||random==null||!random.precise()||delegate==null||!delegate.ownedBy(level)
@@ -144,18 +144,23 @@ final class StockPlayerWaterTravel {
         if(boundary&&drowning.postsDamage()){eventReads(plan,feet);plan.load(at);}
         if(swim){eventReads(plan,body.end());plan.load(at);}
         StockPlayerBubbleColumn.Cut bubbles=null;
+        StockPlayerBubbleColumn.Presentation presentation=null;
         if(possibleBubble){
             // All actual contacts, their order and above fluid are
             // certified before committing base/body or consuming draws.
             // No grounded, partial-collider or observer cut.
             if(!reads.bubbles||snapshot.physics().onGround()||body.endSupport()!=null){body.close();return null;}
-            // The immediate native particle publication precedes dirty
-            // self status and snap. Existing queued SPLASH/SWIM must not
-            // be reordered across that cut; such surface turns are
-            // outside this source until those sound receipts are immediate.
-            var surface=splash||swim?null:source.surfaceBubbles();
+            // Keep the earlier unrelated queued effect and drowning
+            // boundary outside this exact heard prefix. Its own splash
+            // and swim can now be prepared and flushed at their actual
+            // native cut, with passive effect notices between them.
+            var surface=surfacePresentationReady&&!boundary?source.surfaceBubbles():null;
             bubbles=StockPlayerBubbleColumn.prepare(level,delegate,world,column,feet,body.end(),wanted,pose,plan,surface);
             if(bubbles==null){body.close();return null;}
+            if(bubbles.hasSurface()){
+                presentation=bubbles.surface().begin(level,splash||audible);
+                if(presentation==null){body.close();return null;}
+            }
         }
         if(level.fullResidencyOrder(column)!=publication||!level.acceptResidentReads(plan)){body.close();return null;}
 
@@ -167,8 +172,9 @@ final class StockPlayerWaterTravel {
                 float pitch=1F+(random.nextFloat()-random.nextFloat())*.4F;
                 int n=(int)Math.ceil(1F+pose.width(1F)*20F);
                 for(int i=0;i<n*5;i++)random.nextDouble();
-                source.step().accept(new StockPlayerTravel.Step(feet,entity,
-                        volume<.25F?"minecraft:entity.player.splash":"minecraft:entity.player.splash.high_speed",volume,pitch));
+                var sp=new StockPlayerTravel.Step(feet,entity,
+                        volume<.25F?"minecraft:entity.player.splash":"minecraft:entity.player.splash.high_speed",volume,pitch);
+                if(presentation!=null)presentation.stage(sp);else source.step().accept(sp);
             }
             int nextAir=breathWater&&!breathes?air-1:Math.min(300,air+4);
             if(oxygenDraw&&random.nextDouble()>=1.0/(oxygenBonus+1.0))nextAir=air;
@@ -189,13 +195,19 @@ final class StockPlayerWaterTravel {
                     new StockPlayerTravel.Turn(source,body,entity,partial.asked(),delegate);
             if(!feet.equals(motion.snapshot().position()))turn.publishView();
             if(sound!=null){
-                source.step().accept(sound);
+                if(presentation!=null)presentation.stage(sound);else source.step().accept(sound);
                 // Native Player.playStepSound in water: its swim first,
                 // then block's muffled step; only one STEP post after both.
-                if(body.wetStoneStep())source.step().accept(new StockPlayerTravel.Step(body.end(),entity,
-                        "minecraft:block.stone.step",.05F,.8F));
+                if(body.wetStoneStep()){
+                    var step=new StockPlayerTravel.Step(body.end(),entity,"minecraft:block.stone.step",.05F,.8F);
+                    if(presentation!=null)presentation.stage(step);else source.step().accept(step);
+                }
             }
-            return new Wet(turn,sprint,swimming,motion.stockSprintRevision(),motion.stockSprintFlagRevision(),bubbles);
+            // Native movement/step path calls play_steps and
+            // post_player_events, both before the inside surface.
+            // A genuinely stayed body waits until its Level.bubbles.
+            if(presentation!=null&&(!feet.equals(motion.snapshot().position())||sound!=null))presentation.flush();
+            return new Wet(turn,sprint,swimming,motion.stockSprintRevision(),motion.stockSprintFlagRevision(),bubbles,presentation);
         }catch(RuntimeException failure){
             if(turn!=null)turn.close();else body.close();
             random.unproved();throw failure;

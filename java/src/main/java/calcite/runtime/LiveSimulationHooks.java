@@ -63,7 +63,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         if(bubbleSurface==null){
             var simulation=dimensionOwner.simulation();
             if(simulation==null)return null;
-            bubbleSurface=new StockPlayerBubbleColumn.Surface(simulation,surfaceRandom,surfacePublications,surfaceDimension);
+            bubbleSurface=new StockPlayerBubbleColumn.Surface(simulation,surfaceRandom,surfacePublications,surfaceDimension,stockLevelSoundSeeds);
         }
         return bubbleSurface.ready(level)?bubbleSurface:null;
     }

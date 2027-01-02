@@ -193,6 +193,27 @@ final class LiveConsumableEffects implements PlayerEffects.State {
         }
     }
 
+    // Actual last presented values, for the exact native dirty merge
+    // of the surface water body's passive effect owner.
+    private PlayEntityMetadata.Field sentEffectParticles=new PlayEntityMetadata.Field(PlayEntityMetadata.EFFECT_PARTICLES_SLOT,
+            new PlayEntityMetadata.EntityEffectParticles(OptionalInt.empty()));
+    private PlayEntityMetadata.Field sentEffectAmbient=new PlayEntityMetadata.Field(PlayEntityMetadata.EFFECT_AMBIENCE_SLOT,
+            new PlayEntityMetadata.Flag(false));
+    List<PlayEntityMetadata.Field> takeSurfacePresentation(){
+        if(!sentAttributes.isEmpty()||!attributes.activeIds().isEmpty())
+            throw new IllegalStateException("unproved surface effect attributes");
+        var view=effects.updateDirty(false,false);if(view==null)return List.of();
+        var desired=effectMetadata(view.invisibility());
+        var fields=new ArrayList<PlayEntityMetadata.Field>(2);
+        if(!desired.get(0).equals(sentEffectParticles)){fields.add(desired.get(0));sentEffectParticles=desired.get(0);}
+        // Native empty-effect path clears only the particle list;
+        // the ambience value is not written there.
+        if(view.invisibility().ambient()!=null&&!desired.get(1).equals(sentEffectAmbient)){
+            fields.add(desired.get(1));sentEffectAmbient=desired.get(1);
+        }
+        return List.copyOf(fields);
+    }
+
     void flushPresentation(int entity, Consumer<byte[]> send, java.util.Map<Equipment,Stack> equipment)throws java.io.IOException{
         var currentAttributes=packetAttributes(equipment);
         if (!currentAttributes.equals(sentAttributes)) {
@@ -206,6 +227,7 @@ final class LiveConsumableEffects implements PlayerEffects.State {
         if (view != null) {
             var fields = effectMetadata(view.invisibility());
             send.accept(PlayEntityMetadata.write(new PlayEntityMetadata.Update(entity, fields)));
+            sentEffectParticles=fields.get(0);sentEffectAmbient=fields.get(1);
         }
     }
 

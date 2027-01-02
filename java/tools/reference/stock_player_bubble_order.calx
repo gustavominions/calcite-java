@@ -1,0 +1,193 @@
+// Pinned Calx 0a957126, native presentation source only. Inputs are
+// actual held body/source receipts, independently captured before
+// packet emission (no expected Java packet bytes). Earlier native body
+// fixtures cover the underlying movement and precise bubble contacts.
+// This fixture projects Network.player_fluids/play_steps/post_player_events,
+// PlayerEffects.end/update_dirty, Level.bubbles and heard_packet through
+// native RNG, effect chain, entity data and protocol codecs.
+module test.stock_player_bubble_order
+import registry.builtin.{builtin_entries,builtin_names}
+import resources.identifier.{Identifier}
+import random.legacy.{LegacyRandom}
+import random.taped.{TapedRandom}
+import random.xoroshiro.{mix_stafford13}
+import world.effects.{ActiveEffect,Details,effect_facts,DOLPHINS_GRACE,WATER_BREATHING}
+import world.entity_data.{player_data,SHARED_FLAGS,POSE_ID,AIR_SUPPLY,EFFECT_PARTICLES,EFFECT_AMBIENCE,Value}
+import protocol.play.{ClientboundSound,SoundHolder,ClientboundLevelParticles,Particle,ClientboundSetEntityData,ClientboundUpdateMobEffect,ClientboundRemoveMobEffect,ClientboundUpdateAttributes,SentAttribute,SentModifier}
+import protocol.state.{State}
+import protocol.wire.{Writer,Wire,Packet,write_packet}
+import std.bytes.{hex}
+struct Input{
+    scene:i32,col:i32,turn:i32,private_seed:i64,level_seed:i64,sound_count:i32,
+    at:(f64,f64,f64),initial:(f64,f64,f64),width:f32,temp:(f64,f64,f64),wanted:(f64,f64,f64),
+    splash:bool,swim:bool,old_air:i32,breath_water:bool,breathes:bool,
+    old_flags:i32,flags:i32,old_pose:i32,pose:i32,attr:bool,effect:i32,contacts:List<(i32,i32,i32)>
+}
+fn packet<T:Wire+Packet>(p:T)->String{
+    var w=Writer.new();write_packet(p,State.Play,mut w);if let e=w.problem(){panic(e)}
+    return hex(w.into_bytes())
+}
+fn registry_id(registry:str,name:str)->i32{
+    let names=builtin_names()
+    for r in 0..names.len(){
+        if names[r]==registry{
+            let entries=builtin_entries(r)
+            for i in 0..entries.len(){if entries[i]==name{return i32.wrap(i)}}
+        }
+    }
+    panic("missing pinned stock registry value")
+}
+// Body.splash_draws_by source projection (ordinary player modifier).
+fn splash_draws(random:mut LegacyRandom,width:f32,vx:f64,vy:f64,vz:f64)->(f32,f32){
+    let fast=(vx*vx*f64(0.2f32)+vy*vy+vz*vz*f64(0.2f32)).sqrt()
+    let volume=(f32.nearest(fast)*0.2f32).min(1.0f32)
+    let a=random.next_float();let b=random.next_float()
+    let pitch=1.0f32+(a-b)*0.4f32
+    let n=i32.saturate(f64(1.0f32+width*20.0f32).ceil())
+    for _ in 0..n*3{_=random.next_double()}
+    for _ in 0..n*2{_=random.next_double()}
+    return (volume,pitch)
+}
+fn sound(name:str,at:(f64,f64,f64),volume:f32,pitch:f32,seed:mut i64)->String{
+    seed+=-7046029254386353131i64
+    let draw=mix_stafford13(seed);let(x,y,z)=at
+    let p=packet(ClientboundSound{sound:SoundHolder{id:registry_id("sound_event",name)+1},source:7,
+            x:i32.saturate(x*8.0),y:i32.saturate(y*8.0),z:i32.saturate(z*8.0),volume:volume,pitch:pitch,seed:draw})
+    return "S{p}"
+}
+fn flush_heard(heard:mut List<String>,rows:mut List<String>,level:TapedRandom,seeds:mut List<i64>){
+    for h in heard{
+        rows.push(h.copy());seeds.push(level.raw_seed_if_untaped()!)
+    }
+    heard.clear()
+}
+fn surface_rows(x:i32,y:i32,z:i32,level:mut TapedRandom,heard:mut List<String>,rows:mut List<String>,seeds:mut List<i64>){
+    var drawn=List<(f64,f64)>()
+    for _ in 0..4{let ax=level.next_double();let az=level.next_double();drawn.push((ax,az))}
+    // Level.bubbles draws before send_level_events_with takes the
+    // earlier own_sound, then the four appended surface particles.
+    flush_heard(mut heard,mut rows,level,mut seeds)
+    for (i,(ax,az)) in drawn.enumerate(){
+        let splash=i%2==0;let speed=if splash{1.0f32}else{0.2f32}
+        let p=packet(ClientboundLevelParticles{particle:Particle{id:registry_id("particle_type",if splash{"splash"}else{"bubble"}),option:List<u8>()},
+            override_limiter:false,always_show:false,x:f64(x)+ax,y:f64(y+1),z:f64(z)+az,
+            x_dist:0.0f32,y_dist:if splash{0.0f32}else{0.01f32},z_dist:0.0f32,
+            x_speed:speed,y_speed:speed,z_speed:speed,count:1,randomization:0})
+        rows.push("P{p}")
+    }
+}
+pub fn main(){
+    let inputs=[
+        Input{scene:0,col:0,turn:1,private_seed:179417057233592i64,level_seed:25214902817i64,sound_count:0,at:(f64.from_bits(4620524332696102502u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(4605552115947510170u64),f64.from_bits(4586516300953634734u64),f64.from_bits(4604732460791706420u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(4621069831214255309u64),f64.from_bits(4634998768197917737u64),f64.from_bits(4621384520236741427u64)),wanted:(f64.from_bits(4605552115947510170u64),f64.from_bits(4586516300953634734u64),f64.from_bits(4604732460791706420u64)),splash:true,swim:true,old_air:300,breath_water:false,breathes:false,old_flags:0,flags:0,old_pose:0,pose:0,attr:false,effect:0,contacts:[(7,75,8),(8,75,8),(8,75,9)]},
+        Input{scene:0,col:0,turn:2,private_seed:272825226920662i64,level_seed:82237117752721i64,sound_count:2,at:(f64.from_bits(4620524332696102502u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(4604076736755002877u64),f64.from_bits(4599621415479457539u64),f64.from_bits(4603421012620588826u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(4620977620014723603u64),f64.from_bits(4635018906325151415u64),f64.from_bits(4621302554726046578u64)),wanted:(f64.from_bits(4604076736755002877u64),f64.from_bits(4599621415479457539u64),f64.from_bits(4603421012620588826u64)),splash:false,swim:false,old_air:300,breath_water:false,breathes:false,old_flags:0,flags:0,old_pose:0,pose:0,attr:false,effect:0,contacts:[(7,75,8),(8,75,8),(8,75,9)]},
+        Input{scene:0,col:0,turn:3,private_seed:272825226920662i64,level_seed:54600723930369i64,sound_count:2,at:(f64.from_bits(4620524332696102502u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(4602896433383409152u64),f64.from_bits(4603212261585509201u64),f64.from_bits(4602064888963475229u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(4620903851053998995u64),f64.from_bits(4635035016827178423u64),f64.from_bits(4621236982316513593u64)),wanted:(f64.from_bits(4602896433383409152u64),f64.from_bits(4603212261585509201u64),f64.from_bits(4602064888963475229u64)),splash:false,swim:true,old_air:300,breath_water:false,breathes:false,old_flags:0,flags:0,old_pose:0,pose:0,attr:false,effect:0,contacts:[(7,75,8),(8,75,8),(8,75,9)]},
+        Input{scene:0,col:0,turn:4,private_seed:99390523698304i64,level_seed:22594392459377i64,sound_count:3,at:(f64.from_bits(4620524332696102502u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(4601225562171480807u64),f64.from_bits(4604861977017657457u64),f64.from_bits(4600386235254416931u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(4620844835884539914u64),f64.from_bits(4635047905228992081u64),f64.from_bits(4621184524388105521u64)),wanted:(f64.from_bits(4601225562171480807u64),f64.from_bits(4604861977017657457u64),f64.from_bits(4600386235254416931u64)),splash:false,swim:false,old_air:300,breath_water:false,breathes:false,old_flags:0,flags:0,old_pose:0,pose:0,attr:false,effect:0,contacts:[(7,75,8),(8,75,8),(7,75,9),(8,75,9)]},
+        Input{scene:0,col:1,turn:1,private_seed:58466533952123i64,level_seed:25214902816i64,sound_count:0,at:(f64.from_bits(13844149697029917901u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(4605552115947510170u64),f64.from_bits(4586516300953634734u64),f64.from_bits(4604732460791706420u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(13843312027472651879u64),f64.from_bits(4634998768197917737u64),f64.from_bits(4621384520236741427u64)),wanted:(f64.from_bits(4605552115947510170u64),f64.from_bits(4586516300953634734u64),f64.from_bits(4604732460791706420u64)),splash:true,swim:true,old_air:300,breath_water:false,breathes:false,old_flags:0,flags:0,old_pose:0,pose:0,attr:false,effect:0,contacts:[(-9,75,8),(-8,75,8),(-8,75,9)]},
+        Input{scene:0,col:1,turn:2,private_seed:222137419891329i64,level_seed:209853299666640i64,sound_count:2,at:(f64.from_bits(13844149697029917901u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(4604076736755002877u64),f64.from_bits(4599621415479457539u64),f64.from_bits(4603421012620588826u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(13843496449871715290u64),f64.from_bits(4635018906325151415u64),f64.from_bits(4621302554726046578u64)),wanted:(f64.from_bits(4604076736755002877u64),f64.from_bits(4599621415479457539u64),f64.from_bits(4603421012620588826u64)),splash:false,swim:false,old_air:300,breath_water:false,breathes:false,old_flags:0,flags:0,old_pose:0,pose:0,attr:false,effect:0,contacts:[(-9,75,8),(-8,75,8),(-8,75,9)]},
+        Input{scene:0,col:1,turn:3,private_seed:222137419891329i64,level_seed:148752114196352i64,sound_count:2,at:(f64.from_bits(13844149697029917901u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(4602896433383409152u64),f64.from_bits(4603212261585509201u64),f64.from_bits(4602064888963475229u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(13843643987793164506u64),f64.from_bits(4635035016827178423u64),f64.from_bits(4621236982316513593u64)),wanted:(f64.from_bits(4602896433383409152u64),f64.from_bits(4603212261585509201u64),f64.from_bits(4602064888963475229u64)),splash:false,swim:true,old_air:300,breath_water:false,breathes:false,old_flags:0,flags:0,old_pose:0,pose:0,attr:false,effect:0,contacts:[(-9,75,8),(-8,75,8),(-8,75,9)]},
+        Input{scene:0,col:1,turn:4,private_seed:196752872372131i64,level_seed:206907417703472i64,sound_count:3,at:(f64.from_bits(13844149697029917901u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(4601225562171480807u64),f64.from_bits(4604861977017657457u64),f64.from_bits(4600386235254416931u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(13843762018132082668u64),f64.from_bits(4635047905228992081u64),f64.from_bits(4621184524388105521u64)),wanted:(f64.from_bits(4601225562171480807u64),f64.from_bits(4604861977017657457u64),f64.from_bits(4600386235254416931u64)),splash:false,swim:false,old_air:300,breath_water:false,breathes:false,old_flags:0,flags:0,old_pose:0,pose:0,attr:false,effect:0,contacts:[(-9,75,8),(-8,75,8),(-9,75,9),(-8,75,9)]},
+        Input{scene:1,col:0,turn:1,private_seed:139843127085874i64,level_seed:25214902819i64,sound_count:0,at:(f64.from_bits(4620721365179799962u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(0u64),f64.from_bits(0u64),f64.from_bits(0u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(4620721365179799962u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),wanted:(f64.from_bits(0u64),f64.from_bits(0u64),f64.from_bits(0u64)),splash:true,swim:false,old_air:300,breath_water:false,breathes:false,old_flags:0,flags:0,old_pose:0,pose:0,attr:false,effect:0,contacts:[(7,75,8),(8,75,8)]},
+        Input{scene:1,col:0,turn:2,private_seed:225235514065366i64,level_seed:272108116561603i64,sound_count:1,at:(f64.from_bits(4620721365179799962u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(0u64),f64.from_bits(13812720201130406052u64),f64.from_bits(0u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(4620721365179799962u64),f64.from_bits(4634991090967867556u64),f64.from_bits(4620974692658839552u64)),wanted:(f64.from_bits(0u64),f64.from_bits(13812720201130406052u64),f64.from_bits(0u64)),splash:false,swim:false,old_air:300,breath_water:false,breathes:false,old_flags:0,flags:0,old_pose:0,pose:0,attr:false,effect:0,contacts:[(7,75,8),(8,75,8)]},
+        Input{scene:1,col:0,turn:3,private_seed:225235514065366i64,level_seed:71833611635555i64,sound_count:1,at:(f64.from_bits(4620721365179799962u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(0u64),f64.from_bits(13816467196076212879u64),f64.from_bits(0u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(4620721365179799962u64),f64.from_bits(4634987431793115791u64),f64.from_bits(4620974692658839552u64)),wanted:(f64.from_bits(0u64),f64.from_bits(13816467196076212879u64),f64.from_bits(0u64)),splash:false,swim:false,old_air:300,breath_water:false,breathes:false,old_flags:0,flags:0,old_pose:0,pose:0,attr:false,effect:0,contacts:[(7,75,8),(8,75,8)]},
+        Input{scene:1,col:0,turn:4,private_seed:225235514065366i64,level_seed:147772920109059i64,sound_count:1,at:(f64.from_bits(4620721365179799962u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(0u64),f64.from_bits(13818254224425103865u64),f64.from_bits(0u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(4620721365179799962u64),f64.from_bits(4634984504453270759u64),f64.from_bits(4620974692658839552u64)),wanted:(f64.from_bits(0u64),f64.from_bits(13818254224425103865u64),f64.from_bits(0u64)),splash:false,swim:false,old_air:300,breath_water:false,breathes:false,old_flags:0,flags:0,old_pose:0,pose:0,attr:false,effect:0,contacts:[(7,75,8),(8,75,8)]},
+        Input{scene:1,col:1,turn:1,private_seed:18892603804405i64,level_seed:25214902818i64,sound_count:0,at:(f64.from_bits(13844008959541562572u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(0u64),f64.from_bits(0u64),f64.from_bits(0u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(13844008959541562572u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),wanted:(f64.from_bits(0u64),f64.from_bits(0u64),f64.from_bits(0u64)),splash:true,swim:false,old_air:300,breath_water:false,breathes:false,old_flags:0,flags:0,old_pose:0,pose:0,attr:false,effect:0,contacts:[(-9,75,8),(-8,75,8)]},
+        Input{scene:1,col:1,turn:2,private_seed:111483832004809i64,level_seed:277851378268738i64,sound_count:1,at:(f64.from_bits(13844008959541562572u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(0u64),f64.from_bits(13812720201130406052u64),f64.from_bits(0u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(13844008959541562572u64),f64.from_bits(4634991090967867556u64),f64.from_bits(4620974692658839552u64)),wanted:(f64.from_bits(0u64),f64.from_bits(13812720201130406052u64),f64.from_bits(0u64)),splash:false,swim:false,old_air:300,breath_water:false,breathes:false,old_flags:0,flags:0,old_pose:0,pose:0,attr:false,effect:0,contacts:[(-9,75,8),(-8,75,8)]},
+        Input{scene:1,col:1,turn:3,private_seed:111483832004809i64,level_seed:164782936760930i64,sound_count:1,at:(f64.from_bits(13844008959541562572u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(0u64),f64.from_bits(13816467196076212879u64),f64.from_bits(0u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(13844008959541562572u64),f64.from_bits(4634987431793115791u64),f64.from_bits(4620974692658839552u64)),wanted:(f64.from_bits(0u64),f64.from_bits(13816467196076212879u64),f64.from_bits(0u64)),splash:false,swim:false,old_air:300,breath_water:false,breathes:false,old_flags:0,flags:0,old_pose:0,pose:0,attr:false,effect:0,contacts:[(-9,75,8),(-8,75,8)]},
+        Input{scene:1,col:1,turn:4,private_seed:111483832004809i64,level_seed:241924310375042i64,sound_count:1,at:(f64.from_bits(13844008959541562572u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(0u64),f64.from_bits(13818254224425103865u64),f64.from_bits(0u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(13844008959541562572u64),f64.from_bits(4634984504453270759u64),f64.from_bits(4620974692658839552u64)),wanted:(f64.from_bits(0u64),f64.from_bits(13818254224425103865u64),f64.from_bits(0u64)),splash:false,swim:false,old_air:300,breath_water:false,breathes:false,old_flags:0,flags:0,old_pose:0,pose:0,attr:false,effect:0,contacts:[(-9,75,8),(-8,75,8)]},
+        Input{scene:2,col:0,turn:3,private_seed:70073998803330i64,level_seed:25214902845i64,sound_count:2,at:(f64.from_bits(4620524332696102502u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(4600148156842966900u64),f64.from_bits(4570318331438493922u64),f64.from_bits(4599966571702082901u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(4620815107617697804u64),f64.from_bits(4634995914323107762u64),f64.from_bits(4621171409902095083u64)),wanted:(f64.from_bits(4600274257632533274u64),f64.from_bits(4570318331438493922u64),f64.from_bits(4599966571702082901u64)),splash:false,swim:false,old_air:298,breath_water:false,breathes:false,old_flags:0,flags:0,old_pose:0,pose:0,attr:false,effect:0,contacts:[(7,76,8),(8,76,8),(7,76,9),(8,76,9)]},
+        Input{scene:2,col:0,turn:4,private_seed:70073998803330i64,level_seed:188425948771709i64,sound_count:2,at:(f64.from_bits(4620524332696102502u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(4598953730168317378u64),f64.from_bits(4603920328287768047u64),f64.from_bits(4598707581420289178u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(4620777781784115006u64),f64.from_bits(4635040548598289820u64),f64.from_bits(4621132066455789029u64)),wanted:(f64.from_bits(4599079830957883752u64),f64.from_bits(4603920328287768047u64),f64.from_bits(4598707581420289178u64)),splash:false,swim:false,old_air:300,breath_water:false,breathes:false,old_flags:0,flags:0,old_pose:0,pose:0,attr:false,effect:0,contacts:[(7,76,8),(8,76,8),(7,76,9),(8,76,9)]},
+        Input{scene:2,col:1,turn:3,private_seed:19386191773997i64,level_seed:25214902844i64,sound_count:2,at:(f64.from_bits(13844149697029917901u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(4600148156842966900u64),f64.from_bits(4570318331438493922u64),f64.from_bits(4599966571702082901u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(13843821474665766888u64),f64.from_bits(4634995914323107762u64),f64.from_bits(4621171409902095083u64)),wanted:(f64.from_bits(4600274257632533274u64),f64.from_bits(4570318331438493922u64),f64.from_bits(4599966571702082901u64)),splash:false,swim:false,old_air:298,breath_water:false,breathes:false,old_flags:0,flags:0,old_pose:0,pose:0,attr:false,effect:0,contacts:[(-9,76,8),(-8,76,8),(-9,76,9),(-8,76,9)]},
+        Input{scene:2,col:1,turn:4,private_seed:19386191773997i64,level_seed:281375273897084i64,sound_count:2,at:(f64.from_bits(13844149697029917901u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(4598953730168317378u64),f64.from_bits(4603920328287768047u64),f64.from_bits(4598707581420289178u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(13843896126332932484u64),f64.from_bits(4635040548598289820u64),f64.from_bits(4621132066455789029u64)),wanted:(f64.from_bits(4599079830957883752u64),f64.from_bits(4603920328287768047u64),f64.from_bits(4598707581420289178u64)),splash:false,swim:false,old_air:300,breath_water:false,breathes:false,old_flags:0,flags:0,old_pose:0,pose:0,attr:false,effect:0,contacts:[(-9,76,8),(-8,76,8),(-9,76,9),(-8,76,9)]},
+        Input{scene:3,col:0,turn:3,private_seed:51703762533794i64,level_seed:25214902847i64,sound_count:1,at:(f64.from_bits(4620524332696102502u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(4574707560437429480u64),f64.from_bits(13820999330857907300u64),f64.from_bits(0u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(4620532201385832723u64),f64.from_bits(4634979142917269190u64),f64.from_bits(4620974692658839552u64)),wanted:(f64.from_bits(4574707560437429480u64),f64.from_bits(13820999330857907300u64),f64.from_bits(0u64)),splash:false,swim:false,old_air:298,breath_water:false,breathes:false,old_flags:0,flags:0,old_pose:0,pose:0,attr:false,effect:1,contacts:[(7,76,8),(8,76,8)]},
+        Input{scene:3,col:0,turn:4,private_seed:51703762533794i64,level_seed:111296788761823i64,sound_count:1,at:(f64.from_bits(4620524332696102502u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(4573096052876733514u64),f64.from_bits(13822447976325526323u64),f64.from_bits(0u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(4620530627647980481u64),f64.from_bits(4634974554312985805u64),f64.from_bits(4620974692658839552u64)),wanted:(f64.from_bits(4573096052876733514u64),f64.from_bits(13822447976325526323u64),f64.from_bits(0u64)),splash:false,swim:false,old_air:300,breath_water:false,breathes:false,old_flags:0,flags:0,old_pose:0,pose:0,attr:false,effect:0,contacts:[(7,76,8),(8,76,8)]},
+        Input{scene:3,col:1,turn:3,private_seed:219427057183893i64,level_seed:25214902846i64,sound_count:1,at:(f64.from_bits(13844149697029917901u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(4574707560437429480u64),f64.from_bits(13820999330857907300u64),f64.from_bits(0u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(13844145762685052790u64),f64.from_bits(4634979142917269190u64),f64.from_bits(4620974692658839552u64)),wanted:(f64.from_bits(4574707560437429480u64),f64.from_bits(13820999330857907300u64),f64.from_bits(0u64)),splash:false,swim:false,old_air:298,breath_water:false,breathes:false,old_flags:0,flags:0,old_pose:0,pose:0,attr:false,effect:1,contacts:[(-9,76,8),(-8,76,8)]},
+        Input{scene:3,col:1,turn:4,private_seed:219427057183893i64,level_seed:117040050468958i64,sound_count:1,at:(f64.from_bits(13844149697029917901u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(4573096052876733514u64),f64.from_bits(13822447976325526323u64),f64.from_bits(0u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(13844146549553978911u64),f64.from_bits(4634974554312985805u64),f64.from_bits(4620974692658839552u64)),wanted:(f64.from_bits(4573096052876733514u64),f64.from_bits(13822447976325526323u64),f64.from_bits(0u64)),splash:false,swim:false,old_air:300,breath_water:false,breathes:false,old_flags:0,flags:0,old_pose:0,pose:0,attr:false,effect:0,contacts:[(-9,76,8),(-8,76,8)]},
+        Input{scene:4,col:0,turn:1,private_seed:56237801113808i64,level_seed:25214902841i64,sound_count:0,at:(f64.from_bits(4620636922686786765u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(4600228861164335924u64),f64.from_bits(13819778242607296021u64),f64.from_bits(4568441374122885251u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(4620869983973408768u64),f64.from_bits(4634981527855258665u64),f64.from_bits(4620976229512256684u64)),wanted:(f64.from_bits(4600228861164335924u64),f64.from_bits(13819778242607296021u64),f64.from_bits(4568441374122885251u64)),splash:true,swim:false,old_air:300,breath_water:false,breathes:false,old_flags:0,flags:8,old_pose:0,pose:0,attr:true,effect:1,contacts:[(8,75,8)]},
+        Input{scene:4,col:0,turn:2,private_seed:213618600302420i64,level_seed:183191759433737i64,sound_count:1,at:(f64.from_bits(4620636922686786765u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(4599573136883356110u64),f64.from_bits(13812283532906479556u64),f64.from_bits(4567811878813144629u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(4620849492589628149u64),f64.from_bits(4634991392145703992u64),f64.from_bits(4620976075826878329u64)),wanted:(f64.from_bits(4599573136883356110u64),f64.from_bits(13812283532906479556u64),f64.from_bits(4567811878813144629u64)),splash:false,swim:false,old_air:300,breath_water:false,breathes:false,old_flags:8,flags:8,old_pose:0,pose:0,attr:false,effect:0,contacts:[(8,75,8)]},
+        Input{scene:4,col:0,turn:3,private_seed:213618600302420i64,level_seed:145756359004633i64,sound_count:1,at:(f64.from_bits(4620636922686786765u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(4598982985046107962u64),f64.from_bits(4587571799726336392u64),f64.from_bits(4567245333049386407u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(4620831050344714144u64),f64.from_bits(4634999283578177845u64),f64.from_bits(4620975937510041474u64)),wanted:(f64.from_bits(4598982985046107962u64),f64.from_bits(4587571799726336392u64),f64.from_bits(4567245333049386407u64)),splash:false,swim:false,old_air:300,breath_water:false,breathes:false,old_flags:8,flags:8,old_pose:0,pose:0,attr:false,effect:0,contacts:[(8,75,8)]},
+        Input{scene:4,col:0,turn:4,private_seed:213618600302420i64,level_seed:115673495635881i64,sound_count:1,at:(f64.from_bits(4620636922686786765u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(4598451848406654945u64),f64.from_bits(4594253095752626650u64),f64.from_bits(4566735441875511511u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(4620814452324731238u64),f64.from_bits(4635005596724251001u64),f64.from_bits(4620975813024891603u64)),wanted:(f64.from_bits(4598451848406654945u64),f64.from_bits(4594253095752626650u64),f64.from_bits(4566735441875511511u64)),splash:false,swim:false,old_air:300,breath_water:false,breathes:false,old_flags:8,flags:8,old_pose:0,pose:0,attr:false,effect:0,contacts:[(8,75,8)]},
+        Input{scene:4,col:1,turn:1,private_seed:216762254542995i64,level_seed:25214902840i64,sound_count:0,at:(f64.from_bits(13844093402034575770u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(4600228861164335924u64),f64.from_bits(13819778242607296021u64),f64.from_bits(4568441374122885251u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(13843711721954344961u64),f64.from_bits(4634981527855258665u64),f64.from_bits(4620976229512256684u64)),wanted:(f64.from_bits(4600228861164335924u64),f64.from_bits(13819778242607296021u64),f64.from_bits(4568441374122885251u64)),splash:true,swim:false,old_air:300,breath_water:false,breathes:false,old_flags:0,flags:8,old_pose:0,pose:0,attr:true,effect:1,contacts:[(-8,75,8)]},
+        Input{scene:4,col:1,turn:2,private_seed:99866918241863i64,level_seed:62510150135240i64,sound_count:1,at:(f64.from_bits(13844093402034575770u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(4599573136883356110u64),f64.from_bits(13812283532906479556u64),f64.from_bits(4567811878813144629u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(13843752704721906199u64),f64.from_bits(4634991392145703992u64),f64.from_bits(4620976075826878329u64)),wanted:(f64.from_bits(4599573136883356110u64),f64.from_bits(13812283532906479556u64),f64.from_bits(4567811878813144629u64)),splash:false,swim:false,old_air:300,breath_water:false,breathes:false,old_flags:8,flags:8,old_pose:0,pose:0,attr:false,effect:0,contacts:[(-8,75,8)]},
+        Input{scene:4,col:1,turn:3,private_seed:99866918241863i64,level_seed:151499620711768i64,sound_count:1,at:(f64.from_bits(13844093402034575770u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(4598982985046107962u64),f64.from_bits(4587571799726336392u64),f64.from_bits(4567245333049386407u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(13843789589211734208u64),f64.from_bits(4634999283578177845u64),f64.from_bits(4620975937510041474u64)),wanted:(f64.from_bits(4598982985046107962u64),f64.from_bits(4587571799726336392u64),f64.from_bits(4567245333049386407u64)),splash:false,swim:false,old_air:300,breath_water:false,breathes:false,old_flags:8,flags:8,old_pose:0,pose:0,attr:false,effect:0,contacts:[(-8,75,8)]},
+        Input{scene:4,col:1,turn:4,private_seed:99866918241863i64,level_seed:243289677549800i64,sound_count:1,at:(f64.from_bits(13844093402034575770u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(4598451848406654945u64),f64.from_bits(4594253095752626650u64),f64.from_bits(4566735441875511511u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(13843822785251700022u64),f64.from_bits(4635005596724251001u64),f64.from_bits(4620975813024891603u64)),wanted:(f64.from_bits(4598451848406654945u64),f64.from_bits(4594253095752626650u64),f64.from_bits(4566735441875511511u64)),splash:false,swim:false,old_air:300,breath_water:false,breathes:false,old_flags:8,flags:8,old_pose:0,pose:0,attr:false,effect:0,contacts:[(-8,75,8)]},
+        Input{scene:5,col:0,turn:3,private_seed:159646987712878i64,level_seed:25214902843i64,sound_count:1,at:(f64.from_bits(4620721365179799962u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(13820802181020056733u64),f64.from_bits(4582220388842985655u64),f64.from_bits(4598392833560617636u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(4620491321306385231u64),f64.from_bits(4634997171131890590u64),f64.from_bits(4621122230585174293u64)),wanted:(f64.from_bits(13820802181020056733u64),f64.from_bits(4581826598796911952u64),f64.from_bits(4598392833560617636u64)),splash:false,swim:true,old_air:298,breath_water:false,breathes:true,old_flags:24,flags:24,old_pose:3,pose:3,attr:false,effect:2,contacts:[(7,75,8),(8,75,8),(7,75,9),(8,75,9)]},
+        Input{scene:5,col:0,turn:4,private_seed:250173361455320i64,level_seed:92849622311803i64,sound_count:2,at:(f64.from_bits(4620721365179799962u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(13819975968435597799u64),f64.from_bits(4594828989621232270u64),f64.from_bits(4597666204622291503u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(4620517140449649573u64),f64.from_bits(4635006058122119680u64),f64.from_bits(4621107476789023241u64)),wanted:(f64.from_bits(13819975968435597799u64),f64.from_bits(4594489331461390459u64),f64.from_bits(4597666204622291503u64)),splash:false,swim:false,old_air:300,breath_water:false,breathes:true,old_flags:24,flags:24,old_pose:3,pose:3,attr:false,effect:0,contacts:[(7,75,8),(8,75,8),(7,75,9),(8,75,9)]},
+        Input{scene:5,col:1,turn:3,private_seed:45895305652321i64,level_seed:25214902842i64,sound_count:1,at:(f64.from_bits(13844008959541562572u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(13820802181020056733u64),f64.from_bits(4582220388842985655u64),f64.from_bits(4598392833560617636u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(13844166202724776536u64),f64.from_bits(4634997171131890590u64),f64.from_bits(4621122230585174293u64)),wanted:(f64.from_bits(13820802181020056733u64),f64.from_bits(4581826598796911952u64),f64.from_bits(4598392833560617636u64)),splash:false,swim:true,old_air:298,breath_water:false,breathes:true,old_flags:24,flags:24,old_pose:3,pose:3,attr:false,effect:2,contacts:[(-9,75,8),(-8,75,8),(-9,75,9),(-8,75,9)]},
+        Input{scene:5,col:1,turn:4,private_seed:199485554425987i64,level_seed:185798947437178i64,sound_count:2,at:(f64.from_bits(13844008959541562572u64),f64.from_bits(4634995664936239104u64),f64.from_bits(4620974692658839552u64)),initial:(f64.from_bits(13819975968435597799u64),f64.from_bits(4594828989621232270u64),f64.from_bits(4597666204622291503u64)),width:f32.from_bits(1058642330u32),temp:(f64.from_bits(13844153293153144366u64),f64.from_bits(4635006058122119680u64),f64.from_bits(4621107476789023241u64)),wanted:(f64.from_bits(13819975968435597799u64),f64.from_bits(4594489331461390459u64),f64.from_bits(4597666204622291503u64)),splash:false,swim:false,old_air:300,breath_water:false,breathes:true,old_flags:24,flags:24,old_pose:3,pose:3,attr:false,effect:0,contacts:[(-9,75,8),(-8,75,8),(-9,75,9),(-8,75,9)]}
+    ]
+    let effects=effect_facts()
+    for row in inputs{
+        var random=LegacyRandom.from_raw(row.private_seed)
+        var level=TapedRandom.new(0);level.set_raw_seed_untaped(row.level_seed)
+        var seeds=0i64;for _ in 0..row.sound_count{seeds+=-7046029254386353131i64}
+        var heard=List<String>();var order=List<String>();var sound_level_seeds=List<i64>()
+        var data=player_data()
+        data.set(SHARED_FLAGS,Value.Byte(i8.wrap(row.old_flags)))
+        data.set(AIR_SUPPLY,Value.Number(row.old_air));data.set(POSE_ID,Value.Number(row.old_pose))
+        if row.effect!=0{
+            let id=if row.effect==1{DOLPHINS_GRACE}else{WATER_BREATHING}
+            data.set(EFFECT_PARTICLES,Value.Particles([effects[usize.wrap(id)].particle_of(false)]))
+            data.set(EFFECT_AMBIENCE,Value.Bool(false))
+        }
+        data.clear_dirty()
+        // The native base own_sound is queued, not sent before the
+        // passive effect tick. The same two independent RNGs continue.
+        if row.splash{
+            let(vx,vy,vz)=row.initial
+            let(volume,pitch)=splash_draws(mut random,row.width,vx,vy,vz)
+            let name=if volume<0.25f32{"entity.player.splash"}else{"entity.player.splash.high_speed"}
+            heard.push(sound(name,row.at,volume,pitch,mut seeds))
+        }
+        let next_air=if row.breath_water and not row.breathes{row.old_air-1}else{(row.old_air+4).min(300)}
+        data.set(AIR_SUPPLY,Value.Number(next_air))
+        data.set(SHARED_FLAGS,Value.Byte(i8.wrap(row.flags)))
+        // PlayerEffects.end: actual ActiveEffect.tick_down, immediate
+        // tell_effects packet. Its display is only packed by the tracker.
+        if row.effect==1{
+            var e=ActiveEffect.new(DOLPHINS_GRACE,1,0)
+            if e.tick_down() or e.remaining(){panic("not exact passive removal")}
+            let p=packet(ClientboundRemoveMobEffect{entity_id:1,effect:e.id})
+            order.push("E{p}")
+            data.set(EFFECT_PARTICLES,Value.Particles(List<(i32,i32?)>()))
+        }else if row.effect==2{
+            var e=ActiveEffect.new(WATER_BREATHING,1,1)
+            e.hidden.push(Details{duration:8,amplifier:0,ambient:true})
+            if not e.tick_down() or not e.remaining(){panic("not actual hidden promotion")}
+            let flags=(if e.now.ambient{1}else{0})+(if e.now.visible{2}else{0})+(if e.now.show_icon{4}else{0})
+            let p=packet(ClientboundUpdateMobEffect{entity_id:1,effect:e.id,amplifier:e.amplifier(),duration:e.duration(),flags:i8.wrap(flags)})
+            order.push("E{p}")
+            data.set(EFFECT_PARTICLES,Value.Particles([effects[usize.wrap(e.id)].particle_of(e.now.ambient)]))
+            data.set(EFFECT_AMBIENCE,Value.Bool(e.now.ambient))
+        }
+        // Living.swim_sound source projection using the actual
+        // pre-drag emission vector from the held movement receipt.
+        if row.swim{
+            let(vx,vy,vz)=row.wanted
+            let volume=(f32.nearest((vx*vx*f64(0.2f32)+vy*vy+vz*vz*f64(0.2f32)).sqrt())*0.35f32).min(1.0f32)
+            let pitch=1.0f32+(random.next_float()-random.next_float())*0.4f32
+            heard.push(sound("entity.player.swim",row.temp,volume,pitch,mut seeds))
+        }
+        // moved_from/play_steps/post_player_events immediately flush
+        // the level heard on a moving body; stayed does not.
+        if row.at!=row.temp or row.swim{flush_heard(mut heard,mut order,level,mut sound_level_seeds)}
+        for (x,y,z) in row.contacts{surface_rows(x,y,z,mut level,mut heard,mut order,mut sound_level_seeds)}
+        if not heard.is_empty(){panic("unflushed native surface sound")}
+        data.set(POSE_ID,Value.Number(row.pose))
+        if let values=data.pack_dirty(){
+            let p=packet(ClientboundSetEntityData{entity_id:1,items:values})
+            order.push("M{p}")
+        }
+        if row.attr{
+            var mods=List<SentModifier>()
+            if row.flags&8!=0{mods.push(SentModifier{id:Identifier{namespace:"minecraft",path:String("sprinting")},amount:f64(0.3f32),operation:2})}
+            let p=packet(ClientboundUpdateAttributes{entity_id:1,attributes:[SentAttribute{attribute:26,base:f64(0.1f32),modifiers:mods}]})
+            order.push("M{p}")
+        }
+        let level_seed=level.raw_seed_if_untaped()!
+        print("{row.scene}\t{row.col}\t{row.turn}\t{random.raw_seed()}\t{level_seed}\t")
+        for i in 0..order.len(){if i>0{print(";")};print("{order[i]}")}
+        print("\t")
+        for i in 0..sound_level_seeds.len(){if i>0{print(",")};print("{sound_level_seeds[i]}")}
+        println("")
+    }
+}

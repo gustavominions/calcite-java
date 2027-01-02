@@ -60,8 +60,8 @@ public final class LiveBlockPublications {
     private final ArrayList<Packet> effects=new ArrayList<>();
     private Thread owner;
     private final java.util.Map<String,java.util.function.LongSupplier> levelSounds=new java.util.HashMap<>();
-    // Unlike ordinary coalesced block effects, native read_entity sends a
-    // frame's load sound synchronously during that row's admission.
+    // The immediate positional sound owner used by native read_entity
+    // frame loads and by a certified player surface bubble flush.
     private Consumer<Packet> frameLoadSounds=packet->{};
     private boolean frameLoadSoundsBound;
     void bindFrameLoadSounds(Consumer<Packet> receiver){
@@ -105,6 +105,22 @@ public final class LiveBlockPublications {
         // Native send_level_events_with also flushes earlier level
         // effects. Do not overtake an existing queued effect here.
         return vibrationParticles!=null&&effects.stream().noneMatch(p->p.dimension().equals(dimension));
+    }
+    boolean stockSurfaceSoundReady(String dimension){
+        return frameLoadSoundsBound&&stockSurfaceBubbleReady(dimension);
+    }
+    /** Prepare the native heard sound at its real source/seed cut.
+     * The private surface turn dispatches it at the native flush, not
+     * immediately on its base splash and not through the later queue. */
+    Packet prepareStockSurfaceSound(String dimension,StockPlayerTravel.Step step,long seed){
+        checkOwner();if(!stockSurfaceSoundReady(dimension)||step.includeSelf())
+            throw new IllegalStateException("no exact immediate stock water sound owner");
+        return stockPlayerSoundPacket(dimension,step.at(),step.entity(),step.sound(),step.volume(),step.pitch(),seed,false);
+    }
+    void publishStockSurfaceSound(Packet packet){
+        checkOwner();if(!stockSurfaceSoundReady(packet.dimension())||packet.except()<0)
+            throw new IllegalStateException("stale native heard water sound");
+        frameLoadSounds.accept(packet);
     }
     void stockSurfaceBubbleParticle(String dimension,calcite.game.BlockPos block,double ax,double az,boolean splash){
         checkOwner();if(!stockSurfaceBubbleReady(dimension))throw new IllegalStateException("no immediate quiet stock particle owner");
@@ -310,11 +326,14 @@ public final class LiveBlockPublications {
         stockPlayerTravelSound(dimension,at,entity,stockSound,volume,pitch,seed,false);
     }
     void stockPlayerTravelSound(String dimension,Vec3 at,int entity,String stockSound,float volume,float pitch,long seed,boolean includeSelf){
-        checkOwner();int id=ScalarItemStacks.builtin().stockSoundId(stockSound);
+        checkOwner();effects.add(stockPlayerSoundPacket(dimension,at,entity,stockSound,volume,pitch,seed,includeSelf));
+    }
+    private Packet stockPlayerSoundPacket(String dimension,Vec3 at,int entity,String stockSound,float volume,float pitch,long seed,boolean includeSelf){
+        int id=ScalarItemStacks.builtin().stockSoundId(stockSound);
         if(id<0)throw new IllegalArgumentException("unknown witnessed player travel sound");
         var sound=new PlaySoundPackets.At(new PlaySoundPackets.Registered(id),PlaySoundPackets.Source.PLAYERS,
                 PlaySoundPackets.Position.fromBlocks(at.x(),at.y(),at.z()),volume,pitch,seed);
-        try{effects.add(new Packet(dimension,ChunkPos.containing(at.x(),at.z()),false,sound.encode(),at,16*Math.max(1F,volume),includeSelf?-1:entity));}
+        try{return new Packet(dimension,ChunkPos.containing(at.x(),at.z()),false,sound.encode(),at,16*Math.max(1F,volume),includeSelf?-1:entity);}
         catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
     /** Native held BucketItem's playSound(except, ...): pickup at the player,
