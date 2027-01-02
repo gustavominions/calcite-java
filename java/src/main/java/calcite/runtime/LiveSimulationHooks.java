@@ -111,7 +111,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         rocketHoneySound=at->out.rocketHoneySound(dimension,at,seeds.getAsLong());
         ordinaryArrowSound=(at,pitch)->out.ordinaryArrowSound(dimension,at,pitch,seeds.getAsLong());
         residentIdleAmbient=sound->out.residentIdleAmbient(dimension,sound,seeds.getAsLong());
-        stockPlayerStep=step->out.stockPlayerStoneStep(dimension,step.at(),step.entity(),seeds.getAsLong());
+        stockPlayerStep=step->out.stockPlayerGroundStep(dimension,step.at(),step.entity(),step.sound(),seeds.getAsLong());
         fixedFrameLoadSound=sound->out.fixedFrameLoadSound(dimension,sound.at(),sound.glow(),seeds.getAsLong());
     }
     private LiveSavedJukeboxes jukeboxes;

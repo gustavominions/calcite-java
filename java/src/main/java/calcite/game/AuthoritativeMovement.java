@@ -173,7 +173,7 @@ public final class AuthoritativeMovement {
     public void retireDryServerEmission(){dryEmissionKnown=false;}
 
     /** Native player body_of/travel/body_back, narrowly for an owner-verified
-     * held clear air or ordinary stone-floor path. Not packet input, a
+     * held clear air or an ordinary verified full-cube floor. Not packet input, a
      * teleport, or authority to move arbitrarily. */
     public final class DryServerTravel implements AutoCloseable {
         private final Thread owner=Thread.currentThread();
@@ -187,6 +187,7 @@ public final class AuthoritativeMovement {
             this.distance=distance;this.fly=fly;this.nextStep=nextStep;known=dryEmissionKnown;this.step=step;
         }
         public boolean stepped(){return step;}
+        public BlockPos endSupport(){return travelled.supportingBlock();}
         public Vec3 end(){return travelled.position();}
         public void bodyBack(){
             if(Thread.currentThread()!=owner||published||closed||physics!=source||profile!=entryProfile||known!=dryEmissionKnown)
@@ -224,14 +225,17 @@ public final class AuthoritativeMovement {
         // source has already been retired.
         return !dryEmissionKnown&&(physics.onGround()||wanted.x()!=0||wanted.z()!=0)?null:wanted;
     }
-    /** Actual held collider; ground friction is admitted only for a
-     * physically verified ordinary neutral stone floor. The old vertical
+    /** Actual held collider; the source owns an ordinary full-cube floor
+     * with exact stock friction and no bounce, step-on or speed effect. The old vertical
      * air owner remains valid when the step clock has retired. */
     public DryServerTravel prepareHeldDryServerTravel(boolean stoneFloor){
-        var wanted=heldDryServerVector();if(wanted==null)return null;
+        return prepareHeldDryServerTravel(stoneFloor,.6F);
+    }
+    public DryServerTravel prepareHeldDryServerTravel(boolean groundFloor,float groundFriction){
+        var wanted=heldDryServerVector();if(wanted==null||groundFriction!=.6F&&groundFriction!=.98F&&groundFriction!=.989F)return null;
         var s=snapshot();var b=profile.body();var p=physics.position();var prior=physics;
-        if(stoneFloor!=prior.onGround()||!stoneFloor&&prior.supportingBlock()!=null||
-                (!dryEmissionKnown&&(stoneFloor||wanted.x()!=0||wanted.z()!=0)))return null;
+        if(groundFloor!=prior.onGround()||!groundFloor&&prior.supportingBlock()!=null||
+                (!dryEmissionKnown&&(groundFloor||wanted.x()!=0||wanted.z()!=0)))return null;
         var snapped=new Physics(p,wanted,prior.onGround(),prior.horizontalCollision(),prior.verticalCollision(),
                 prior.verticalBelow(),prior.supportingBlock(),false);
         var input=new Snapshot(snapped,s.facing(),s.profile(),s.firstGood(),s.lastGood(),s.knownMovement(),
@@ -239,19 +243,19 @@ public final class AuthoritativeMovement {
         var move=((MovementCollisionWorld)world).heldDryPlayerMove(input,wanted);
         if(move==null||move.hitX()||move.hitZ())return null;
         var d=move.displacement();
-        // Exact neutral ground restitution: only the requested negative Y
-        // clips into the verified stone. No unsupported lateral collisions,
+        // Exact ordinary full-cube restitution: only the requested negative Y
+        // clips into the verified floor. No unsupported lateral collisions,
         // climbs, fluid or nonordinary speed-factor response.
-        if(d.x()!=wanted.x()||d.z()!=wanted.z()||d.y()!=(stoneFloor&&wanted.y()<0?0:wanted.y())||
-                move.onGround()!=(stoneFloor&&wanted.y()<=0)||
-                wanted.y()!=0&&move.verticalCollision()!=(stoneFloor&&wanted.y()<0)||
+        if(d.x()!=wanted.x()||d.z()!=wanted.z()||d.y()!=(groundFloor&&wanted.y()<0?0:wanted.y())||
+                move.onGround()!=(groundFloor&&wanted.y()<=0)||
+                wanted.y()!=0&&move.verticalCollision()!=(groundFloor&&wanted.y()<0)||
                 move.onGround()&&wanted.y()<0&&move.support()==null)return null;
-        // A positive rise from stone would retain a ground-to-air transition
-        // and nonstone standing read outside this initial ordinary witness.
-        if(stoneFloor&&wanted.y()>0)return null;
+        // A positive rise from a floor would retain a ground-to-air transition
+        // and nonfloor standing read outside this initial ordinary witness.
+        if(groundFloor&&wanted.y()>0)return null;
         var at=move.updatePosition()?AuthoritativeMovement.add(p,d):p;
-        double restitution=stoneFloor&&wanted.y()<0?(-wanted.y())*0.0:wanted.y();
-        float base=stoneFloor?1F-(1F-.6F)*1F:1F;
+        double restitution=groundFloor&&wanted.y()<0?(-wanted.y())*0.0:wanted.y();
+        float base=groundFloor?1F-(1F-groundFriction)*1F:1F;
         float across=base*(1F-(1F-.91F)*1F),drag=1F-(1F-.98F)*1F;
         var velocity=new Vec3(wanted.x()*(double)across,(restitution-b.gravity())*(double)drag,wanted.z()*(double)across);
         var carried=new Physics(at,velocity,move.onGround(),false,move.verticalCollision(),move.verticalBelow(),
@@ -260,7 +264,7 @@ public final class AuthoritativeMovement {
         // native displacement, not position differences after rounding.
         float distance=dryMoveDistance+(float)(Math.sqrt(d.x()*d.x()+d.z()*d.z())*(double).6F);
         float fly=dryFlyDistance+(float)(Math.sqrt(d.x()*d.x()+d.y()*d.y()+d.z()*d.z())*(double).6F);
-        boolean step=stoneFloor&&distance>dryNextStep;
+        boolean step=groundFloor&&distance>dryNextStep;
         float next=step?(float)((int)distance+1L):dryNextStep;
         return new DryServerTravel(prior,carried,distance,fly,next,step);
     }

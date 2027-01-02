@@ -494,7 +494,7 @@ final class LivePlayerEnvironment {
         long priorFrostSpeed=frostSpeedRevision;
         boolean touchedInside;
         // The exact local dry player body emits only a witnessed ordinary
-        // stone STEP with the physical empty receiver/audience cut. Its
+        // material STEP with the physical empty receiver/audience cut. Its
         // owner has published it before moving on to these inside reads.
         // Its server leg is NOT acceptedMove: native owned=false never
         // increases the player's fall or client movement counters here.

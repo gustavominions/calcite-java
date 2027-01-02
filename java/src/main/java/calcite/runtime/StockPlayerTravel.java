@@ -11,7 +11,7 @@ import java.util.function.Consumer;
 
 /** Native ordinary player body_of -> body_back -> moved_from -> inside ->
  * do_tick snap, for a current isolated held standing clear air or
- * ordinary stone support path. A due stone STEP is a real owner receipt.
+ * ordinary full-cube support path. A due material STEP is a real owner receipt.
  * Player position packets remain the sole client motion authority. */
 final class StockPlayerTravel {
     static boolean empty(StockPlayInventoryOwner inventory){
@@ -20,9 +20,30 @@ final class StockPlayerTravel {
         for(var slot:PlayerInventory.Equipment.values())if(inv.worn(slot)!=null)return false;
         return true;
     }
-    private static final int STONE=calcite.world.VanillaWorldRegistries.v26_4_1().blockStates()
-            .decode(new calcite.wire.NbtCodec.StringTag("minecraft:stone"));
-    record Step(Vec3 at,int entity){}
+    // Pinned native MovementStates.friction and LivingFacts.step_sound
+    // for ordinary ice-family unit cubes; brick variants do not inherit
+    // the raw ice's friction. Every row has speed=1 and bounce=0 and
+    // step_on_block_fast STEP_NONE. Brittle/frosted or other shaped ice
+    // is not equivalent and must be refused.
+    private enum Floor {
+        STONE("stone",.6F,"stone"),
+        ICE("ice",.98F,"ice"),
+        PACKED("packed_ice",.98F,"packed_ice"),
+        BLUE("blue_ice",.989F,"blue_ice"),
+        BRICKS("packed_ice_bricks",.6F,"packed_ice"),
+        CHISELED("chiseled_packed_ice",.6F,"packed_ice");
+        final int state;
+        final float friction;
+        final String sound;
+        Floor(String block,float friction,String sound){
+            this.state=calcite.world.VanillaWorldRegistries.v26_4_1().blockStates()
+                    .decode(new calcite.wire.NbtCodec.StringTag("minecraft:"+block));
+            this.friction=friction;this.sound="minecraft:block."+sound+".step";
+        }
+        private static final Floor[] ROWS=values();
+        static Floor of(int state){for(var row:ROWS)if(row.state==state)return row;return null;}
+    }
+    record Step(Vec3 at,int entity,String sound){}
     record Source(AuthoritativeMovement motion,TicketedStockLevel level,LiveItemEntities items,
                   BlockRaycast.Border border,Consumer<AuthoritativeMovement.Snapshot> localView,Consumer<Step> step){
         Source(AuthoritativeMovement motion,TicketedStockLevel level,LiveItemEntities items,
@@ -48,19 +69,32 @@ final class StockPlayerTravel {
             var world=held.world();
             int y0=floor(shell.minY()),y1=floor(shell.maxY());
             if(y0<world.minY()||y1>=world.maxYExclusive())return null;
-            // Actual held neutral stone from the verified floor down,
-            // standard air above it (or all-air when airborne). No
-            // friction-class guessing from a solid block ID or cached view.
-            for(int z=floor(shell.minZ());z<=floor(shell.maxZ());z++)
-                for(int y=y0;y<=y1;y++)for(int x=floor(shell.minX());x<=floor(shell.maxX());x++)
-                    if(world.block(x&15,y,z&15)!=(ground&&y<feet.y()?STONE:0))return null;
+            // Check all candidate material cells at the same held cut.
+            // Mixed ordinary full cubes are allowed: native friction uses
+            // the entering support, but the later STEP uses the actual
+            // resolved support, not the initial block or the snapped feet.
+            int lx=floor(shell.minX()),hx=floor(shell.maxX()),lz=floor(shell.minZ()),hz=floor(shell.maxZ());
+            for(int z=lz;z<=hz;z++)for(int y=y0;y<=y1;y++)for(int x=lx;x<=hx;x++){
+                int state=world.block(x&15,y,z&15);
+                if(ground&&y<feet.y()?Floor.of(state)==null:state!=0)return null;
+            }
             var support=snapshot.physics().supportingBlock();
             if(ground&&support!=null&&(support.y()!=feet.y()-1||support.chunk().pack()!=column.pack()
-                    ||world.block(support.x()&15,support.y(),support.z()&15)!=STONE||support.x()<floor(shell.minX())||support.x()>floor(shell.maxX())
-                    ||support.z()<floor(shell.minZ())||support.z()>floor(shell.maxZ())))return null;
-            var body=motion.prepareHeldDryServerTravel(ground);
+                    ||support.x()<lx||support.x()>hx||support.z()<lz||support.z()>hz))return null;
+            Floor entering=ground?Floor.of(world.block((support==null?floor(feet.x()):support.x())&15,
+                    floor(feet.y())-1,(support==null?floor(feet.z()):support.z())&15)):Floor.STONE;
+            if(entering==null)return null;
+            var body=motion.prepareHeldDryServerTravel(ground,entering.friction);
             if(body==null)return null;
-            if(body.stepped()&&(step==null||!items.stockPlayerStepEmpty(body.end()))){body.close();return null;}
+            Floor stepped=null;
+            if(body.stepped()){
+                if(step==null||!items.stockPlayerStepEmpty(body.end())){body.close();return null;}
+                var endSupport=body.endSupport();var end=body.end();
+                int bx=endSupport==null?floor(end.x()):endSupport.x(),bz=endSupport==null?floor(end.z()):endSupport.z();
+                if(bx<lx||bx>hx||bz<lz||bz>hz||endSupport!=null&&endSupport.y()!=feet.y()-1){body.close();return null;}
+                stepped=Floor.of(world.block(bx&15,floor(end.y())-1,bz&15));
+                if(stepped==null){body.close();return null;}
+            }
             // Friction/climb, actual collision/effect, and standing read
             // precede the native STEP event. Its full radius getChunkNow
             // walk is x then z; the subsequent slow/stepOn read restores
@@ -81,7 +115,7 @@ final class StockPlayerTravel {
                 // The actual source has no listeners, no packet to self,
                 // but the level sound seed and ordered STEP cache receipts
                 // are consumed before the independent inside owner.
-                if(body.stepped())step.accept(new Step(body.end(),entity));
+                if(stepped!=null)step.accept(new Step(body.end(),entity,stepped.sound));
                 return turn;
             }
             catch(RuntimeException failure){turn.close();throw failure;}
