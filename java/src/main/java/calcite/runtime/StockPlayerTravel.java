@@ -46,7 +46,7 @@ final class StockPlayerTravel {
     record Step(Vec3 at,int entity,String sound,float volume,float pitch){
         Step(Vec3 at,int entity,String sound){this(at,entity,sound,.15F,1F);}
     }
-    static boolean drawnFloor(int state){return Floor.of(state)!=null||StockPlayerStaticTravel.drawnStone(state);}
+    static boolean drawnFloor(int state){return Floor.of(state)!=null||StockPlayerStaticTravel.neutralStone(state);}
     record DrySprint(Turn body,boolean sprint,long sprintRevision,long sprintFlagRevision,boolean wetExit){}
     record Source(AuthoritativeMovement motion,TicketedStockLevel level,LiveItemEntities items,
                   BlockRaycast.Border border,Consumer<AuthoritativeMovement.Snapshot> localView,Consumer<Step> step,StockPlayerRandom random,LiveFluidCurrents fluids){
@@ -188,12 +188,17 @@ final class StockPlayerTravel {
         private final AuthoritativeMovement.DryServerTravel body;
         private final int entity;
         private final Vec3 shapeAsked;
+        private final LiveFluidCurrents shapeWater;
         private boolean closed;
         Turn(Source source,AuthoritativeMovement.DryServerTravel body,int entity){this(source,body,entity,null);}
         Turn(Source source,AuthoritativeMovement.DryServerTravel body,int entity,Vec3 shapeAsked){
-            this.source=source;this.body=body;this.entity=entity;this.shapeAsked=shapeAsked;
+            this(source,body,entity,shapeAsked,null);
+        }
+        Turn(Source source,AuthoritativeMovement.DryServerTravel body,int entity,Vec3 shapeAsked,LiveFluidCurrents shapeWater){
+            this.source=source;this.body=body;this.entity=entity;this.shapeAsked=shapeAsked;this.shapeWater=shapeWater;
         }
         Vec3 shapeAsked(){return shapeAsked;}
+        LiveFluidCurrents shapeWater(){return shapeWater;}
         AuthoritativeMovement.Snapshot snapshot(){return source.motion.snapshot();}
         void publishView(){
             var state=snapshot();source.level.moved(entity,state);source.localView.accept(state);

@@ -407,6 +407,56 @@ public final class AuthoritativeMovement {
     }
 
     public enum WaterStanding { AIR, WATER, STONE, UNPROVED }
+    public record StaticWaterTravel(DryServerTravel body,Vec3 asked,boolean audible,boolean horizontal,Vec3 afterDrag){}
+
+    /** Ordinary source-native water travel on the already certified
+     * neutral static cuboids. Native bounce_after and emit execute on the
+     * actual held collider result, before its water slow/fall adjustment.
+     * The runtime must separately prove no positive fluid-exit jump. */
+    public StaticWaterTravel prepareHeldStaticWaterTravel(Vec3 pushed,boolean swimming,boolean fluidAbove,
+            java.util.function.Function<BlockPos,WaterStanding> material){
+        var wanted=heldWaterServerVector(pushed,swimming,fluidAbove);if(wanted==null)return null;
+        var s=snapshot();var prior=physics;var p=prior.position();var support=prior.supportingBlock();
+        if(support!=null&&material.apply(support)!=WaterStanding.STONE)return null;
+        var snapped=new Physics(p,wanted,prior.onGround(),prior.horizontalCollision(),prior.verticalCollision(),
+                prior.verticalBelow(),support,false);
+        var input=new Snapshot(snapped,s.facing(),s.profile(),s.firstGood(),s.lastGood(),s.knownMovement(),
+                s.tick(),s.movePackets(),s.knownPackets(),s.floating(),s.floatingTicks(),s.loaded(),s.awaitingTeleport());
+        var move=((MovementCollisionWorld)world).heldDryPlayerMove(input,wanted);
+        if(move==null||move.support()!=null&&material.apply(move.support())!=WaterStanding.STONE||
+                move.onGround()&&move.support()==null)return null;
+        var d=move.displacement();var at=move.updatePosition()?add(p,d):p;
+        boolean h=move.hitX()||move.hitZ();
+        double vx=move.hitX()?-wanted.x()*0.0:wanted.x(),vz=move.hitZ()?-wanted.z()*0.0:wanted.z(),vy=wanted.y();
+        if(move.verticalCollision()&&(wanted.y()!=0||h))vy=(0.0-wanted.y())*1.0*0.0;
+        var emitted=new Vec3(vx,vy,vz);
+        // Zero water efficiency, empty equipment/effects, no climbing or
+        // block speed modifier: the stock ordinary player branch.
+        double y=vy*(double).8F,gravity=s.profile().body().gravity();
+        if(!stockSprintRequested&&gravity!=0)y=wanted.y()<=0&&Math.abs(y-.005)>=.003&&Math.abs(y-gravity/16)<.003?-.003:y-gravity/16;
+        double across=stockSprintRequested?(double).9F:(double).8F;
+        var velocity=new Vec3(vx*across,y,vz*across);
+        var carried=new Physics(at,velocity,move.onGround(),h,move.verticalCollision(),move.verticalBelow(),move.support(),false);
+        float distance=dryMoveDistance+(float)(Math.sqrt(d.x()*d.x()+d.z()*d.z())*(double).6F);
+        float fly=dryFlyDistance+(float)(Math.sqrt(d.x()*d.x()+d.y()*d.y()+d.z()*d.z())*(double).6F);
+        var endSupport=move.support();
+        var stood=endSupport==null?containing(new Vec3(at.x(),at.y()-(double)1e-5F,at.z())):endSupport;
+        var effect=new BlockPos(endSupport==null?(int)Math.floor(at.x()):endSupport.x(),
+                (int)Math.floor(at.y()-(double).2F),endSupport==null?(int)Math.floor(at.z()):endSupport.z());
+        var standing=material.apply(stood);var effected=material.apply(effect);
+        if(standing==WaterStanding.UNPROVED||effected==WaterStanding.UNPROVED)return null;
+        boolean emit=distance>dryNextStep&&standing!=WaterStanding.AIR;
+        boolean stepping=emit&&move.onGround()&&!swimming;
+        // If the event-only standing step took place, the effect block
+        // was air and player_step did not run. Otherwise the exact wet
+        // neutral stone step draws the swim then muffled stone. The
+        // unrelated liquid step sound type is outside this source.
+        if(stepping&&(standing!=WaterStanding.STONE||effected==WaterStanding.WATER))return null;
+        boolean audible=emit&&(!stepping||effected==WaterStanding.STONE);
+        boolean muffled=stepping&&effected==WaterStanding.STONE;
+        float next=emit?(float)((int)distance+1L):dryNextStep;
+        return new StaticWaterTravel(new DryServerTravel(prior,carried,distance,fly,next,emit,swimming,muffled,emitted),wanted,audible,h,velocity);
+    }
 
     /** Native ordinary Living.travel_in_water, including an already
      * verified flat unit-stone support. Actual held voxel resolution is

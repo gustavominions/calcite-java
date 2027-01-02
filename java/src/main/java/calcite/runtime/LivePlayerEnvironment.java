@@ -161,7 +161,7 @@ final class LivePlayerEnvironment {
     private static boolean plainWater(int state){
         return state>0&&VanillaWorldRegistries.v26_4_1().blockType(state)==STOCK_WATER;
     }
-    private boolean quietInside(AuthoritativeMovement.Snapshot motion,TicketedStockLevel level,StockPlayVitals vitals,StockPlayInventoryOwner inventory,int initialFire,boolean ownedSwim,calcite.game.Vec3 shapeAsked)
+    private boolean quietInside(AuthoritativeMovement.Snapshot motion,TicketedStockLevel level,StockPlayVitals vitals,StockPlayInventoryOwner inventory,int initialFire,boolean ownedSwim,calcite.game.Vec3 shapeAsked,LiveFluidCurrents shapeWater)
             throws IOException{
         var to=motion.position();quietAccepted=false;
         try{
@@ -177,6 +177,14 @@ final class LivePlayerEnvironment {
             var plan=new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(calcite.world.ChunkPos.unpack(k)));
             var walk=new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(calcite.world.ChunkPos.unpack(k)));
             var pose=motion.profile().body().pose();
+            if(shapeWater!=null){
+                // Actual certified wet shape turn. Keep fluid contact
+                // traversal separate from generic accepted-client legs.
+                if(frozen!=0||shapeAsked==null)return false;
+                var inside=StockPlayerWetGeometry.inside(level,shapeWater,from,to,shapeAsked,column,plan,walk,pose);
+                if(inside!=null&&level.acceptResidentReads(plan)){quietAccepted=true;fire=-20;return inside;}
+                return false;
+            }
             if(shapeAsked!=null){
                 // A separately certified ordinary static shape body has
                 // no block/inside effects. Walk the real native asked-axis
@@ -581,7 +589,7 @@ final class LivePlayerEnvironment {
                 insideFrom=motion.position();motion=carried.snapshot();insideTo=motion.position();insideLevel=level;
             }
             touchedInside=quietInside(motion,level,vitals,inventory,initialFire,wet!=null||drySprint!=null&&drySprint.wetExit(),
-                    carried==null?null:carried.shapeAsked());
+                    carried==null?null:carried.shapeAsked(),carried==null?null:carried.shapeWater());
             // Unrepresented prior inside callbacks may have left a
             // persistent native stuck/body effect. Don't restart a dry
             // travel witness from a later air cell with unknown history.

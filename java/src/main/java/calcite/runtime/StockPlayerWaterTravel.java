@@ -28,6 +28,11 @@ final class StockPlayerWaterTravel {
     }
     static Wet begin(StockPlayerTravel.Source source,int entity,AuthoritativeMovement.Snapshot snapshot,
             TicketedStockLevel level,boolean priorWet,int air,IntConsumer baseAir)throws IOException{
+        var ordinary=begin(source,entity,snapshot,level,priorWet,air,baseAir,false);
+        return ordinary!=null?ordinary:begin(source,entity,snapshot,level,priorWet,air,baseAir,true);
+    }
+    private static Wet begin(StockPlayerTravel.Source source,int entity,AuthoritativeMovement.Snapshot snapshot,
+            TicketedStockLevel level,boolean priorWet,int air,IntConsumer baseAir,boolean shaped)throws IOException{
         var motion=source.motion();var random=source.random();var delegate=source.fluids();
         if(source.level()!=level||!motion.snapshot().equals(snapshot)||!level.stockDryPlayerTravelReady(entity,snapshot)
                 ||random==null||!random.precise()||delegate==null||!delegate.ownedBy(level)
@@ -43,7 +48,7 @@ final class StockPlayerWaterTravel {
         // be consumed before SPLASH and before the body random loan.
         var particle=StockPlayerSprintParticle.plan(source,snapshot,priorWet,plan);
         if(particle==null)return null;
-        var reads=new Reads(level,delegate,plan,column);
+        var reads=new Reads(level,delegate,plan,column,false,shaped);
         var pose=snapshot.profile().body().pose();
         double eye=feet.y()+pose.eyeHeight(snapshot.profile().body().scale());
         var fluid=FluidCurrents.at(reads,box,false,new FluidCurrents.Eyes(floor(feet.x()),eye,floor(feet.z())));
@@ -53,11 +58,11 @@ final class StockPlayerWaterTravel {
         // in_swimmable at the current actual cut.
         boolean sprint=motion.stockSprintRequested();
         boolean swimming=sprint&&(motion.stockSwimPose()?fluid.swimmable():
-                fluid.swimmableEyes()&&water(reads.state(new BlockPos(floor(feet.x()),floor(feet.y()),floor(feet.z())))));
+                fluid.swimmableEyes()&&reads.inWater(reads.state(new BlockPos(floor(feet.x()),floor(feet.y()),floor(feet.z())))));
         boolean fluidAbove=false;
         if(swimming){
             double look=(double)-AuthoritativeMovement.tableSin((double)(snapshot.facing().pitch()*0.017453292F));
-            if(look>0)fluidAbove=water(reads.state(new BlockPos(floor(feet.x()),floor(feet.y()+1.0-.1),floor(feet.z()))));
+            if(look>0)fluidAbove=reads.inWater(reads.state(new BlockPos(floor(feet.x()),floor(feet.y()+1.0-.1),floor(feet.z()))));
         }
         if(!reads.valid)return null;
         // Native player current is its mean, never the mob normalization.
@@ -71,35 +76,43 @@ final class StockPlayerWaterTravel {
         var shell=LiveItemEntities.dryCarryShell(poseBox.sweep(wanted.x(),wanted.y(),wanted.z()));
         if(!ChunkPos.containing(shell.minX(),shell.minZ()).equals(column)
                 ||!ChunkPos.containing(shell.maxX(),shell.maxZ()).equals(column)||!source.border().contains(shell)
-                ||!source.items().stockPlayerAirTravelEmpty(box,wanted))return null;
+                ||!source.items().stockPlayerAirTravelEmpty(shaped?poseBox:box,wanted))return null;
         int y0=floor(shell.minY()),y1=floor(shell.maxY());
         if(y0<world.minY()||y1>=world.maxYExclusive())return null;
-        double bottom=Math.min(feet.y(),feet.y()+wanted.y());
-        // A single uniform, physical plain stone top under the entire
-        // ordered shell is the only newly admitted contact geometry.
-        // The existing actual collider must agree with its full-cube clip.
-        int top=floor(feet.y());
-        int x0=floor(shell.minX()),x1=floor(shell.maxX()),z0=floor(shell.minZ()),z1=floor(shell.maxZ());
-        boolean floor=top-1>=y0;
-        for(int z=z0;floor&&z<=z1;z++)for(int x=x0;floor&&x<=x1;x++)
-            floor=world.block(x&15,top-1,z&15)==STONE;
-        final Integer supportTop=floor?top:null;
-        double safeBottom=floor?Math.max(bottom,top):bottom;
-        for(int z=z0;z<=z1;z++)
-            for(int y=y0;y<=y1;y++)for(int x=x0;x<=x1;x++){
-                int state=world.block(x&15,y,z&15);
-                if(state!=0&&!water(state)&&!(state==STONE&&y+1.0<=safeBottom))return null;
-            }
-        var body=motion.prepareHeldWaterServerTravel(pushed,swimming,fluidAbove,supportTop,p->{
-            if(p.chunk().pack()!=column.pack()||p.x()<x0||p.x()>x1||p.y()<y0||p.y()>y1||p.z()<z0||p.z()>z1)
-                return AuthoritativeMovement.WaterStanding.UNPROVED;
-            int state=world.block(p.x()&15,p.y(),p.z()&15);
-            if(state==0)return AuthoritativeMovement.WaterStanding.AIR;
-            if(water(state))return AuthoritativeMovement.WaterStanding.WATER;
-            return state==STONE?AuthoritativeMovement.WaterStanding.STONE:AuthoritativeMovement.WaterStanding.UNPROVED;
-        });
+        AuthoritativeMovement.DryServerTravel body;
+        AuthoritativeMovement.StaticWaterTravel partial=null;
+        if(shaped){
+            partial=StockPlayerWetGeometry.prepare(motion,delegate,world,column,shell,box,pose,feet,wanted,pushed,swimming,fluidAbove);
+            if(partial==null)return null;
+            body=partial.body();
+        }else{
+            double bottom=Math.min(feet.y(),feet.y()+wanted.y());
+            // A single uniform, physical plain stone top under the entire
+            // ordered shell is the only newly admitted contact geometry.
+            // The existing actual collider must agree with its full-cube clip.
+            int top=floor(feet.y());
+            int x0=floor(shell.minX()),x1=floor(shell.maxX()),z0=floor(shell.minZ()),z1=floor(shell.maxZ());
+            boolean floor=top-1>=y0;
+            for(int z=z0;floor&&z<=z1;z++)for(int x=x0;floor&&x<=x1;x++)
+                floor=world.block(x&15,top-1,z&15)==STONE;
+            final Integer supportTop=floor?top:null;
+            double safeBottom=floor?Math.max(bottom,top):bottom;
+            for(int z=z0;z<=z1;z++)
+                for(int y=y0;y<=y1;y++)for(int x=x0;x<=x1;x++){
+                    int state=world.block(x&15,y,z&15);
+                    if(state!=0&&!water(state)&&!(state==STONE&&y+1.0<=safeBottom))return null;
+                }
+            body=motion.prepareHeldWaterServerTravel(pushed,swimming,fluidAbove,supportTop,p->{
+                if(p.chunk().pack()!=column.pack()||p.x()<x0||p.x()>x1||p.y()<y0||p.y()>y1||p.z()<z0||p.z()>z1)
+                    return AuthoritativeMovement.WaterStanding.UNPROVED;
+                int state=world.block(p.x()&15,p.y(),p.z()&15);
+                if(state==0)return AuthoritativeMovement.WaterStanding.AIR;
+                if(water(state))return AuthoritativeMovement.WaterStanding.WATER;
+                return state==STONE?AuthoritativeMovement.WaterStanding.STONE:AuthoritativeMovement.WaterStanding.UNPROVED;
+            });
+        }
         if(body==null)return null;
-        boolean splash=!priorWet,swim=body.stepped();
+        boolean splash=!priorWet,swim=body.stepped(),audible=partial==null?swim:partial.audible();
         if(splash&&(source.step()==null||!source.items().stockPlayerStepEmpty(feet))||
                 swim&&(source.step()==null||!source.items().stockPlayerStepEmpty(body.end()))){
             body.close();return null;
@@ -125,7 +138,7 @@ final class StockPlayerWaterTravel {
             baseAir.accept(fluid.waterEyes()?air-1:Math.min(300,air+4));
             StockPlayerTravel.Step sound=null;
             try(var bodyRandom=random.lendBody()){
-                if(swim){
+                if(audible){
                     float volume=Math.min(1F,speed(body.emissionVelocity())*.35F);
                     float pitch=1F+(bodyRandom.nextFloat()-bodyRandom.nextFloat())*.4F;
                     sound=new StockPlayerTravel.Step(body.end(),entity,"minecraft:entity.player.swim",volume,pitch);
@@ -133,7 +146,8 @@ final class StockPlayerWaterTravel {
                 body.bodyBack();
                 bodyRandom.bodyBack();
             }
-            turn=new StockPlayerTravel.Turn(source,body,entity);
+            turn=partial==null?new StockPlayerTravel.Turn(source,body,entity):
+                    new StockPlayerTravel.Turn(source,body,entity,partial.asked(),delegate);
             if(!feet.equals(motion.snapshot().position()))turn.publishView();
             if(sound!=null){
                 source.step().accept(sound);
@@ -178,18 +192,20 @@ final class StockPlayerWaterTravel {
     private static final class Reads implements FluidCurrents.Blocks{
         final TicketedStockLevel level;final LiveFluidCurrents source;final NativeResidentChunkReads.Plan plan;final ChunkPos column;
         boolean valid=true;
-        final boolean dryStatic;
-        Reads(TicketedStockLevel level,LiveFluidCurrents source,NativeResidentChunkReads.Plan plan,ChunkPos column){
-            this(level,source,plan,column,false);
-        }
+        final boolean dryStatic,wetStatic;
         Reads(TicketedStockLevel level,LiveFluidCurrents source,NativeResidentChunkReads.Plan plan,ChunkPos column,boolean dryStatic){
-            this.level=level;this.source=source;this.plan=plan;this.column=column;this.dryStatic=dryStatic;
+            this(level,source,plan,column,dryStatic,false);
         }
+        Reads(TicketedStockLevel level,LiveFluidCurrents source,NativeResidentChunkReads.Plan plan,ChunkPos column,boolean dryStatic,boolean wetStatic){
+            this.level=level;this.source=source;this.plan=plan;this.column=column;this.dryStatic=dryStatic;this.wetStatic=wetStatic;
+        }
+        boolean inWater(int state){return StockPlayerWaterTravel.water(state)||wetStatic&&StockPlayerWetGeometry.wetStone(source,state);}
         @Override public int state(BlockPos p){
             var state=level.block(p);
             if(state.isEmpty()||p.chunk().pack()!=column.pack()){valid=false;return 0;}
             int s=state.getAsInt();if(s!=0&&s!=STONE&&!StockPlayerWaterTravel.water(s)&&
-                    !(dryStatic&&StockPlayerStaticTravel.drawnStone(s)))valid=false;
+                    !((dryStatic||wetStatic)&&StockPlayerStaticTravel.drawnStone(s))&&
+                    !(wetStatic&&StockPlayerWetGeometry.wetStone(source,s)))valid=false;
             plan.load(p);return s;
         }
         @Override public boolean loaded(int x,int z,int y){

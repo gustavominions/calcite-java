@@ -283,7 +283,7 @@ public final class StockPlayerStaticSprintTest {
                     }else{
                         route(world,0,14,true);
                         var obstruct=new BlockPos(9,75,8);
-                        check(world.replace(obstruct,StockPlayerStaticGeometryTest.partial(40,true),3).isPresent(),"actual waterlogged partial shape");
+                        check(world.replace(obstruct,REG.blockStates().decode(new CompoundTag(Map.of("id",new StringTag("minecraft:oak_slab"),"properties",new CompoundTag(Map.of("type",new StringTag("bottom"),"waterlogged",new StringTag("true")))))),3).isPresent(),"actual unproved waterlogged partial shape");
                         world.flush();
                     }
                     level.settleBetweenTicks();player.beginServerTick();var before=player.snapshot();var seed=random.snapshot();sounds.clear();

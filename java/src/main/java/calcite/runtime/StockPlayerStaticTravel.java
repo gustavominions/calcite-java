@@ -63,6 +63,28 @@ final class StockPlayerStaticTravel {
     private static boolean inert(int state){return state==0||kind(state)!=0;}
     /** Same pinned neutral dry shape source, not a new wet collider. */
     static boolean drawnStone(int state){return kind(state)!=0;}
+    /** Stock dry/waterlogged shape twins must have the identical pinned
+     * individual collider geometry. Double waterlogged slabs do not occur
+     * on the ordinary stock block source and are not admitted. */
+    private static final class WetFacts {
+        static final boolean[] MATERIAL=classes();
+        private static boolean[] classes(){
+            var wet=new boolean[Facts.MATERIAL.length];
+            var dry=new java.util.HashMap<String,Integer>();
+            for(int state=1;state<wet.length;state++)if(kind(state)==2&&!Facts.SHAPES.byState(state).boxes().equals(java.util.List.of(CUBE)))
+                dry.put(REG.commandText(state),state);
+            for(int state=1;state<wet.length;state++){
+                int block=REG.blockType(state);if(block!=SLAB&&block!=STAIR)continue;
+                var key=REG.commandText(state);if(!key.contains("waterlogged=true"))continue;
+                var twin=dry.get(key.replace("waterlogged=true","waterlogged=false"));
+                wet[state]=twin!=null&&Facts.SHAPES.byState(state).boxes().equals(Facts.SHAPES.byState(twin).boxes());
+            }
+            return wet;
+        }
+    }
+    static boolean wetStone(int state){return state>0&&state<WetFacts.MATERIAL.length&&WetFacts.MATERIAL[state];}
+    static boolean neutralStone(int state){return drawnStone(state)||wetStone(state);}
+    static boolean colliderOverlap(Aabb body,int state,int x,int y,int z){return overlaps(body,state,x,y,z);}
     private static AuthoritativeMovement.StaticDryMaterial material(int state){
         return state==0?AuthoritativeMovement.StaticDryMaterial.AIR:
                 kind(state)!=0?AuthoritativeMovement.StaticDryMaterial.STONE:AuthoritativeMovement.StaticDryMaterial.UNPROVED;
