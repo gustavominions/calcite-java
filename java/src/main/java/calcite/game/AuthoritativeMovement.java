@@ -169,11 +169,45 @@ public final class AuthoritativeMovement {
     // stock server body. An unowned client or earlier unknown turn cannot
     // supply these transient counters from a save or packet position.
     private float dryMoveDistance,dryFlyDistance,dryNextStep=1F;
-    private boolean dryEmissionKnown=true,stockNeverSprinted=true;
-    /** Observe the already admitted ordinary sprint command route only.
-     * Its sprint/swimming modifier owner is not implemented here; don't
-     * mistake a later standing pose or released input for that history. */
-    public void observeStockSprintCommand(){stockNeverSprinted=false;}
+    private boolean dryEmissionKnown=true,stockSprintSeen,stockSprintRequested,stockSwimPose,stockShift;
+    private long stockSprintRevision,stockSprintFlagRevision;
+    /** The already accepted loaded player_command action owns the requested
+     * flag and modifier revision. A command is not itself a collision or
+     * proof of a preceding water body. */
+    public void observeStockSprintCommand(boolean active){
+        stockSprintSeen=true;
+        if(active||stockSprintRequested)stockSprintRevision++;
+        if(active!=stockSprintRequested)stockSprintFlagRevision++;
+        stockSprintRequested=active;
+    }
+    void observeStockShift(boolean active){stockShift=active;}
+    public boolean stockSprintSeen(){return stockSprintSeen;}
+    public boolean stockSprintRequested(){return stockSprintRequested;}
+    public long stockSprintRevision(){return stockSprintRevision;}
+    public long stockSprintFlagRevision(){return stockSprintFlagRevision;}
+    public boolean stockSwimPose(){return stockSwimPose;}
+    public boolean stockShift(){return stockShift;}
+    /** Apply the native update_pose result only after a settled body loan
+     * proved both the desired and swimming boxes at its temporary feet. */
+    private void finishStockWaterPose(boolean swimming){
+        var body=profile.body();
+        var prior=stockSwimPose?PlayerPose.SWIMMING:PlayerPose.STANDING;
+        if(body.pose()!=prior)throw new IllegalStateException("stock water pose changed outside owner");
+        stockSwimPose=swimming;
+        var pose=swimming?PlayerPose.SWIMMING:PlayerPose.STANDING;
+        if(body.pose()!=pose)profile=new Profile(profile.mode(),profile.abilities(),profile.posture(),
+                new Body(pose,body.scale(),body.stepHeight(),body.noPhysics(),body.gliding(),body.spinning(),
+                        body.levitation(),body.impulseGrace(),body.gravity(),body.alive()));
+    }
+    /** When the exact source retires, return to the preexisting standing
+     * fallback, not a synthetic successful swim continuing outside it. */
+    public void retireStockWaterPose(){
+        if(!stockSwimPose)return;
+        // Restore the former ordinary standing fallback; do not consult
+        // an unproved collision world to admit a shorter crouch/swim box.
+        if(profile.body().pose()==PlayerPose.SWIMMING)finishStockWaterPose(false);
+        else stockSwimPose=false;
+    }
     public void retireDryServerEmission(){dryEmissionKnown=false;}
     /** An unrepresented prior body/packet move cannot supply an exact
      * future movement-emission RNG history for a stochastic travel lane. */
@@ -186,12 +220,14 @@ public final class AuthoritativeMovement {
         private final Thread owner=Thread.currentThread();
         private final Physics source,travelled;
         private final Profile entryProfile;
+        private Profile settledProfile;
         private final float distance,fly,nextStep;
         private final boolean known,step;
-        private boolean published,closed;
-        private DryServerTravel(Physics source,Physics travelled,float distance,float fly,float nextStep,boolean step){
-            this.source=source;this.travelled=travelled;entryProfile=profile;
-            this.distance=distance;this.fly=fly;this.nextStep=nextStep;known=dryEmissionKnown;this.step=step;
+        private final Boolean waterPose;
+        private boolean published,closed,poseSettled;
+        private DryServerTravel(Physics source,Physics travelled,float distance,float fly,float nextStep,boolean step,Boolean waterPose){
+            this.source=source;this.travelled=travelled;entryProfile=profile;settledProfile=profile;
+            this.distance=distance;this.fly=fly;this.nextStep=nextStep;known=dryEmissionKnown;this.step=step;this.waterPose=waterPose;
         }
         public boolean stepped(){return step;}
         public BlockPos endSupport(){return travelled.supportingBlock();}
@@ -202,11 +238,17 @@ public final class AuthoritativeMovement {
             physics=travelled;published=true;
             if(known){dryMoveDistance=distance;dryFlyDistance=fly;dryNextStep=nextStep;}
         }
+        public void finishWaterPose(){
+            if(Thread.currentThread()!=owner||!published||closed||poseSettled||waterPose==null||physics!=travelled||profile!=entryProfile)
+                throw new IllegalStateException("stale water pose settlement");
+            finishStockWaterPose(waterPose);
+            settledProfile=profile;poseSettled=true;
+        }
         @Override public void close(){
             if(Thread.currentThread()!=owner||closed)throw new IllegalStateException("stale player travel return");
             closed=true;
             if(published){
-                if(physics!=travelled||profile!=entryProfile)throw new IllegalStateException("player body changed during server travel");
+                if(physics!=travelled||profile!=settledProfile)throw new IllegalStateException("player body changed during server travel");
                 // Native do_tick restores first-good feet, not retained
                 // motion, ground/support, or movement-emission counters.
                 physics=new Physics(source.position(),travelled.velocity(),travelled.onGround(),
@@ -217,26 +259,37 @@ public final class AuthoritativeMovement {
     }
     /** aiStep's player-specific tiny across snap (coupled), vertical snap
      * and zero-input move_relative. No packet or owner mutation. */
-    public Vec3 heldDryServerVector(){return heldServerVector(physics.velocity(),false);}
-    public Vec3 heldWaterServerVector(Vec3 pushed){
-        if(!stockNeverSprinted||!dryEmissionKnown||physics.onGround()||physics.supportingBlock()!=null)return null;
-        return heldServerVector(pushed,true);
+    public Vec3 heldDryServerVector(){
+        if(stockSprintRequested||stockSwimPose)return null;
+        return heldServerVector(physics.velocity(),false,false);
     }
-    private Vec3 heldServerVector(Vec3 v,boolean needsEmission){
+    public Vec3 heldWaterServerVector(Vec3 pushed,boolean swimming,boolean fluidAbove){
+        if(!dryEmissionKnown||stockShift||swimming&&!stockSprintRequested||physics.onGround()||physics.supportingBlock()!=null)return null;
+        var wanted=heldServerVector(pushed,true,stockSwimPose);
+        if(wanted==null)return null;
+        if(swimming){
+            // Network.aiStep tiny snap precedes Player.travel's look pull.
+            double look=(double)-tableSin((double)(facing.pitch()*0.017453292F));
+            if(look<=0||fluidAbove)
+                wanted=new Vec3(wanted.x(),wanted.y()+(look-wanted.y())*(look<-.2?.085:.06),wanted.z());
+        }
+        return Math.abs(wanted.y())<1?wanted:null;
+    }
+    private Vec3 heldServerVector(Vec3 v,boolean needsEmission,boolean swimmingPose){
         var s=snapshot();var b=profile.body();
+        var ordinary=swimmingPose?new Body(PlayerPose.SWIMMING,1,.6F,false,false,false,false,0,.08,true):Body.PLAYER;
         if(disconnected!=null||!s.loaded()||s.awaitingTeleport()||
                 (profile.mode()!=Mode.SURVIVAL&&profile.mode()!=Mode.ADVENTURE)||
                 !profile.abilities().equals(Abilities.SURVIVAL)||!profile.posture().equals(Posture.ON_FOOT)||
-                !b.equals(Body.PLAYER)||physics.blockless()||
+                !b.equals(ordinary)||physics.blockless()||
                 !(world instanceof MovementCollisionWorld collision)||collision.nativeStuckPending()||
                 !Double.isFinite(v.x())||!Double.isFinite(v.y())||!Double.isFinite(v.z())||
                 Math.abs(v.x())>=1||Math.abs(v.y())>=1||Math.abs(v.z())>=1)return null;
         boolean tiny=v.x()*v.x()+v.z()*v.z()<9.0e-6;
         var wanted=new Vec3((tiny?0:v.x())+0.0,(Math.abs(v.y())<.003?0:v.y())+0.0,(tiny?0:v.z())+0.0);
-        // Don't read a whole candidate shell after its required emission
-        // source has already been retired.
         return !dryEmissionKnown&&(needsEmission||physics.onGround()||wanted.x()!=0||wanted.z()!=0)?null:wanted;
     }
+
     /** Actual held collider; the source owns an ordinary full-cube floor
      * with exact stock friction and no bounce, step-on or speed effect. The old vertical
      * air owner remains valid when the step clock has retired. */
@@ -278,16 +331,16 @@ public final class AuthoritativeMovement {
         float fly=dryFlyDistance+(float)(Math.sqrt(d.x()*d.x()+d.y()*d.y()+d.z()*d.z())*(double).6F);
         boolean step=groundFloor&&distance>dryNextStep;
         float next=step?(float)((int)distance+1L):dryNextStep;
-        return new DryServerTravel(prior,carried,distance,fly,next,step);
+        return new DryServerTravel(prior,carried,distance,fly,next,step,null);
     }
 
     /** Native non-sprinting player Living.travel_in_water after its
      * verified base current. The existing collider still owns the actual
      * movement. Only a completely free path and plain standing water/air
      * are supplied by the stock source here; no ledge jump or climb. */
-    public DryServerTravel prepareHeldWaterServerTravel(Vec3 pushed,
+    public DryServerTravel prepareHeldWaterServerTravel(Vec3 pushed,boolean swimming,boolean fluidAbove,
             java.util.function.Predicate<Vec3> standingWater){
-        var wanted=heldWaterServerVector(pushed);if(wanted==null)return null;
+        var wanted=heldWaterServerVector(pushed,swimming,fluidAbove);if(wanted==null)return null;
         var s=snapshot();var prior=physics;var p=prior.position();var b=profile.body();
         var snapped=new Physics(p,wanted,false,prior.horizontalCollision(),prior.verticalCollision(),
                 prior.verticalBelow(),null,false);
@@ -298,14 +351,15 @@ public final class AuthoritativeMovement {
                 !move.displacement().equals(wanted)||wanted.y()!=0&&move.verticalCollision())return null;
         var at=move.updatePosition()?AuthoritativeMovement.add(p,move.displacement()):p;
         double y=wanted.y()*(double).8F,gravity=b.gravity();
-        if(gravity!=0)y=wanted.y()<=0&&Math.abs(y-.005)>=.003&&Math.abs(y-gravity/16)<.003?-.003:y-gravity/16;
-        var velocity=new Vec3(wanted.x()*(double).8F,y,wanted.z()*(double).8F);
+        if(!stockSprintRequested&&gravity!=0)y=wanted.y()<=0&&Math.abs(y-.005)>=.003&&Math.abs(y-gravity/16)<.003?-.003:y-gravity/16;
+        double across=stockSprintRequested?(double).9F:(double).8F;
+        var velocity=new Vec3(wanted.x()*across,y,wanted.z()*across);
         var carried=new Physics(at,velocity,false,false,move.verticalCollision(),move.verticalBelow(),null,false);
         float distance=dryMoveDistance+(float)(Math.sqrt(wanted.x()*wanted.x()+wanted.z()*wanted.z())*(double).6F);
         float fly=dryFlyDistance+(float)(Math.sqrt(wanted.x()*wanted.x()+wanted.y()*wanted.y()+wanted.z()*wanted.z())*(double).6F);
         boolean swim=distance>dryNextStep&&standingWater.test(at);
         float next=swim?(float)((int)distance+1L):dryNextStep;
-        return new DryServerTravel(prior,carried,distance,fly,next,swim);
+        return new DryServerTravel(prior,carried,distance,fly,next,swim,swimming);
     }
 
     /** Apply the look carried by a use-item packet without changing position or velocity. */
@@ -345,7 +399,7 @@ public final class AuthoritativeMovement {
             return;
         var current=snapshot();
         if(!fitsOnFoot(current,PlayerPose.SWIMMING))return;
-        var desired=shift?PlayerPose.CROUCHING:PlayerPose.STANDING;
+        var desired=stockSwimPose?PlayerPose.SWIMMING:shift?PlayerPose.CROUCHING:PlayerPose.STANDING;
         var pose=fitsOnFoot(current,desired)?desired:
                 fitsOnFoot(current,PlayerPose.CROUCHING)?PlayerPose.CROUCHING:PlayerPose.SWIMMING;
         if(pose!=body.pose())profile=new Profile(profile.mode(),profile.abilities(),posture,new Body(pose,body.scale(),
@@ -432,6 +486,7 @@ public final class AuthoritativeMovement {
         var body=profile.body();
         world=destination;profile=new Profile(profile.mode(),profile.abilities(),Posture.ON_FOOT,
                 new Body(PlayerPose.STANDING,body.scale(),body.stepHeight(),false,false,false,false,0,body.gravity(),true));
+        stockSprintSeen=stockSprintRequested=stockSwimPose=stockShift=false;stockSprintRevision=stockSprintFlagRevision=0;
         resetClientLoadTimer();
         physics=new Physics(physics.position(),ZERO,false,false,false,false,null,false);
         knownMovement=ZERO;positionThisClientTick=false;movedThisClientTick=false;floating=false;floatingTicks=0;

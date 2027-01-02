@@ -6,15 +6,16 @@ import calcite.world.VanillaWorldRegistries;
 import java.io.IOException;
 import java.util.function.IntConsumer;
 
-/** Native player_fluids -> player base air -> non-sprinting
- * Living.travel_in_water -> body_back/STEP/inside/snap, for a continuously
- * witnessed already held on-foot player. No first-tick or prior swim
- * state guess, fluid-exit collision, or new receiver/flow authority. */
+/** Native player_fluids -> update_swimming -> player base air -> ordinary
+ * Living.travel_in_water -> body_back/STEP/inside/pose/snap, for a continuously
+ * witnessed already held on-foot player. Active sprint requires an actual
+ * previous wet body and accepted existing commands. No first-tick or
+ * prior swim state guess, fluid-exit collision, or new receiver authority. */
 final class StockPlayerWaterTravel {
     private static final VanillaWorldRegistries REG=VanillaWorldRegistries.v26_4_1();
     private static final int WATER=REG.blockTypeId("minecraft:water"),
             STONE=REG.blockStates().decode(new calcite.wire.NbtCodec.StringTag("minecraft:stone"));
-    record Wet(StockPlayerTravel.Turn body){}
+    record Wet(StockPlayerTravel.Turn body,boolean sprint,boolean swimming,long sprintRevision,long sprintFlagRevision){}
     static boolean water(int state){return state>0&&state<REG.blockStates().size()&&REG.blockType(state)==WATER;}
     private static int floor(double x){return (int)Math.floor(x);}
     private static void eventReads(NativeResidentChunkReads.Plan plan,Vec3 p){
@@ -30,7 +31,8 @@ final class StockPlayerWaterTravel {
         var motion=source.motion();var random=source.random();var delegate=source.fluids();
         if(source.level()!=level||!motion.snapshot().equals(snapshot)||!level.stockDryPlayerTravelReady(entity,snapshot)
                 ||random==null||!random.precise()||delegate==null||!delegate.ownedBy(level)
-                ||air< -19||air>300||motion.heldWaterServerVector(snapshot.physics().velocity())==null)return null;
+                ||air< -19||air>300||motion.stockShift()||motion.stockSprintSeen()&&(!priorWet||snapshot.profile().mode()!=AuthoritativeMovement.Mode.SURVIVAL)
+                ||motion.heldWaterServerVector(snapshot.physics().velocity(),false,false)==null)return null;
         var feet=snapshot.position();var column=ChunkPos.containing(feet.x(),feet.z());
         long publication=level.fullResidencyOrder(column);var held=level.editable(column).orElse(null);
         if(held==null||publication==0)return null;
@@ -42,13 +44,27 @@ final class StockPlayerWaterTravel {
         var fluid=FluidCurrents.at(reads,box,false,new FluidCurrents.Eyes(floor(feet.x()),eye,floor(feet.z())));
         if(!reads.valid||!(fluid.waterDepth()>0)||fluid.lavaDepth()>0||fluid.lavaEyes()||!fluid.swimmable()
                 ||fluid.waterEyes()&&air<=-19||fluid.waterEyes()!=fluid.swimmableEyes())return null;
-        // Already non-sprinting for the witnessed body lifetime (no
-        // unsupported sprint command history, no swimming modifier).
+        // The accepted command history has an exact previous wet body:
+        // sprint_particle is suppressed by native prior in_water. Flag
+        // onset uses the entering eye/body, retention uses in_swimmable.
+        boolean sprint=motion.stockSprintRequested();
+        boolean swimming=sprint&&(motion.stockSwimPose()?fluid.swimmable():
+                fluid.swimmableEyes()&&water(reads.state(new BlockPos(floor(feet.x()),floor(feet.y()),floor(feet.z())))));
+        boolean fluidAbove=false;
+        if(swimming){
+            double look=(double)-AuthoritativeMovement.tableSin((double)(snapshot.facing().pitch()*0.017453292F));
+            if(look>0)fluidAbove=water(reads.state(new BlockPos(floor(feet.x()),floor(feet.y()+1.0-.1),floor(feet.z()))));
+        }
+        if(!reads.valid)return null;
         // Native player current is its mean, never the mob normalization.
         var initial=snapshot.physics().velocity();
         var pushed=fluid.waterCurrent().push(.014,true,initial);
-        var wanted=motion.heldWaterServerVector(pushed);if(wanted==null)return null;
-        var shell=LiveItemEntities.dryCarryShell(box.sweep(wanted.x(),wanted.y(),wanted.z()));
+        var wanted=motion.heldWaterServerVector(pushed,swimming,fluidAbove);if(wanted==null)return null;
+        // Pose changes happen at the final temporary feet. When the old
+        // pose is short, prove the ordinary standing box there too; no
+        // guessed low-ceiling/crouch fallback or change to collision gates.
+        var poseBox=motion.stockSwimPose()?PlayerPose.STANDING.box(feet,1F):box;
+        var shell=LiveItemEntities.dryCarryShell(poseBox.sweep(wanted.x(),wanted.y(),wanted.z()));
         if(!ChunkPos.containing(shell.minX(),shell.minZ()).equals(column)
                 ||!ChunkPos.containing(shell.maxX(),shell.maxZ()).equals(column)||!source.border().contains(shell)
                 ||!source.items().stockPlayerAirTravelEmpty(box,wanted))return null;
@@ -60,7 +76,7 @@ final class StockPlayerWaterTravel {
                 int state=world.block(x&15,y,z&15);
                 if(state!=0&&!water(state)&&!(state==STONE&&y+1.0<=bottom))return null;
             }
-        var body=motion.prepareHeldWaterServerTravel(pushed,p->water(world.block(floor(p.x())&15,
+        var body=motion.prepareHeldWaterServerTravel(pushed,swimming,fluidAbove,p->water(world.block(floor(p.x())&15,
                 floor(p.y()-(double)1e-5F),floor(p.z())&15)));
         if(body==null)return null;
         boolean splash=!priorWet,swim=body.stepped();
@@ -99,7 +115,7 @@ final class StockPlayerWaterTravel {
             turn=new StockPlayerTravel.Turn(source,body,entity);
             if(!feet.equals(motion.snapshot().position()))turn.publishView();
             if(sound!=null)source.step().accept(sound);
-            return new Wet(turn);
+            return new Wet(turn,sprint,swimming,motion.stockSprintRevision(),motion.stockSprintFlagRevision());
         }catch(RuntimeException failure){
             if(turn!=null)turn.close();else body.close();
             random.unproved();throw failure;

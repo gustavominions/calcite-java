@@ -41,6 +41,11 @@ final class LivePlayerEnvironment {
     private int frostSpeedTicks;
     private long frostSpeedRevision;
     private boolean freezeShown,frostOwnerSeen;
+    // The accepted command's native transient speed modifier belongs to
+    // an exact wet owner only once the complete source settles.
+    private boolean stockSprint,stockSwim,stockWaterSpeedOwner;
+    private long stockSprintRevision,stockSprintFlagRevision;
+    private static final String SPRINT_SPEED="minecraft:sprinting";
     private final boolean ordinarySpeedBase,ordinaryServerBody;
     private static boolean ordinaryServerBody(CompoundTag saved){
         if(saved==null)return true;
@@ -83,18 +88,25 @@ final class LivePlayerEnvironment {
                 &&StockEquipmentSlots.packetModifiers(inventory.equipment(),SPEED_NAME).isEmpty();
     }
     private static double frostPenalty(int ticks){return (double)(-.05F*(ticks/140F));}
-    boolean hasFrostSpeed(){return frostSpeedTicks>0;}
+    boolean hasFrostSpeed(){return frostSpeedTicks>0||stockWaterSpeedOwner;}
     long frostSpeedRevision(){return frostSpeedRevision;}
     double movementSpeed(Map<calcite.game.PlayerInventory.Equipment,calcite.wire.ScalarItemStacks.Stack> equipment){
         return StockEquipmentSlots.attribute(equipment,SPEED_NAME,
-                frostOwnerSeen?STOCK_WALK_SPEED+frostPenalty(frostSpeedTicks):.1);
+                frostOwnerSeen||stockWaterSpeedOwner?STOCK_WALK_SPEED+frostPenalty(frostSpeedTicks):.1)*
+                (stockSprint?1.0+(double).3F:1.0);
     }
     PlayAttributePackets.Attribute frostAttribute(Map<calcite.game.PlayerInventory.Equipment,calcite.wire.ScalarItemStacks.Stack> equipment){
         var mods=StockEquipmentSlots.packetModifiers(equipment,SPEED_NAME);
-        if(hasFrostSpeed()){
+        if(frostSpeedTicks>0){
             var current=new ArrayList<>(mods);
             current.removeIf(m->m.id().equals(FROST_SPEED));
             current.add(new PlayAttributePackets.Modifier(FROST_SPEED,frostPenalty(frostSpeedTicks),PlayAttributePackets.Operation.ADD_VALUE));
+            mods=current;
+        }
+        if(stockSprint){
+            var current=new ArrayList<>(mods);
+            current.removeIf(m->m.id().equals(SPRINT_SPEED));
+            current.add(new PlayAttributePackets.Modifier(SPRINT_SPEED,(double).3F,PlayAttributePackets.Operation.ADD_MULTIPLIED_TOTAL));
             mods=current;
         }
         return new PlayAttributePackets.Attribute(MOVEMENT_SPEED,STOCK_WALK_SPEED,mods);
@@ -112,12 +124,14 @@ final class LivePlayerEnvironment {
     // The wet base can continue only after an actual completed dry/wet
     // body + inside source. No first-tick or NBT water history is guessed.
     private boolean travelBaseKnown,travelWasWet;
-    private static boolean ordinaryInside(AuthoritativeMovement.Snapshot motion){
+    private static boolean ordinaryInside(AuthoritativeMovement.Snapshot motion){return ordinaryInside(motion,false);}
+    private static boolean ordinaryInside(AuthoritativeMovement.Snapshot motion,boolean ownedSwim){
         var p=motion.profile();var b=p.body();var posture=p.posture();
         return (p.mode()==AuthoritativeMovement.Mode.SURVIVAL||p.mode()==AuthoritativeMovement.Mode.ADVENTURE)&&
                 b.alive()&&!b.noPhysics()&&!b.gliding()&&!b.spinning()&&!p.abilities().flying()&&
                 !posture.riding()&&!posture.sleeping()&&!posture.changingDimension()&&!posture.credits()&&!posture.waitingForRespawn()&&
-                b.scale()==1F&&(b.pose()==calcite.game.PlayerPose.STANDING||b.pose()==calcite.game.PlayerPose.CROUCHING);
+                b.scale()==1F&&(b.pose()==calcite.game.PlayerPose.STANDING||b.pose()==calcite.game.PlayerPose.CROUCHING||
+                        ownedSwim&&b.pose()==calcite.game.PlayerPose.SWIMMING);
     }
     private void recordInsideMove(AuthoritativeMovement.Snapshot motion,calcite.game.Vec3 from,TicketedStockLevel level){
         if(!level.quietPlayerWeather())return;
@@ -147,13 +161,13 @@ final class LivePlayerEnvironment {
     private static boolean plainWater(int state){
         return state>0&&VanillaWorldRegistries.v26_4_1().blockType(state)==STOCK_WATER;
     }
-    private boolean quietInside(AuthoritativeMovement.Snapshot motion,TicketedStockLevel level,StockPlayVitals vitals,StockPlayInventoryOwner inventory,int initialFire)
+    private boolean quietInside(AuthoritativeMovement.Snapshot motion,TicketedStockLevel level,StockPlayVitals vitals,StockPlayInventoryOwner inventory,int initialFire,boolean ownedSwim)
             throws IOException{
         var to=motion.position();quietAccepted=false;
         try{
             int frozen=vitals.status().frozen();
             if(!level.quietPlayerWeather()||insideInvalid||initialFire>1||fire>0||vitals.health()<=0||frozen!=0&&!ordinaryFrozenOwner(vitals,inventory)||
-                    !ordinaryInside(motion)||insideLevel!=null&&insideLevel!=level||
+                    !ordinaryInside(motion,ownedSwim)||insideLevel!=null&&insideLevel!=level||
                     insideTo!=null&&!insideTo.equals(to)||insideTo==null&&insideTickFeet!=null&&!insideTickFeet.equals(to))return false;
             var from=insideFrom==null?to:insideFrom;
             if(Math.abs(to.x())>=29_999_990||Math.abs(to.z())>=29_999_990||Math.abs(to.y())>=20_000_000)return false;
@@ -342,7 +356,7 @@ final class LivePlayerEnvironment {
     private byte flags(AuthoritativeMovement.Snapshot motion) {
         var pose=motion.profile().body().pose();
         return (byte)((fire>0?1:0)|(pose==calcite.game.PlayerPose.CROUCHING?2:0)
-                |(pose==calcite.game.PlayerPose.SWIMMING?16:0)|(motion.profile().body().gliding()?128:0));
+                |(stockSprint?8:0)|(stockSwim||pose==calcite.game.PlayerPose.SWIMMING?16:0)|(motion.profile().body().gliding()?128:0));
     }
     List<PlayEntityMetadata.Field> metadata(int air,int frozen,AuthoritativeMovement.Snapshot motion) {
         var fields=List.of(new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny(flags(motion))),
@@ -356,7 +370,7 @@ final class LivePlayerEnvironment {
                 new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny(flags(motion))),
                 new PlayEntityMetadata.Field(6,new PlayEntityMetadata.IntegerField(20,motion.profile().body().pose().wireId())))));
     }
-    void reset() { fire=-20;forgetMovement();travelReadUnproved=false;sentAir=300;sentBurning=false;sentFrozen=0;frostSpeedTicks=0;frostOwnerSeen=false;inWater=false;inLava=false;climbing=false; }
+    void reset() { fire=-20;forgetMovement();travelReadUnproved=false;sentAir=300;sentBurning=false;sentFrozen=0;frostSpeedTicks=0;frostOwnerSeen=false;stockSprint=stockSwim=stockWaterSpeedOwner=false;stockSprintRevision=stockSprintFlagRevision=0;inWater=false;inLava=false;climbing=false; }
     double fallDistance(){return fall;}
     void resetFall(){fall=0;fallStart=null;}
     void clampGlidingFall(double vy){if(vy>-.5&&fall>1)fall=1;}
@@ -444,7 +458,12 @@ final class LivePlayerEnvironment {
             // Native can run an in-level own tick while the client is
             // still loading. This unrepresented source must not provide
             // a precise earlier water/splash random history.
-            if(travel!=null&&travel.random()!=null)travel.random().unproved();
+            if(travel!=null){
+                travel.motion().retireStockWaterPose();
+                if(travel.random()!=null)travel.random().unproved();
+            }
+            if(stockSprint)frostSpeedRevision++;
+            stockSprint=stockSwim=stockWaterSpeedOwner=false;
             forgetMovement();return List.of();
         }
         boolean waterObserver=enteredWater!=null&&enteredWater.watches();
@@ -500,6 +519,9 @@ final class LivePlayerEnvironment {
             }
         }
         long priorFrostSpeed=frostSpeedRevision;
+        boolean priorSprint=stockSprint,priorSwim=stockSwim;
+        long priorSprintFlags=stockSprintFlagRevision;
+        var priorPose=motion.profile().body().pose();
         boolean touchedInside;
         // Exact local dry or already witnessed free-water body. Positive
         // material STEP, SPLASH and SWIM require the physical empty
@@ -528,17 +550,34 @@ final class LivePlayerEnvironment {
             if(carried!=null){
                 insideFrom=motion.position();motion=carried.snapshot();insideTo=motion.position();insideLevel=level;
             }
-            touchedInside=quietInside(motion,level,vitals,inventory,initialFire);
+            touchedInside=quietInside(motion,level,vitals,inventory,initialFire,wet!=null);
             // Unrepresented prior inside callbacks may have left a
             // persistent native stuck/body effect. Don't restart a dry
             // travel witness from a later air cell with unknown history.
             if(!quietAccepted)travelReadUnproved=true;
             travelBaseKnown=carried!=null&&quietAccepted;
             travelWasWet=travelBaseKnown&&wet!=null;
+            if(travelWasWet){
+                // Native update_pose uses the temporary feet. The held
+                // water source checked both height envelopes there; the
+                // receipt installs the new dimensions before absSnapTo.
+                carried.finishWaterPose();
+                stockSwim=wet.swimming();stockSprint=wet.sprint();stockWaterSpeedOwner=wet.sprintRevision()>0;stockSprintFlagRevision=wet.sprintFlagRevision();
+                if(stockSprintRevision!=wet.sprintRevision()){
+                    stockSprintRevision=wet.sprintRevision();frostSpeedRevision++;
+                }
+            }
         }finally{
             if(carried!=null){
                 carried.close();motion=carried.snapshot();insideTickFeet=motion.position();
             }
+        }
+        if(!travelWasWet&&(stockSprint||stockSwim||stockWaterSpeedOwner)){
+            // Outside the proved owner the previous legacy ordinary
+            // environment owns the pose. Do not assert an exact swim.
+            if(travel!=null){travel.motion().retireStockWaterPose();motion=travel.motion().snapshot();}
+            if(stockSprint)frostSpeedRevision++;
+            stockSprint=stockSwim=stockWaterSpeedOwner=false;
         }
         var feet=motion.position();
         var status=vitals.status();
@@ -592,10 +631,13 @@ final class LivePlayerEnvironment {
         // penalty even when another existing owner already cleared freezing.
         if(status.frozen()==0&&frostSpeedTicks!=0){frostSpeedTicks=0;frostSpeedRevision++;}
         boolean frozenDirty=freezeShown&&sentFrozen!=status.frozen();
-        if(status.air()!=sentAir||burning!=sentBurning||frozenDirty) {
+        boolean motionFlagsDirty=priorSprintFlags!=stockSprintFlagRevision||priorSprint!=stockSprint||priorSwim!=stockSwim;
+        boolean poseDirty=priorPose!=motion.profile().body().pose()||priorSwim&&!stockSwim;
+        if(status.air()!=sentAir||burning!=sentBurning||frozenDirty||motionFlagsDirty||poseDirty) {
             var fields=new ArrayList<PlayEntityMetadata.Field>();
-            if(burning!=sentBurning)fields.add(new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny(flags(motion))));
+            if(burning!=sentBurning||motionFlagsDirty)fields.add(new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny(flags(motion))));
             if(status.air()!=sentAir)fields.add(new PlayEntityMetadata.Field(1,new PlayEntityMetadata.IntegerField(1,status.air())));
+            if(poseDirty)fields.add(new PlayEntityMetadata.Field(6,new PlayEntityMetadata.IntegerField(20,motion.profile().body().pose().wireId())));
             if(frozenDirty)fields.add(new PlayEntityMetadata.Field(7,new PlayEntityMetadata.IntegerField(1,status.frozen())));
             packets.add(PlayEntityMetadata.write(new PlayEntityMetadata.Update(entity,fields)));
             sentAir=status.air();sentBurning=burning;if(frozenDirty)sentFrozen=status.frozen();

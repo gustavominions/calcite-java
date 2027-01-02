@@ -61,7 +61,7 @@ public final class PlayMotionBinding {
         this.flightInput=flightInput;
     }
 
-    public void observeStockSprintCommand(){controller.observeStockSprintCommand();}
+    public void observeStockSprintCommand(boolean active){controller.observeStockSprintCommand(active);}
     public boolean ownsOnFootInput(){return onFootInput;}
     public Optional<OnFootInput> onFootInput(){return onFootInput?Optional.of(new OnFootInput(inputFlags,shift)):Optional.empty();}
     public Reply receiveOnFootInput(byte[] body)throws ProtocolException{
@@ -70,7 +70,7 @@ public final class PlayMotionBinding {
         if(!(decoded instanceof PlayHeldInputPackets.Input input))throw new ProtocolException("not ordinary on-foot input");
         inputFlags=input.flags();
         var snapshot=controller.snapshot();
-        if(snapshot.loaded())shift=(inputFlags&PlayerHeldInput.SHIFT)!=0;
+        if(snapshot.loaded()){shift=(inputFlags&PlayerHeldInput.SHIFT)!=0;controller.observeStockShift(shift);}
         return new Reply(null,snapshot); // Dimensions change on the player's tick, not through the wire flag.
     }
 

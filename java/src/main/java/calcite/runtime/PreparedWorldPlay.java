@@ -1602,6 +1602,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                             hooks.stockPlayerStep(),stockPlayerRandom,hooks.stockPlayerCurrents());
                 }}catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
                 if(travel==null){
+                    entry.motion().retireStockWaterPose();
                     if(entry.motion().snapshot().loaded())entry.motion().retireDryServerEmission();
                     if(stockPlayerRandom!=null&&play.preparedEntityInLevel())stockPlayerRandom.unproved();
                 }
@@ -3380,6 +3381,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         }
         private PreparedWorldPlay ownerWorld(){return PreparedWorldPlay.this;}
         public LivePlayerCombat.Attributes attackAttributes(){
+            if(entry.motion().stockSprintSeen())entry.motion().retireDryServerEmission();
             var m=motion();var v=m.physics().velocity();
             var equipment=stockInventory.equipment();
             var conditions=new calcite.game.PlayerAttack.Conditions(true,m.physics().onGround(),vitals.fallDistance(),

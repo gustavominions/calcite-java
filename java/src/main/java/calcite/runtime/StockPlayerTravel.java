@@ -148,6 +148,7 @@ final class StockPlayerTravel {
         void publishView(){
             var state=snapshot();source.level.moved(entity,state);source.localView.accept(state);
         }
+        void finishWaterPose(){body.finishWaterPose();}
         @Override public void close(){
             if(closed)throw new IllegalStateException("player travel already returned");
             closed=true;var was=snapshot().position();body.close();
