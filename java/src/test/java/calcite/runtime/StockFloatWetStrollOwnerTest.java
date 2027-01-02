@@ -9,7 +9,7 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** Source Entities.tick_next on real saved bodies and source-water terrain.
- * Only the already admitted Float owner's both-failed Stroll search. */
+ * The already admitted Float owner, rejected and positive Stroll searches. */
 public final class StockFloatWetStrollOwnerTest {
     private static final ChunkPos C=new ChunkPos(0,0);
     private static final UUID ID=new UUID(3171,80);
@@ -97,15 +97,7 @@ public final class StockFloatWetStrollOwnerTest {
                 }
                 eq(state(owner)!=null,true,why+" selected existing Float owner");
                 level.clearResidentReadSlots();sounds.clear();owner.tick(List.of(C),t,2);
-                if(cut.dry){
-                    eq(Integer.parseInt(p[30])>0,true,why+" source real dry destination");
-                    eq(b(p,32),true,why+" source actual Stroll running");
-                    eq(Integer.parseInt(p[33])>0,true,why+" source actual path made");
-                    eq(state(owner),null,why+" positive destination remains unsupported");
-                    eq(owner.loadedColumns(),held,why+" no new admission");
-                    eq(level.pendingResidentReadRows().stream().allMatch(r->r.key()==C.pack()),true,why+" no speculative destination loads");
-                    owner.flush(t,()->{});eq(disk.read(C).entities().size(),1,why+" physical owner retained");break;
-                }
+
                 var v=owner.mobViews().getFirst();var s=state(owner);
                 if(s==null)throw new AssertionError(why+" exact native owner was retired");
                 eq(v.entity(),Integer.parseInt(p[9]),why+" actual id");eq(v.uuid(),ID,why+" uuid");
@@ -117,8 +109,14 @@ public final class StockFloatWetStrollOwnerTest {
                 eq(s.ambientTime(),Integer.parseInt(p[24]),why+" ambient time");
                 eq(s.look()!=null,b(p,25),why+" LookAround running");
                 if(s.look()!=null){eq(s.look().time(),Integer.parseInt(p[26]),why+" look time");eq(bits(s.look().relX()),n(p,27),why+" look x");eq(bits(s.look().relZ()),n(p,28),why+" look z");}
-                if(Integer.parseInt(p[30])>=0){eq(Integer.parseInt(p[30]),0,why+" native all ten Land failed");eq(Integer.parseInt(p[31]),0,why+" native all ten Default failed");requests++;}
-                eq(b(p,32),false,why+" no native Stroll start");eq(Integer.parseInt(p[33]),0,why+" no native path");
+                if(cut.dry){
+                    eq(Integer.parseInt(p[30])>0,true,why+" source real dry destination");
+                    eq(s.navigation()!=null&&s.navigation().strolling(),b(p,32),why+" native positive Stroll");
+                    eq(s.navigation().follow().view().made(),Long.parseLong(p[33]),why+" native actual path made");
+                }else{
+                    if(Integer.parseInt(p[30])>=0){eq(Integer.parseInt(p[30]),0,why+" native all ten Land failed");eq(Integer.parseInt(p[31]),0,why+" native all ten Default failed");requests++;}
+                    eq(b(p,32),false,why+" no native Stroll start");eq(Integer.parseInt(p[33]),0,why+" no native path");
+                }
                 eq(v.air(),Integer.parseInt(p[35]),why+" dry eyes");eq(bits(v.health()),n(p,36),why+" no damage");
                 eq(bits((Float)field(field(mob(owner),"look"),"body")),n(p,37),why+" body rotation");
                 reads(level,p,why);eq(owner.loadedColumns(),held,why+" no new holder or admission");
@@ -177,7 +175,7 @@ public final class StockFloatWetStrollOwnerTest {
             }
             unheld(tmp.resolve("unheld"),wet);
             if(total[1]<6||total[2]<3||total[3]==0)throw new AssertionError("missing source controls "+Arrays.toString(total));
-            System.out.println(checks+" actual native/physical routes, "+total[0]+" exact turns, "+total[1]+" actual both-failed Stroll requests (20 choices each), "+total[2]+" cold reloads, "+total[3]+" Float-running turns, three positive destination refusals, one absent-holder refusal");
+            System.out.println(checks+" actual native/physical routes, "+total[0]+" exact turns, "+total[1]+" actual both-failed Stroll requests (20 choices each), "+total[2]+" cold reloads, "+total[3]+" Float-running turns, three positive held destinations, one absent-holder refusal");
         }finally{try(var files=Files.walk(tmp)){for(var f:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
     }
 }

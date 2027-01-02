@@ -36,15 +36,43 @@ final class StockGroundPath {
     static MobPathSearch.Path find(Vec3 feet,BlockPos goal,float width,float height,int minY,
                                    MovementShapeCatalog shapes,VanillaPathTerrain.Level held,int range,int reach,boolean floats,int maxFall,
                                    MobPathSearch.FarmScratch scratch){
+        return find(feet,goal,width,height,minY,shapes,held,range,reach,floats,maxFall,scratch,null);
+    }
+    static MobPathSearch.Path findFloating(Vec3 feet,BlockPos goal,float width,float height,int minY,
+            MovementShapeCatalog shapes,VanillaPathTerrain.Level held,java.util.function.IntPredicate water,
+            MobPathSearch.FarmScratch scratch){
+        return find(feet,goal,width,height,minY,shapes,held,16,1,true,3,scratch,water);
+    }
+    static VanillaPathTerrain rawTerrain(VanillaPathTerrain.Level held,int minY,MovementShapeCatalog shapes){
+        return new VanillaPathTerrain(held,minY,STATES,shapes);
+    }
+    private static MobPathSearch.Path find(Vec3 feet,BlockPos goal,float width,float height,int minY,
+            MovementShapeCatalog shapes,VanillaPathTerrain.Level held,int range,int reach,boolean floats,int maxFall,
+            MobPathSearch.FarmScratch scratch,java.util.function.IntPredicate water){
         double half=width/2.0;
         var bounds=new Aabb(feet.x()-half,feet.y(),feet.z()-half,feet.x()+half,feet.y()+height,feet.z()+half);
         var terrain=new VanillaPathTerrain(held,minY,STATES,shapes)
                 .forMob(new VanillaPathTerrain.Mob(feet,width,height,false,true,false,Map.of()));
         var mob=new WalkNodeEvaluator.Seeker(feet,bounds,width,height,.6F,maxFall,minY,false,floats,false);
-        var walk=new WalkNodeEvaluator(terrain,mob,Map.of());
+        // Native getFloorLevel is half up a floatable cell, not its
+        // empty collider top. MoveControl.getGroundY remains separate.
+        var floors=water==null?terrain:new WalkNodeEvaluator.Terrain(){
+            public WalkNodeEvaluator.Type at(BlockPos p){return terrain.at(p);}
+            public double floor(BlockPos p){return water.test(held.state(p))?p.y()+.5:terrain.floor(p);}
+            public boolean collides(Aabb box){return terrain.collides(box);}
+        };
+        var walk=new WalkNodeEvaluator(floors,mob,Map.of());
         // WalkNodeEvaluator.getStart: grounded at floor(y + .5), then
         // first viable corner of the actual body when its center rejects.
         int y=floor(feet.y()+.5);
+        if(water!=null){
+            // WalkNodeEvaluator.getStart: the last water cell, not the
+            // first air of Navigation.getTempMobPos. Held reader bounds
+            // the actual scan, and may refuse unknown source geometry.
+            int x=floor(feet.x()),z=floor(feet.z());y=floor(feet.y());
+            while(water.test(held.state(new BlockPos(x,y,z))))y++;
+            y--;
+        }
         var from=new BlockPos(floor(feet.x()),y,floor(feet.z()));
         var start=walk.candidate(from);
         if(!startable(start)){

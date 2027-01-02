@@ -353,18 +353,21 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         var water=nativeStockWaterTravel(feet,width,height,eyes,velocity,noGravity,false,false,movedDistance,isolated,goals,selected);
         return water==null?null:new LiveItemEntities.NativeFloatTravel(water,selected[0]);
     }
-    // One actual airborne ordinary farm FluidInteraction/Float selector
-    // continuation, with the same already owned body stream across base
-    // wet/dry transitions. Never publish a partial candidate's RNG, sounds,
+    // One actual airborne ordinary farm FluidInteraction/Float/Stroll
+    // continuation, with the same already owned body stream and retained
+    // canFloat Navigation across base wet/dry transitions. Never publish a partial candidate's RNG, sounds,
     // chunk reads or event if its geometry/selector continuation refuses.
     @Override public LiveItemEntities.NativeFarmFluidTravel nativeFarmFluidTravel(java.util.UUID source,Vec3 feet,float width,float height,float eyes,
             Vec3 velocity,boolean noGravity,boolean first,boolean wasWet,boolean silent,int air,double fall,float distance,float nextStep,
             StockFloatGoal.State before,int entity,int tick,int noAction,ResidentIdleAmbient.Kind voice,
+            float yaw,double speed,long time,String species,java.util.function.ToDoubleFunction<BlockPos> light,
             java.util.function.Predicate<Vec3> isolated){
         if(!headlessFrameAudienceFree()||nativeRainActive.getAsBoolean()||groundPost==null||voice==null
                 ||!shapes.pinnedStock()||!(residentFluids instanceof LiveFluidCurrents delegate)||eyes<.4F
                 ||!LiveItemEntities.boundedDryCarry(velocity)||!Double.isFinite(fall)||fall<0
                 ||air<0||air>300||!Float.isFinite(distance)||distance<0||!Float.isFinite(nextStep)||nextStep<1)return null;
+        var priorNav=before.navigation();
+        if(priorNav!=null&&(priorNav.follow().waiting()||priorNav.fence()!=null&&!nativeGroundFollowCurrent(priorNav.fence())))return null;
         double half=width/2F;
         var body=new Aabb(feet.x()-half,feet.y(),feet.z()-half,feet.x()+half,feet.y()+height,feet.z()+half);
         var plan=residentReadPlan();var reads=new OrdinaryStockFluidReads(delegate,plan,true);
@@ -386,39 +389,92 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             for(int i=0;i<count*5;i++)rng.nextDouble();
             if(!silent)splashSound=new ResidentIdleAmbient.Sound(new ResidentIdleAmbient.Kind(
                     "minecraft:entity.generic.splash",calcite.wire.PlaySoundPackets.Source.NEUTRAL,volume,0),feet,pitch);
-            next=new StockFloatGoal.State(rng.snapshot(),before.running(),before.ambientTime(),before.look());
+            next=before.withRandom(rng.snapshot());
             // Native body splash post precedes the ambient/goal source.
             eventNowReads(plan,feet);
         }
         // Native in_wall, breathe, and the ordinary first held body reads.
         plan.load(new BlockPos(floor(feet.x()),floor(feet.y()+(double)eyes),floor(feet.z())));
-        var goal=StockFloatGoal.step(next,entity,tick,noAction,seen.waterDepth(),voice,feet,silent,
-                (attempts,land)->wetStrollRejected(attempts,land,plan,true),true);
+        var goal=StockFloatGoal.navigate(next,entity,tick,noAction,seen.waterDepth(),voice,feet,silent,new StockFloatGoal.Paths(){
+            public StockDryStroll.Selection pick(java.util.function.Supplier<BlockPos> attempts,boolean land){
+                return farmFluidStroll(attempts,land,plan,species,light);
+            }
+            public StockFloatGoal.Start start(BlockPos target,StockGroundFollow follow){
+                return farmFluidStart(feet,width,height,wet,target,follow,plan);
+            }
+        });
         if(goal==null)return null;
         var pushed=wet?seen.waterCurrent().push(.014,false,velocity):velocity;
-        var wanted=new Vec3(cutLivingTiny(pushed.x())+0.0,cutLivingTiny(pushed.y())+0.0,cutLivingTiny(pushed.z())+0.0);
-        // A retained Float can tick once more on a partial dry pass, but
-        // Living.jump only adds liquid impulse when the actual base is wet.
-        if(goal.jump()&&wet)wanted=new Vec3(wanted.x()+0.0,wanted.y()+(double).04F,wanted.z()+0.0);
+        var navState=goal.next().navigation();
+        StockGroundMotion.Move control;
+        if(navState!=null){
+            var nav=navState.follow();
+            var temp=nav.done()?feet:farmFluidTemp(feet,wet,plan);if(temp==null)return null;
+            var waypoint=nav.tickAt(feet,width,wet,time,temp);
+            if(waypoint!=null){
+                var below=readBlock(waypoint,1F);
+                int st=level.block(below).orElse(-1);
+                if(!farmPathCell(st))return null;
+                plan.load(below);
+                // Native ground_y returns own y for air below, otherwise
+                // the collision top (0 for water) of the block below.
+                double y=climbExitAir(st)?waypoint.y():below.y()+(farmFluidWater(st)?0:1);
+                nav.groundedWanted(y);
+            }
+            nav.controls(feet,speed);
+            var current=readBlock(feet,0);int cell=level.block(current).orElse(-1);
+            if(!climbExitAir(cell)&&!farmFluidWater(cell))return null;
+            if(nav.wanted()!=null)plan.load(current);
+            control=StockGroundMotion.control(feet,pushed,yaw,false,nav.wanted(),nav.moveSpeed(),navState.jump(),false,wet,goal.jump());
+            goal=new StockFloatGoal.Turn(goal.next().withNavigation(new StockFloatGoal.Navigation(nav,navState.fence(),
+                    navState.strolling(),navState.target(),control.jump())),goal.jump(),goal.ambient());
+        }else{
+            control=StockGroundMotion.control(feet,pushed,yaw,false,null,0,StockGroundMotion.Jump.REST,false,wet,goal.jump());
+        }
+        var wanted=control.wanted();
         if(!LiveItemEntities.boundedDryCarry(wanted)||!isolated.test(wanted))return null;
         var end=new Vec3(feet.x()+wanted.x(),feet.y()+wanted.y(),feet.z()+wanted.z());
         var shell=LiveItemEntities.dryCarryShell(body.sweep(wanted.x(),wanted.y(),wanted.z()));
         if((floor(shell.minX())>>4)!=(floor(shell.maxX())>>4)||(floor(shell.minZ())>>4)!=(floor(shell.maxZ())>>4)
                 ||shell.minY()<minY||shell.maxY()>=maxY)return null;
-        double bottom=Math.min(feet.y(),end.y());
+        // In the actual water navigation cut the bank can be in the
+        // held collider shell beside an unimpeded body. Prove every
+        // cell's static ordinary shape, then require the real body's
+        // collision-free entry and full requested displacement. A
+        // bank in the conservative shell is not itself a collision.
+        var entry=body.deflate(ShapeCollision.EPSILON);
         int x0=floor(shell.minX()),x1=floor(shell.maxX()),z0=floor(shell.minZ()),z1=floor(shell.maxZ());
         try(var terrain=new HeldCollisionReads(level)){
             for(int y=floor(shell.minY());y<=floor(shell.maxY());y++){
                 int uniform=terrain.uniformPlane(x0,z0,x1,z1,y);
                 if(uniform>=0){
-                    if(!farmFluidCell(uniform,y,bottom))return null;
+                    if(!farmPathCell(uniform)||navState==null&&inertEscapeCube(uniform)&&y+1d>Math.min(feet.y(),end.y())||inertEscapeCube(uniform)&&entry.intersects(new Aabb(x0,y,z0,x1+1d,y+1d,z1+1d)))return null;
                 }else for(int z=z0;z<=z1;z++)for(int x=x0;x<=x1;x++){
-                    if(!farmFluidCell(terrain.state(new BlockPos(x,y,z)).orElse(-1),y,bottom))return null;
+                    int state=terrain.state(new BlockPos(x,y,z)).orElse(-1);
+                    if(!farmPathCell(state)||navState==null&&inertEscapeCube(state)&&y+1d>Math.min(feet.y(),end.y())||inertEscapeCube(state)&&entry.intersects(new Aabb(x,y,z,x+1d,y+1d,z+1d)))return null;
                 }
             }
         }
         var move=moveBody(feet,wanted,width,height);
-        if(move.onGround()||!move.position().equals(end)||!move.velocity().equals(wanted))return null;
+        Vec3 resolved=wanted,emitted=wanted;
+        if(move.onGround())return null;
+        if(!move.position().equals(end)||!move.velocity().equals(wanted)){
+            // Actual airborne wet bank contact: the native ordinary
+            // .6 step solver cannot step from this airborne entry
+            // unless it landed. Retain exact clipped displacement and
+            // signed-zero restitution, not endpoint subtraction.
+            if(navState==null||!wet||!move.horizontalCollision())return null;
+            calcite.game.BodyKinematics.Move hit;
+            try(var terrain=new HeldCollisionReads(level)){
+                hit=calcite.game.BodyKinematics.resolve(area->blocks(area,true,terrain),List.of(),body,feet,wanted,
+                        .6F,false,true,false,false,false,false,null);
+            }
+            if(hit.onGround()||hit.verticalCollision()||!hit.hitX()&&!hit.hitZ())return null;
+            resolved=hit.displacement();
+            end=hit.updatePosition()?new Vec3(feet.x()+resolved.x(),feet.y()+resolved.y(),feet.z()+resolved.z()):feet;
+            emitted=new Vec3(hit.hitX()?-wanted.x()*0.0:wanted.x(),wanted.y(),hit.hitZ()?-wanted.z()*0.0:wanted.z());
+            move=new LiveItemEntities.Move(end,emitted,false,null,true,true);
+        }
         var actual=new Vec3(end.x()-feet.x(),end.y()-feet.y(),end.z()-feet.z());
         // Actual native old support/effect and standing are all in the
         // proved held shell. No clipped contacts/unknown block effects.
@@ -427,19 +483,19 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         plan.load(effect);plan.load(standing);
         int stand=level.block(standing).orElse(-1);
         if(stand<0)return null;
-        distance+=(float)(Math.sqrt(wanted.x()*wanted.x()+wanted.z()*wanted.z())*(double).6F);
+        distance+=(float)(Math.sqrt(resolved.x()*resolved.x()+resolved.z()*resolved.z())*(double).6F);
         boolean swim=wet&&distance>nextStep&&!climbExitAir(stand);
         var swimSound=(ResidentIdleAmbient.Sound)null;
         if(swim){
             if(!noSlimeReceivers(end))return null;
             var rng=calcite.world.WorldgenRandom.Legacy.fromState(goal.next().random());
-            float fast=(float)Math.sqrt(wanted.x()*wanted.x()*(double).2F+wanted.y()*wanted.y()+
-                    wanted.z()*wanted.z()*(double).2F)*.35F;
+            float fast=(float)Math.sqrt(emitted.x()*emitted.x()*(double).2F+emitted.y()*emitted.y()+
+                    emitted.z()*emitted.z()*(double).2F)*.35F;
             float pitch=1F+(rng.nextFloat()-rng.nextFloat())*.4F;
             if(!silent)swimSound=new ResidentIdleAmbient.Sound(new ResidentIdleAmbient.Kind("minecraft:entity.generic.swim",
                     calcite.wire.PlaySoundPackets.Source.NEUTRAL,Math.min(1F,fast),0),end,pitch);
             var state=goal.next();
-            goal=new StockFloatGoal.Turn(new StockFloatGoal.State(rng.snapshot(),state.running(),state.ambientTime(),state.look()),goal.jump(),goal.ambient());
+            goal=new StockFloatGoal.Turn(state.withRandom(rng.snapshot()),goal.jump(),goal.ambient());
             nextStep=(float)((int)distance+1L);
             eventNowReads(plan,end);
         }
@@ -451,20 +507,153 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         plan.load(effect);
         Vec3 carried;
         if(wet){
-            double y=wanted.y()*(double).8F,gravity=noGravity?0:.08;
+            double y=emitted.y()*(double).8F,gravity=noGravity?0:.08;
             if(gravity!=0)y=wanted.y()<=0&&Math.abs(y-.005)>=.003&&Math.abs(y-gravity/16)<.003?-.003:y-gravity/16;
-            carried=new Vec3(wanted.x()*(double).8F,y,wanted.z()*(double).8F);
+            carried=new Vec3(emitted.x()*(double).8F,y,emitted.z()*(double).8F);
+            if(move.horizontalCollision()&&control.askedJump()){
+                double up=carried.y()+(double).6F-end.y()+feet.y();
+                var step=new Vec3(carried.x(),up,carried.z());
+                if(!isolated.test(new Vec3(end.x()-feet.x()+step.x(),end.y()-feet.y()+step.y(),end.z()-feet.z()+step.z())))return null;
+                var endpoint=new Aabb(end.x()-half,end.y(),end.z()-half,end.x()+half,end.y()+height,end.z()+half);
+                Boolean clear=farmFluidJumpRoom(endpoint.move(step.x(),step.y(),step.z()),plan);
+                if(clear==null)return null;
+                if(clear)carried=new Vec3(carried.x(),(double).3F,carried.z());
+            }
         }else carried=StockGroundMotion.velocity(wanted,false,noGravity);
         if(!level.acceptResidentReads(plan))return null;
         if(splash)bodyReceipts.addLast(new GroundLanding(source,feet,-1,height,"minecraft:splash"));
         if(swim)bodyReceipts.addLast(new GroundLanding(source,end,-1,height,"minecraft:swim"));
-        return new LiveItemEntities.NativeFarmFluidTravel(move,carried,contact.fall().pendingDistance(),wet,nextAir,distance,nextStep,
+        return new LiveItemEntities.NativeFarmFluidTravel(move,carried,contact.fall().pendingDistance(),wet,nextAir,distance,nextStep,control.yaw(),
                 goal,splashSound,swimSound);
     }
-    private boolean farmFluidWater(int state){return state>0&&state<shapes.stateCount()&&registry.blockType(state)==WATER_TYPE;}
-    private boolean farmFluidCell(int state,int y,double bottom){
-        return climbExitAir(state)||farmFluidWater(state)||inertEscapeCube(state)&&y+1.0<=bottom;
+    /** Native jump_out_of_fluid: no collider and no liquid in the
+     * actual moved box, including fluid cells on exact integer edges.
+     * No receiver/terrain query outside the current held column. */
+    private Boolean farmFluidJumpRoom(Aabb box,NativeResidentChunkReads.Plan plan){
+        if((floor(box.minX()-1)>>4)!=(floor(box.maxX()+1)>>4)||(floor(box.minZ()-1)>>4)!=(floor(box.maxZ()+1)>>4)
+                ||box.minY()<minY||box.maxY()>=maxY)return null;
+        try(var terrain=new HeldCollisionReads(level)){
+            for(int y=floor(box.minY())-1;y<=floor(box.maxY())+1;y++)
+                for(int z=floor(box.minZ())-1;z<=floor(box.maxZ())+1;z++)
+                    for(int x=floor(box.minX())-1;x<=floor(box.maxX())+1;x++){
+                        var at=new BlockPos(x,y,z);int state=terrain.state(at).orElse(-1);
+                        if(!farmPathCell(state))return null;
+                        if(inertEscapeCube(state)&&ShapeCollision.meets(box,new Aabb(x,y,z,x+1d,y+1d,z+1d))){
+                            plan.load(at);return false;
+                        }
+                    }
+            for(int x=floor(box.minX());x<=floor(box.maxX());x++)
+                for(int y=floor(box.minY());y<=floor(box.maxY());y++)
+                    for(int z=floor(box.minZ());z<=floor(box.maxZ());z++){
+                        var at=new BlockPos(x,y,z);int state=terrain.state(at).orElse(-1);plan.load(at);
+                        if(!farmPathCell(state))return null;if(farmFluidWater(state))return false;
+                    }
+        }
+        return true;
     }
+    // Full stock air/water/neutral stone/dirt/grass path source.
+    // Flowing water remains one of the vanilla floatable liquid states;
+    // no unknown waterlogged collider or dynamic path type is guessed.
+    private boolean farmPathCell(int state){
+        return climbExitAir(state)||farmFluidWater(state)||inertEscapeCube(state);
+    }
+    private StockDryStroll.Selection farmFluidStroll(java.util.function.Supplier<BlockPos> next,boolean land,
+            NativeResidentChunkReads.Plan plan,String species,java.util.function.ToDoubleFunction<BlockPos> light){
+        var choices=new ArrayList<BlockPos>();
+        try(var reads=new HeldCollisionReads(level)){
+            var terrain=StockGroundPath.rawTerrain(at->{
+                int st=reads.state(at).orElse(-1);if(!farmPathCell(st))throw StockGroundPath.Unproved.INSTANCE;return st;
+            },minY,shapes);
+            for(int i=0;i<10;i++){
+                var p=next.get();if(p.y()<=minY||p.y()>=maxY-1)return null;
+                var below=p.offset(0,-1,0);int support=reads.state(below).orElse(-1);
+                if(!farmPathCell(support))return null;
+                plan.load(below);
+                if(!StockOreStep.solidRender(support))continue;
+                int cell=reads.state(p).orElse(-1);
+                if(!farmPathCell(cell))return null;
+                if(land){
+                    plan.load(p);
+                    while(inertEscapeCube(cell)){
+                        p=p.offset(0,1,0);if(p.y()>=maxY-1)return null;
+                        cell=reads.state(p).orElse(-1);if(!farmPathCell(cell))return null;plan.load(p);
+                    }
+                    if(farmFluidWater(cell))continue;
+                }else if(!climbExitAir(cell))continue; // actual nonzero malus
+                if(!climbExitAir(cell))return null;
+                // A cache hit may suppress the raw neighbor probes.
+                // At a seam the source order is only proved when all
+                // possible current FULL probes are already held hits.
+                if((p.x()&15)==0||(p.x()&15)==15||(p.z()&15)==0||(p.z()&15)==15){
+                    int x0=(p.x()-1)>>4,x1=(p.x()+1)>>4,z0=(p.z()-1)>>4,z1=(p.z()+1)>>4;
+                    long[] keys=new long[(x1-x0+1)*(z1-z0+1)];int k=0;
+                    for(int x=x0;x<=x1;x++)for(int z=z0;z<=z1;z++)keys[k++]=new ChunkPos(x,z).pack();
+                    if(!level.allNativeResidentFullAfter(plan,keys))return null;
+                }
+                if(terrain.at(p).defaultMalus()==0)choices.add(p);
+            }
+            BlockPos target=null;float best=Float.NEGATIVE_INFINITY;
+            for(var p:choices){
+                var below=p.offset(0,-1,0);plan.load(below);
+                int support=reads.state(below).orElse(-1);if(!inertEscapeCube(support))return null;
+                boolean grass=!"minecraft:mooshroom".equals(species)&&support==STROLL_GRASS;
+                float score=grass?10F:(float)light.applyAsDouble(p)-.5F;
+                if(!Float.isFinite(score)||!grass&&(score<-.5F||score>.5F))return null;
+                if(score>best){best=score;target=p;}
+            }
+            return new StockDryStroll.Selection(true,target);
+        }catch(StockGroundPath.Unproved refused){return null;}
+    }
+    private Vec3 farmFluidTemp(Vec3 feet,boolean wet,NativeResidentChunkReads.Plan plan){
+        if(!wet)return new Vec3(feet.x(),floor(feet.y()+.5),feet.z());
+        int x=floor(feet.x()),y=floor(feet.y()),z=floor(feet.z()),bottom=y;
+        try(var reads=new HeldCollisionReads(level)){
+            for(int steps=0;;steps++){
+                if(y<minY||y>=maxY)return null;
+                var at=new BlockPos(x,y,z);int state=reads.state(at).orElse(-1);
+                if(!farmPathCell(state))return null;
+                plan.load(at);
+                if(!farmFluidWater(state))return new Vec3(feet.x(),y,feet.z());
+                y++;if(steps==16)return new Vec3(feet.x(),bottom,feet.z());
+            }
+        }
+    }
+    private StockFloatGoal.Start farmFluidStart(Vec3 feet,float width,float height,boolean wet,BlockPos target,
+            StockGroundFollow follow,NativeResidentChunkReads.Plan plan){
+        var chunk=new ChunkPos(target.x()>>4,target.z()>>4);
+        if(!level.nativeResidentNowAfter(plan,chunk.pack()))return null;
+        plan.now(chunk.x(),chunk.z());
+        // The selected static WALKABLE destination is already the native
+        // surface projection: air directly over a proved whole cube.
+        var below=target.offset(0,-1,0);
+        if(!climbExitAir(level.block(target).orElse(-1))||!inertEscapeCube(level.block(below).orElse(-1)))return null;
+        plan.load(target);plan.load(below);
+        if(!wet){follow.stop();return new StockFloatGoal.Start(null);}
+        int bx=floor(feet.x()),bz=floor(feet.z());
+        for(int x=(bx-24)>>4;x<=(bx+24)>>4;x++)
+            for(int z=(bz-24)>>4;z<=(bz+24)>>4;z++)plan.now(x,z);
+        // Native path search sets aside the shared FULL cache; only the
+        // actual region opening and the normal path trim are replayed.
+        var fence=nativeGroundFollowFence(feet);if(fence==null)return null;
+        calcite.game.MobPathSearch.Path found;
+        try(var reads=new HeldCollisionReads(level)){
+            if(farmPathScratch==null)farmPathScratch=new calcite.game.MobPathSearch.FarmScratch();
+            found=StockGroundPath.findFloating(feet,target,width,height,minY,shapes,at->{
+                int state=at.y()<minY||at.y()>=maxY?-1:reads.state(at).orElse(-1);
+                if(!farmPathCell(state))throw StockGroundPath.Unproved.INSTANCE;
+                return state;
+            },this::farmFluidWater,farmPathScratch);
+        }catch(StockGroundPath.Unproved refused){return null;}
+        if(found==null){follow.stop();return new StockFloatGoal.Start(null);}
+        for(var node:found.nodes()){
+            if(!farmPathCell(level.block(node.pos()).orElse(-1)))return null;
+            plan.load(node.pos());
+        }
+        var temp=farmFluidTemp(feet,true,plan);if(temp==null)return null;
+        follow.requestAt(found,temp,1.0);
+        return new StockFloatGoal.Start(fence);
+    }
+    private boolean farmFluidWater(int state){return state>0&&state<shapes.stateCount()&&registry.blockType(state)==WATER_TYPE;}
     /** Exact active dry selector with the native path refusal, not a
      * pretend stroll that moved through an unproved path. Every candidate
      * can observe only held air or neutral full grass under a safe interior
@@ -733,9 +922,6 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
      * compulsory support read. A dry possible destination, unknown
      * state or unheld column refuses the entire candidate. */
     private boolean wetStrollRejected(java.util.function.Supplier<BlockPos> next,boolean land,NativeResidentChunkReads.Plan plan){
-        return wetStrollRejected(next,land,plan,false);
-    }
-    private boolean wetStrollRejected(java.util.function.Supplier<BlockPos> next,boolean land,NativeResidentChunkReads.Plan plan,boolean flowing){
         if(next==null||plan==null)return false;
         try(var reads=new HeldCollisionReads(level)){
             // Native draws then inspects each choice, not all 10 first.
@@ -744,7 +930,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 if(p.y()<=minY||p.y()>=maxY-1)return false;
                 var below=p.offset(0,-1,0);int floor=reads.state(below).orElse(-1);
                 if(floor<0)return false;plan.load(below);
-                if(floor==0||floor==SOURCE_WATER||flowing&&farmFluidWater(floor))continue; // not solid-render support
+                if(floor==0||floor==SOURCE_WATER)continue; // not solid-render support
                 if(floor!=EMBEDDED_STONE)return false;
                 int y=p.y();var at=p;int state=reads.state(at).orElse(-1);
                 if(state<0)return false;
@@ -756,13 +942,13 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                         if(state<0)return false;plan.load(at);
                     }
                     // LandRandomPos rejects water before PathTypeCache.
-                    if(state!=SOURCE_WATER&&!(flowing&&farmFluidWater(state)))return false;
+                    if(state!=SOURCE_WATER)return false;
                 }else{
                     // The obligatory support lookup established the
                     // positive FULL key. PATH_BLOCKED/PATH_WATER return
                     // their raw type before neighbors, so cache hits
                     // and misses cannot change the read-slot sequence.
-                    if(state!=EMBEDDED_STONE&&state!=SOURCE_WATER&&!(flowing&&farmFluidWater(state)))return false;
+                    if(state!=EMBEDDED_STONE&&state!=SOURCE_WATER)return false;
                 }
             }
         }

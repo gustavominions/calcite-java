@@ -26,11 +26,15 @@ final class StockGroundMotion {
         return new Ambient(new Voice(random.snapshot(),quiet),sound);
     }
     record Jump(boolean moving,int delay){static final Jump REST=new Jump(false,0);}
-    record Move(float yaw,Vec3 wanted,Jump jump,boolean lifted){}
+    record Move(float yaw,Vec3 wanted,Jump jump,boolean lifted,boolean askedJump){}
     static Move control(Vec3 feet,Vec3 velocity,float yaw,boolean ground,Vec3 nav,float speed,Jump previous){
         return control(feet,velocity,yaw,ground,nav,speed,previous,false);
     }
     static Move control(Vec3 feet,Vec3 velocity,float yaw,boolean ground,Vec3 nav,float speed,Jump previous,boolean jumpInsideShape){
+        return control(feet,velocity,yaw,ground,nav,speed,previous,jumpInsideShape,false,false);
+    }
+    static Move control(Vec3 feet,Vec3 velocity,float yaw,boolean ground,Vec3 nav,float speed,Jump previous,
+            boolean jumpInsideShape,boolean liquid,boolean floatJump){
         // Navigation updates the destination and speed, but cannot
         // replace a retained MOVE_JUMPING before ground contact.
         float forward=0F;
@@ -38,7 +42,7 @@ final class StockGroundMotion {
         int delay=Math.max(0,previous.delay()-1);
         if(moving){
             forward=speed;
-            if(ground)moving=false;
+            if(ground||liquid)moving=false;
         }else if(nav!=null){
             double x=nav.x()-feet.x(),y=nav.y()-feet.y(),z=nav.z()-feet.z();
             if(x*x+y*y+z*z>=(double)2.5000003e-7F){
@@ -51,11 +55,12 @@ final class StockGroundMotion {
                 moving=jumping;
             }
         }
-        boolean lifted=jumping&&ground&&delay==0;
+        boolean asked=jumping||floatJump;
+        boolean lifted=asked&&ground&&!liquid&&delay==0;
         if(lifted)delay=10;
-        if(!jumping)delay=0;
+        if(!asked)delay=0;
         float friction=1F-(1F-.6F)*1F;
-        float walk=ground?(double)friction>.6?speed*(.21600002F/(friction*friction*friction)):speed:.02F;
+        float walk=liquid?.02F:ground?(double)friction>.6?speed*(.21600002F/(friction*friction*friction)):speed:.02F;
         // Native relative input does not normalize this single stock
         // forward component (<= 0.25). Scale in doubles before the sine
         // multiplication, and keep native addition and f32 casts.
@@ -69,7 +74,8 @@ final class StockGroundMotion {
         }
         double vy=snap(velocity.y());
         if(lifted)vy=Math.max(vy,(double).42F);
-        return new Move(yaw,new Vec3(snap(velocity.x())+ax,vy+0.0,snap(velocity.z())+az),new Jump(moving,delay),lifted);
+        if(asked&&liquid)vy+=(double).04F;
+        return new Move(yaw,new Vec3(snap(velocity.x())+ax,vy+0.0,snap(velocity.z())+az),new Jump(moving,delay),lifted,asked);
     }
     static Vec3 velocity(Vec3 carried,boolean entryGround,boolean noGravity){
         // Body.restitute on the complete neutral plane, Body.slow_by_block

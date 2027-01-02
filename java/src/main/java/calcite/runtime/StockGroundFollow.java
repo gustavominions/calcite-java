@@ -46,6 +46,9 @@ final class StockGroundFollow {
         }
     }
 
+    static StockGroundFollow elapsedIdle(int ticks){
+        var path=new StockGroundFollow();path.ticks=ticks;return path;
+    }
     StockGroundFollow copy(){
         var n=new StockGroundFollow();
         n.path=path;n.target=target;n.timeoutNode=timeoutNode;n.next=next;n.ticks=ticks;n.lastStuck=lastStuck;
@@ -127,11 +130,12 @@ final class StockGroundFollow {
     void stop(){putPath(null,0);wanted=null;}
     /** Called only on a valid actual grounded native createPath request.
      * Matching unfinished target reuses the path without resetting clocks. */
-    void request(MobPathSearch.Path found,Vec3 feet,double speed){
+    void request(MobPathSearch.Path found,Vec3 feet,double speed){requestAt(found,temp(feet),speed);}
+    void requestAt(MobPathSearch.Path found,Vec3 at,double speed){
         if(found!=null){
             target=found.target();long id=++made;resetTimeout();
             if(!sameNodes(path,found)){
-                putPath(found,id);lastStuck=ticks;lastAt=temp(feet);
+                putPath(found,id);lastStuck=ticks;lastAt=at;
             }
         }
         if(!done())modifier=speed;
@@ -140,9 +144,11 @@ final class StockGroundFollow {
      * A caller must prove the returned next node's actual held groundY;
      * it discards this candidate if any geometry has become unproved. */
     Vec3 tick(Vec3 feet,float width,boolean grounded,long time){
+        return tickAt(feet,width,grounded,time,temp(feet));
+    }
+    Vec3 tickAt(Vec3 feet,float width,boolean canUpdate,long time,Vec3 at){
         ticks++;wanted=null;if(done())return null;
-        var at=temp(feet);
-        if(grounded){
+        if(canUpdate){
             waypoint=width>.75F?width/2F:.75F-width/2F;
             var n=path.nodes().get(next);
             var center=bottom(n.pos());
