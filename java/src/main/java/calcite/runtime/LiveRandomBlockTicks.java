@@ -121,6 +121,10 @@ final class LiveRandomBlockTicks {
             if(LiveTerrainSpread.tick(before,pos,level,world,fluids,sky,skyDarken,random))return;
             if(LiveColumnPlants.tick(before,pos,level,world,fluids,random))return;
             if(LiveGrowingPlants.randomTick(before,pos,level,world,random))return;
+            // Native held selected crop/stem/pitcher continuation. Use
+            // the same existing stock-world binding as farmland receipts;
+            // other adapters and incomplete held cuts keep their old path.
+            if(farmlandRain!=null&&LiveStockCropTicks.tick(before,pos,level,world,sky,random))return;
             if(eyeblossoms!=null&&eyeblossoms.randomTick(before,pos,random))return;
             if(driedGhast!=null&&driedGhast.randomTick(before,pos))return;
             if(turtleEggs!=null&&turtleEggs.tick(before,pos,random))return;

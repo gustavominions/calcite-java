@@ -26,6 +26,14 @@ public final class VanillaRandomBlockTick {
         return MAINTAINS.contains(name) || name.startsWith("minecraft:") && name.endsWith("_fence_gate");
     }
 
+    /** Selected stock crop-only continuation, shared with the actual held
+     * random-tick owner. The caller still owns brightness, neighborhood,
+     * the level random cursor and every physical edit. */
+    public static int cropNext(int state, BlockPos pos, ToIntFunction<BlockPos> blocks,
+                              IntSupplier brightness, IntUnaryOperator random) {
+        return VanillaCropTick.nextState(state,pos,blocks,brightness,random);
+    }
+
     /** The water predicate includes waterlogged and other water-containing blocks. */
     public static Result tick(int state, BlockPos pos, ToIntFunction<BlockPos> blocks, IntPredicate water,
                               BooleanSupplier rainingAbove, IntSupplier brightness, IntUnaryOperator random) {

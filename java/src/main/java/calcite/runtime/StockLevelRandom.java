@@ -40,6 +40,15 @@ public final class StockLevelRandom implements RandomGenerator {
             throw new IllegalStateException("dropper random lost its live source");
         random.restore(after);
     }
+    /** A selected ordinary crop's bounded draws, committed only after its
+     * real held source reads were accepted and before any physical setter. */
+    void commitCropState(Legacy.State before,Legacy.State after){
+        check();
+        if(!random.snapshot().equals(before)||before.hasGaussian()!=after.hasGaussian()||
+                Double.doubleToRawLongBits(before.gaussian())!=Double.doubleToRawLongBits(after.gaussian()))
+            throw new IllegalStateException("crop random lost its live source");
+        random.restore(after);
+    }
     @Override public int nextInt(){check();return random.nextInt();}
     @Override public int nextInt(int bound){check();return random.nextInt(bound);}
     @Override public long nextLong(){check();return random.nextLong();}
