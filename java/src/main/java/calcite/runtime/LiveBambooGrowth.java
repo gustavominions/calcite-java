@@ -53,6 +53,9 @@ final class LiveBambooGrowth {
         boolean bright(int y,boolean sapling);
         boolean ready()throws IOException;
         boolean writable(int y,int state);
+        /** No writable target can exist at the actual held build ceiling.
+         * No permission/editor refusal is interpreted this way. */
+        default boolean knownUpperHeightMiss(int y){return false;}
         void write(int y,int state)throws IOException;
     }
     /** Native selected bamboo source turn. All reads of lower stalks
@@ -79,7 +82,7 @@ final class LiveBambooGrowth {
         int leaf=underBody!=null&&underBody.leaves!=0?2:1;
         int age=body.age==1||twoBody!=null?1:0;
         // Retain the existing writer preflight before changing any lower leaf.
-        if(!plot.writable(above,STATES[age][leaf][0]))return true;
+        if(!plot.writable(above,STATES[age][leaf][0])&&!plot.knownUpperHeightMiss(above))return true;
         if(leaf==2&&twoBody!=null){
             int small=leaves(underBody,1),bare=leaves(twoBody,0);
             if(!plot.writable(underY,small)||!plot.writable(twoY,bare))return true;
@@ -94,15 +97,23 @@ final class LiveBambooGrowth {
 
     static boolean tick(int state,BlockPos at,TicketedStockLevel level,LivePlayWorld world,
                         boolean sky,RandomGenerator random)throws IOException{
+        return tick(state,at,level,world,sky,random,false);
+    }
+    static boolean tick(int state,BlockPos at,TicketedStockLevel level,LivePlayWorld world,
+                        boolean sky,RandomGenerator random,boolean stockReads)throws IOException{
         if(!handles(state))return false;
+        var reads=LiveStockColumnReads.begin(stockReads,state,at,level,world,random);
         int lx=at.x()&15,lz=at.z()&15;
-        return tickSource(state,at.y(),new Plot(){
+        boolean handled=tickSource(state,at.y(),new Plot(){
             private SavedChunkFeed.LoadedChunk held;
             public int state(int y){
                 // The initial candidate is checked through the current world,
                 // as before. Once admitted, every remaining source read is
                 // vertical in this same FULL body and happens before writes.
-                return held==null?world.state(at.offset(0,y-at.y(),0)).orElse(-1):held.world().block(lx,y,lz);
+                if(reads!=null&&!reads.inHeight(y))return 0;
+                var p=at.offset(0,y-at.y(),0);
+                int value=held==null?world.state(p).orElse(-1):held.world().block(lx,y,lz);
+                return reads==null?value:reads.note(p,value);
             }
             public boolean bright(int y,boolean sapling){
                 var p=at.offset(0,y-at.y(),0);
@@ -116,8 +127,19 @@ final class LiveBambooGrowth {
                 held=current.orElseThrow();return true;
             }
             public boolean writable(int y,int s){return LiveBambooGrowth.writable(held,at.offset(0,y-at.y(),0),s);}
-            public void write(int y,int s)throws IOException{world.replace(at.offset(0,y-at.y(),0),s,3);}
+            public boolean knownUpperHeightMiss(int y){
+                return reads!=null&&reads.knownUpperHeightMiss(at.offset(0,y-at.y(),0));
+            }
+            public void write(int y,int s)throws IOException{
+                // Entire actual read prefix precedes the first physical
+                // setter. Native lower-leaf publications remain before
+                // the stage float; never detach/reorder that draw.
+                if(reads!=null)reads.finish();
+                world.replace(at.offset(0,y-at.y(),0),s,3);
+            }
         },random);
+        if(reads!=null)reads.finish(); // a read-bearing quiet/height-cap turn
+        return handled;
     }
     private static boolean writable(SavedChunkFeed.LoadedChunk held,BlockPos p,int state){
         return LiveChunkEditor.canReplace(held,new calcite.world.BlockPos(p.x(),p.y(),p.z()),state);

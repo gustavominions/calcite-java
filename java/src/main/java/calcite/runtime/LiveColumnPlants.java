@@ -50,20 +50,34 @@ final class LiveColumnPlants {
     }
     static boolean tick(int state,BlockPos at,TicketedStockLevel level,LivePlayWorld world,
                         LiveFluidWorld fluids,RandomGenerator random)throws IOException{
+        return tick(state,at,level,world,fluids,random,false);
+    }
+    static boolean tick(int state,BlockPos at,TicketedStockLevel level,LivePlayWorld world,
+                        LiveFluidWorld fluids,RandomGenerator random,boolean stockReads)throws IOException{
         if(!handles(state))return false;
         var own=level.editable(new ChunkPos(at.x()>>4,at.z()>>4));
         if(own.isEmpty())return true;
         int min=own.get().world().minY(),max=own.get().world().maxYExclusive();
+        var reads=LiveStockColumnReads.begin(stockReads,state,at,level,world,random);
         try {
-            var body=VanillaColumnTick.tick(state,new calcite.world.BlockPos(at.x(),at.y(),at.z()),
-                    p->p.y()<min||p.y()>=max?0:known(world.state(new BlockPos(p.x(),p.y(),p.z())).orElse(-1)),
-                    s->fluids.solid(s)||fluids.liquid(s).id()==fluids.lavaFluid(),fluids::liquidBlock,random);
+            var body=VanillaColumnTick.tick(state,new calcite.world.BlockPos(at.x(),at.y(),at.z()),p->{
+                        if(p.y()<min||p.y()>=max)return 0;
+                        var where=new BlockPos(p.x(),p.y(),p.z());int value=world.state(where).orElse(-1);
+                        return known(reads==null?value:reads.note(where,value));
+                    },s->fluids.solid(s)||fluids.liquid(s).id()==fluids.lavaFluid(),fluids::liquidBlock,random);
+            if(reads!=null)reads.finish();
             for(var edit:body){
                 var p=edit.pos();
                 var target=new BlockPos(p.x(),p.y(),p.z());
                 if(edit.flags()==260){
                     if(!target.equals(at)||!world.advanceStockColumnAge(at,state,edit.state()))break;
-                }else if(world.replace(target,edit.state(),edit.flags()).isEmpty())break;
+                }else if(world.replace(target,edit.state(),edit.flags()).isEmpty()){
+                    // Native grow_cane/grow_cactus ignores the upper
+                    // setter's false result at the actual build ceiling
+                    // and still advances/resets the existing source age.
+                    // All other editor/owner/guard refusals still stop.
+                    if(reads==null||!reads.knownUpperHeightMiss(target))break;
+                }
             }
         }catch(Missing unavailable){/* retry on a later random tick */}
         return true;

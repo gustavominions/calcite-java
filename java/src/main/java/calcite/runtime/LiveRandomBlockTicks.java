@@ -114,12 +114,12 @@ final class LiveRandomBlockTicks {
             if(thermalMelt!=null&&thermalMelt.tick(before,pos,random))return;
             if(stockDripstone!=null&&stockDripstone.tick(before,pos,random))return;
             if(LiveChorusGrowth.tick(before,pos,level,world,fluids,random))return;
-            if(LiveBambooGrowth.tick(before,pos,level,world,sky,random))return;
+            if(LiveBambooGrowth.tick(before,pos,level,world,sky,random,farmlandRain!=null))return;
             if(LiveVineGrowth.vine(before)){LiveVineGrowth.tick(before,pos,level,world,fluids,vineSpread.getAsBoolean(),random);return;}
             if(LiveCopperWeathering.tick(before,pos,level,world,random,copperWeatherDoors,stockStatueWeathering))return;
             if(LiveMushroomSpread.tick(before,pos,level,world,fluids,sky,random))return;
             if(LiveTerrainSpread.tick(before,pos,level,world,fluids,sky,skyDarken,random))return;
-            if(LiveColumnPlants.tick(before,pos,level,world,fluids,random))return;
+            if(LiveColumnPlants.tick(before,pos,level,world,fluids,random,farmlandRain!=null))return;
             if(LiveGrowingPlants.randomTick(before,pos,level,world,random))return;
             // Native held selected crop/stem/pitcher continuation. Use
             // the same existing stock-world binding as farmland receipts;
