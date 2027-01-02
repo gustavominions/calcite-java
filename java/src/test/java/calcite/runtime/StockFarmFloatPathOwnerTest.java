@@ -97,9 +97,10 @@ public final class StockFarmFloatPathOwnerTest {
         eq(level.pendingResidentReadRows().stream().map(x->x.key()+":"+x.level()).toList(),pending,why+" native UNKNOWN order");
     }
     private static int stop(Cut cut){
-        if(cut.seed==686)return cut.noGravity?99:11;
-        if(cut.seed==5219)return 5;
-        return 161;
+        // The original 36 selector raw-cache refusals are closed.
+        // Only the separate dry grounded body-support footprint gate
+        // remains on the two long pig routes nearing the next owner.
+        return cut.kind==2&&cut.seed==5219&&!cut.noGravity&&cut.scenario>0?139:161;
     }
     private static double positiveZero(double v){return v==0?0:v;}
     private static int[] route(Path path,StockAnimalStepOwnerTest.Store store,Cut cut,List<Expected> rows,boolean remoteEdit)throws Exception{
@@ -128,12 +129,17 @@ public final class StockFarmFloatPathOwnerTest {
                 var v=owner.mobViews().getFirst();var s=state(owner);
                 if(s==null){
                     if(repath)throw new AssertionError(why+" unexpected edited route withdrawal, prior nav "+(beforeNav==null?null:beforeNav.snapshotForTest()));
-                    eq(t,stop(cut),why+" exact unchanged scope boundary");
-                    eq(b(p,18),false,why+" strict source cache seam, not a grounded withdrawal");
-                    eq(b(p,28),true,why+" actual native Stroll retained/starting");
-                    eq(owner.nativeGroundEntityPath(ID),null,why+" retired path publication");
-                    eq(cold,1,why+" last exact physical endpoint cold");
-                    owner.flush(t,()->{});eq(disk.read(C).entities().size(),1,why+" retained ordinary entity");
+                    eq(t,stop(cut),why+" exact separate body-support boundary");
+                    eq(b(p,18),true,why+" native grounded route");
+                    if(!handed||beforeNav==null||beforeNav.done())throw new AssertionError(why+" missing continuous handed route");
+                    var previous=rows.get(t-2).p;
+                    double x=Double.longBitsToDouble(n(previous,9)),z=Double.longBitsToDouble(n(previous,11));
+                    double half=.9F/2F;
+                    if(((int)Math.floor(x-half)>>4)==((int)Math.floor(x+half)>>4)
+                            &&((int)Math.floor(z-half)>>4)==((int)Math.floor(z+half)>>4))throw new AssertionError(why+" missing actual prior feet seam");
+                    eq(owner.nativeGroundEntityPath(ID),null,why+" withdrawn unproved body path");
+                    eq(cold,1,why+" last accepted endpoint cold");
+                    owner.flush(t,()->{});eq(disk.read(C).entities().size(),1,why+" retained ordinary body");
                     refused++;break;
                 }
                 if(t==stop(cut))throw new AssertionError(why+" escaped strict boundary");
@@ -363,6 +369,42 @@ public final class StockFarmFloatPathOwnerTest {
             owner.unload(C);
         }
     }
+    /** An opaque already-held root is not admitted merely to prove a
+     * path cache. Its potential unowned native history keeps the old
+     * strict seam guard, even with the same real terrain available. */
+    private static void unprovedRawRosterControl(Path root)throws Exception{
+        var cut=new Cut(2,1,5219,0,0,false);
+        var store=terrain(root.resolve("region"),cut.scenario);
+        var disk=new ItemEntityAnvil(root.resolve("entities"));
+        disk.initializeIfAbsent(C,List.of(row(cut)),0,()->{});
+        var opaqueColumn=new ChunkPos(1,1);
+        var unknown=new LinkedHashMap<String,Tag>(row(cut).children());
+        unknown.put("id",new StringTag("minecraft:cat"));
+        unknown.put("UUID",LiveItemEntities.uuidTag(new UUID(3171,81)));
+        unknown.put("Pos",vec(new Vec3(24.5,64,24.5)));
+        unknown.put("OnGround",new ByteTag((byte)1));
+        var opaque=new CompoundTag(unknown);
+        disk.initializeIfAbsent(opaqueColumn,List.of(opaque),0,()->{});
+        var clock=new java.util.concurrent.atomic.AtomicLong();
+        try(var level=new TicketedStockLevel(4,1,store,p->{throw new AssertionError("generation");},
+                new StockAnimalStepOwnerTest.Immediate(),true,TICKS,clock::get,BOUNDS);var hold=level.holdSpawn(C)){
+            level.restoreTickets(ALL.stream().map(p->new TicketSavedData.Restored(p,new ChunkTickets.Ticket(ChunkTickets.Type.ENDER_PEARL,31))).toList());
+            for(var p:ALL)StockLocalBlockCommandOwnerTest.load(level,p);
+            level.promoteWaitingBodies();level.settleBetweenTicks();
+            var owner=open(level,disk,cut,1,new ArrayList<>(),new ArrayList<>(),ALL);var held=owner.loadedColumns();
+            eq(owner.mobViews().size(),1,"opaque root not admitted");
+            eq(owner.completeFloatPathCacheRoster(),false,"no fabricated whole raw path history");
+            for(int t=1;t<=5;t++){
+                clock.set(t);level.clearResidentReadSlots();owner.tick(List.of(C),t,2);
+                eq(state(owner)!=null,t<5,"unknown raw cache retains old source seam at "+t);
+            }
+            eq(owner.nativeGroundEntityPath(ID),null,"no unproved native path");
+            owner.flush(5,()->{});
+            eq(disk.read(opaqueColumn).entities(),List.of(opaque),"unadmitted physical root unchanged");
+            eq(owner.loadedColumns(),held,"no new holders");
+            owner.unload(C);
+        }
+    }
     public static void repath(String... args)throws Exception{
         var rows=new LinkedHashMap<Cut,List<Expected>>();
         byte[] raw;
@@ -439,7 +481,11 @@ public final class StockFarmFloatPathOwnerTest {
             }
         }finally{Files.deleteIfExists(temp);}
         eq(rows.size(),72,"native complete routes");
-        eq(Arrays.toString(totals),Arrays.toString(new int[]{6804,4524,2280,0,18,0,2858,0,72,36,2852,18,2852,2742,110,2848,49,4,172,103,3,6,2,2,42,0}),"exact accepted inventory");
+        eq(Arrays.toString(totals),Arrays.toString(new int[]{11476,8284,3192,0,36,0,6171,0,72,2,6525,45,6552,6061,464,6521,118,14,532,365,10,23,11,9,106,0}),"exact accepted inventory");
+        var control=Files.createTempDirectory("stock-farm-float-opaque");
+        try{unprovedRawRosterControl(control);}
+        finally{try(var walk=Files.walk(control)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
+
         eq(editedTotals[0],320,"source-identical independent off-sphere edit routes");
         eq(editedTotals[23],2,"actual edited dry transfers");
         eq(editedTotals[25],2,"actual same-path fence rebinds");

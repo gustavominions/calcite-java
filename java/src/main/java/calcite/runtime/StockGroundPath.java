@@ -51,6 +51,9 @@ final class StockGroundPath {
     static VanillaPathTerrain rawTerrain(VanillaPathTerrain.Level held,int minY,MovementShapeCatalog shapes){
         return new VanillaPathTerrain(held,minY,STATES,shapes);
     }
+    static VanillaPathTerrain rawTerrain(VanillaPathTerrain.Level held,int minY,MovementShapeCatalog shapes,VanillaPathTerrain.RawCache cache){
+        return new VanillaPathTerrain(held,minY,STATES,shapes,cache);
+    }
     private static MobPathSearch.Path find(Vec3 feet,BlockPos goal,float width,float height,int minY,
             MovementShapeCatalog shapes,VanillaPathTerrain.Level held,int range,int reach,boolean floats,int maxFall,
             MobPathSearch.FarmScratch scratch,java.util.function.IntPredicate water,boolean floating){

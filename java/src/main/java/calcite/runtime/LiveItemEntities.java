@@ -400,6 +400,10 @@ public final class LiveItemEntities {
                 boolean noGravity,boolean noAi,float movedDistance,java.util.function.Predicate<Vec3> isolated){return null;}
         default NativeLivingWater nativeShallowWaterTravel(Vec3 feet,float width,float height,float eyes,Vec3 velocity,
                 boolean noGravity,float movedDistance,java.util.function.Predicate<Vec3> isolated){return null;}
+        default boolean nativeFloatPathCacheKnown(){return false;}
+        default void nativeFloatPathCacheUnproved(){}
+        default void beginNativeFloatPathCacheTurn(){}
+        default void endNativeFloatPathCacheTurn(){}
         default NativeFloatTravel nativeFloatGoalTravel(Vec3 feet,float width,float height,float eyes,Vec3 velocity,
                 boolean noGravity,float movedDistance,java.util.function.Predicate<Vec3> isolated,
                 java.util.function.BiFunction<Double,StockFloatGoal.Search,StockFloatGoal.Turn> goals){return null;}
@@ -4867,6 +4871,12 @@ public final class LiveItemEntities {
     }
     /** The native hard colliders (boats/shulkers) are not live stock
      * resident types here. An opaque saved row must refuse the dry witness. */
+    /** The known whole-body phase cannot grant a cache history when
+     * any currently held opaque root might run an unported selector. */
+    boolean completeFloatPathCacheRoster(){
+        check();for(var c:columns.values())if(!c.untouched.isEmpty())return false;
+        return true;
+    }
     boolean simpleVerticalResidents(ChunkPos pos){
         check();
         var column=columns.get(pos);

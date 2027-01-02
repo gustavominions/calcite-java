@@ -1927,6 +1927,22 @@ final class LiveResidentMobs {
     }
     void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,Set<ChunkPos> listed,
               LiveExperienceOrbs.Activate activate,int difficulty,LiveItemEntities owner,long gameTime,boolean includeFireballs)throws IOException{
+        // The native raw path cache is level/Entities-owned, not
+        // regenerated on each Stroll request. Only the uninterrupted
+        // sole witnessed Float stream may own its otherwise unknown
+        // history; no new actor or held owner is admitted here.
+        if(world.nativeFloatPathCacheKnown()){
+            if(owner==null||mobs.size()>1||!players.isEmpty()||!nearbyPlayers.isEmpty()||!naturalPlayers.isEmpty()
+                    ||!owner.completeFloatPathCacheRoster())
+                world.nativeFloatPathCacheUnproved();
+            else if(mobs.size()==1){
+                var m=mobs.values().iterator().next();
+                if(m.floatGoal==null||m.groundZombie!=null||m.blazeGround!=null||m.blazeAir!=null
+                        ||m.chickenTravel!=null||m.airBreed!=null||m.groundBreed!=null||m.nativeParent!=null
+                        ||m.groundMotion!=null||m.pigStroll!=null||m.sheepTravel!=null||m.sheepEat!=null||m.dryStroll!=null)
+                    world.nativeFloatPathCacheUnproved();
+            }
+        }
         var phase=new ResidentPhase(Set.copyOf(active),listed,activate,difficulty,owner,gameTime);
         var ticking=phase.ticking;
         var prepared=new PreparedMobTurn(phase);
@@ -2301,12 +2317,22 @@ final class LiveResidentMobs {
             m.dryStroll=null;
         }
         if(m.floatGoal!=null){
-            if(tryNativeFloatDryHandoff(m,from,owner,gameTime)||tickNativeFloatGoal(m,owner,gameTime)){
+            boolean transferred=tryNativeFloatDryHandoff(m,from,owner,gameTime);
+            if(transferred)world.nativeFloatPathCacheUnproved();
+            boolean floated=false;
+            if(!transferred){
+                world.beginNativeFloatPathCacheTurn();
+                try{floated=tickNativeFloatGoal(m,owner,gameTime);}
+                finally{world.endNativeFloatPathCacheTurn();}
+            }
+            if(transferred||floated){
                 tickAnimal(m,owner,activate);turn.complete(BodyPost.GROUND,from);
                 return;
             }
+            world.nativeFloatPathCacheUnproved();
             m.retireFloat(); // unproved movement/look/peer, never restart a partial stream
         }
+        world.nativeFloatPathCacheUnproved();
         // Native Mob.base_tick_end is before AI and before the zombie's
         // later burn roll. Only the continuously witnessed seeded idle
         // body subset opts in; legacy and unsupported turns keep their

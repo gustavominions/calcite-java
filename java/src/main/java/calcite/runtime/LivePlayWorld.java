@@ -2089,6 +2089,9 @@ public final class LivePlayWorld {
         }
         publications.addLast(new Publication(edit, flags, before,feedback,spongeWaterTicks));
     }
+    private long stockBlockPublicationVersion;
+    long stockBlockPublicationVersion(){check();return stockBlockPublicationVersion;}
+
     /** No unresolved stock terrain publication or before-image for a passive support check. */
     boolean stablePassiveSupport(){check();return pending.isEmpty()&&publications.isEmpty()&&activePublication==null;}
 
@@ -2108,6 +2111,7 @@ public final class LivePlayWorld {
             updateFlags = publication.flags();
             previousState = publication.previousState();
             var update=publication.edit().block();
+            if(update!=null)stockBlockPublicationVersion++;
             if(update!=null&&lids.present())lids.changed(update.packedPosition(),previousState,update.stateId());
             if(update!=null&&containers.present())containers.changed(update.packedPosition(),previousState,update.stateId());
             try {

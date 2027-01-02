@@ -69,15 +69,29 @@ public final class VanillaPathTerrain implements WalkNodeEvaluator.Terrain {
     private final int minY;
     private final States states;
     private final MovementShapeCatalog movements;
-    private final long[] positions = new long[SLOTS];
-    private final byte[] types = new byte[SLOTS];
+    /** The native raw per-level slots. A prepared source may copy
+     * the retained slots without retaining a terrain callback. */
+    public static final class RawCache {
+        private final long[] positions;
+        private final byte[] types;
+        public RawCache(){
+            positions=new long[SLOTS];types=new byte[SLOTS];Arrays.fill(types,NO_TYPE);
+        }
+        private RawCache(long[] positions,byte[] types){this.positions=positions;this.types=types;}
+        public RawCache copy(){return new RawCache(positions.clone(),types.clone());}
+    }
+    private final long[] positions;
+    private final byte[] types;
 
     public VanillaPathTerrain(Level level, int minY, States states, MovementShapeCatalog movements) {
+        this(level,minY,states,movements,new RawCache());
+    }
+    public VanillaPathTerrain(Level level, int minY, States states, MovementShapeCatalog movements,RawCache cache) {
         this.level = Objects.requireNonNull(level);
         this.minY = minY;
         this.states = Objects.requireNonNull(states);
         this.movements = Objects.requireNonNull(movements);
-        Arrays.fill(types, NO_TYPE);
+        this.positions=Objects.requireNonNull(cache).positions;this.types=cache.types;
     }
 
     public static int slot(BlockPos pos) {

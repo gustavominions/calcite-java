@@ -16,8 +16,10 @@ a new actor or general dynamic navigation admission.
   DefaultRandomPos(10,7) in water; in air it draws the native
   probability and 10,7. Stable solid-render support, solid rise,
   water rejection, static path type, actual level magic-light scoring
-  and earliest tie are preserved. Unknown source cache seams remain
-  rejected, rather than simulating speculative chunk reads.
+  and earliest tie are preserved. Exact raw-slot misses of the
+  continuous admitted Float selector now replay neighboring held
+  chunk reads in actual native order; unknown histories still
+  refuse the ambiguous seam rather than inventing cache hits.
 * Native GroundPathNavigation createPath normalizes the chosen dry
   surface, opens the actual read-only search region and uses the
   current held stock WalkNodeEvaluator/A* source. The start is the
@@ -121,20 +123,25 @@ motion, Air and fall checked by a fresh body constructor. Transient
 path/RNG is never restored on cold loading. Terrain and holder sets
 remain unchanged.
 
-* 6,804 exact physical turns (4,524 wet, 2,280 dry), including the
-  three previously excluded bank landings and 103 grounded frames.
-* 2,852 path ID/node/cursor frames (2,742 wet, 110 dry),
-  18 actual starts, 49 cursor advances after starts,
-  2,848 exact previous/next node pairs and two actual path releases.
-* 18 native swim sounds/receipts, four actual .3f32 bank leaps,
-  172 signed-zero restitution frames, six STEP and three safe
+* 11,476 exact physical turns (8,284 wet, 3,192 dry), including
+  365 grounded frames. All 36 original raw-selector seam withdrawals
+  are closed; this adds 4,672 exact turns to the former 6,804.
+* 6,525 path ID/node/cursor frames (6,061 wet, 464 dry),
+  45 actual observed path starts, 118 cursor advances after starts,
+  6,521 exact previous/next node pairs and 11 actual path releases.
+* 36 native swim sounds/receipts, 14 actual .3f32 bank leaps,
+  532 signed-zero restitution frames, 23 STEP and 10 safe
   HIT_GROUND receipts.
-* Two actual dry-owner transfers at native turn 140 (path #1,
-  cursor 6), and 42 exact post-transfer native states in the existing
-  grounded owner, including the two path completions/releases.
-* 72 exact cold body endpoints; only 36 original strict path-cache
-  seam withdrawals remain. None of their native suffixes is counted
-  as implemented.
+* Nine actual dry-owner transfers and 106 exact post-transfer
+  native states in the existing grounded owner.
+* 72 exact cold body endpoints. Two distinct later body-support
+  footprint withdrawals remain at turn 139 of the gravity-enabled
+  pig routes with the elevated banks (seed 5219). Their current
+  grounded feet span the neighboring column before the native
+  center-owner transfer at turn 141. The existing dry body
+  one-foot-column support/friction proof is not widened here.
+  Neither their 44 unproved suffix states nor new actor transfers
+  are counted as implemented.
 
 Two separate real Anvil-backed direct air->stone edits on the
 transferred paths exercise the existing passive shape dispatcher.
@@ -144,7 +151,7 @@ and cursor remain, the actual changed holder's version is rebound,
 no speculative request is added, and all 320 turns of these two
 independent routes remain source-equivalent to the unchanged native
 traces (not a new native edited-fixture claim). These duplicate
-routes are separate from the 6,804 unique accepted source states.
+routes are separate from the 11,476 unique accepted source states.
 The existing `StockFarmCohortOwnerTest repath` native comparison
 also passes 2,816 physical frames, 28 actual shape edits, 8 immediate
 replans, 12 delayed queue entries, 10 delayed retries, 4 exact
@@ -200,7 +207,52 @@ direct stock replacement callback and real saved level/entity owners.
   preserves the old strict fence and retires its stale navigation
   on the next turn; the physical entity remains owned.
 
-The original 6,804 accepted Float states, 36 strict older cache
-seam refusals, and two independent off-sphere routes (320 states total)
-remain unchanged. This is not general arbitrary block mutation or
-complete whole-server entity parity.
+All 2,240 edited states and two independent off-sphere routes
+(320 states total) remain unchanged by the subsequent exact
+raw-selector cache owner. This is not general arbitrary block
+mutation or complete whole-server entity parity.
+
+
+## ordinary held raw-selector cache lifetime
+
+Native `PathTypeCache` holds 4,096 direct-mapped raw path types for
+the level/Entities lifetime. `PathStates.at` obtains the current
+and lower raw types and scans the actual neighboring positions in
+x/y/z order, stopping at its first hazard. A raw cache hit never
+asks the native FULL chunk cache; a raw miss does, and the native
+four FULL slots are insertion-ordered (hits do not promote).
+DefaultRandomPos also asks the raw type of a solid or water cell
+after its stable support check, whereas LandRandomPos's separate
+water rejection does not.
+
+The actual single admitted uninterrupted Float body phase can
+retain the exact prefix from its new empty Entities owner. Both
+the earlier no-path shallow specialization and the full boundary
+selector copy the native raw slots lazily when a candidate actually
+asks for them. They use the existing `VanillaPathTerrain` packed
+position hash and raw type algorithm. Only an actual cache miss
+can append a read to the real native held FULL read plan, and all
+read positions must already be in current FULL holders. The
+candidate's raw writes are installed only after the actual physical
+body/read receipt succeeds. No hidden actor or alternate path
+source is introduced.
+
+Each retained raw source column has an actual weak holder identity,
+residency and strict block version; a real sent-block publication
+also retires the optional prefix even if a type would remain equal.
+Any unowned roster/body operation, changed holder, unproved turn
+or actual A* aside search whose final native raw slots are not yet
+proved makes this private history unknown, not an invented empty
+cache. The original conservative all-positive cache-hit seam proof
+remains for unknown histories. Existing peer, held geometry,
+recipient, static shape, and per-column body gates remain unchanged.
+
+The unchanged full native 23,040-row witness supplies all 72 routes.
+A local physical opaque cat root (not admitted) leaves the raw-cache
+history unavailable and preserves the original turn-5 refusal on
+the same terrain and constructor stream. The actual root remains
+unchanged; no holder is acquired. A separate actual held bank-side
+contact also now consumes the exact native raw displacement when
+the tiny horizontal difference is below its collision flag epsilon.
+The prior whole-cube, no vertical collision/unsupported contact
+proof remains.
