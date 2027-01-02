@@ -80,7 +80,7 @@ final class StockFloatGoal {
             // unhurt, adult scope without players or competing kin.
             running=waterDepth>.4;
             if(look!=null&&look.time()<0)look=null;
-            if(strolling&&follow.done()){strolling=false;follow.stop();fence=null;}
+            if(strolling&&follow.done()){strolling=false;follow.stop();if(!follow.waiting())fence=null;}
             if(!strolling&&noAction<100&&random.nextInt(60)==0){
                 // WaterAvoidingRandomStrollGoal in WATER has no
                 // probability draw. Try LandRandomPos(15,7), then,

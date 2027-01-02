@@ -280,6 +280,7 @@ final class LiveResidentMobs {
         StockFloatGoal.State floatGoal;
         boolean floatWet,floatBoundary;
         BlockPos floatSupport;
+        Vec3 floatSupportAnchor;
         StockDryStroll.State dryStroll;
         StockSheepEat.State sheepEat;
         StockSheepTravel sheepTravel;
@@ -293,7 +294,7 @@ final class LiveResidentMobs {
         StockChickenTravel chickenTravel;
         void retireFloat(){
             if(floatGoal!=null&&floatGoal.navigation()!=null){path.clear();pathTarget=null;nativeGroundEntityPath=false;stockEntityPath=false;}
-            floatGoal=null;floatWet=false;floatBoundary=false;floatSupport=null;
+            floatGoal=null;floatWet=false;floatBoundary=false;floatSupport=null;floatSupportAnchor=null;
         }
         void retireSavedAmbient(){
             retireFloat();dryStroll=null;
@@ -3699,6 +3700,13 @@ final class LiveResidentMobs {
         try{
             var from=new ChunkPos(edit.at().x()>>4,edit.at().z()>>4);
             var block=new Aabb(edit.at().x(),edit.at().y(),edit.at().z(),edit.at().x()+1,edit.at().y()+1,edit.at().z()+1);
+            if(mobs.size()==1){
+                var m=mobs.values().iterator().next();
+                if(m.floatGoal!=null&&m.floatGoal.navigation()!=null){
+                    passiveFloatShapeChanged(m,owner,edit,from,block);
+                    return;
+                }
+            }
             var next=new ArrayList<FarmPathUpdate>();
             int told=0;
             for(var m:mobs.values()){
@@ -3748,6 +3756,38 @@ final class LiveResidentMobs {
             // result and the original unproved-path version retirement.
             if(!(failure.getCause() instanceof IOException))throw failure;
         }finally{world.discardPassiveFarmDispatch();}
+    }
+    /** Direct stock shape send on the same admitted canFloat body.
+     * Native recompute uses the last body's actual in-liquid latch at
+     * send time. Navigation.tick retries from the next base observation. */
+    private void passiveFloatShapeChanged(Mob m,LiveItemEntities owner,LiveItemEntities.PassiveFarmShape edit,
+            ChunkPos from,Aabb block){
+        var state=m.floatGoal;
+        if(!m.floatBoundary||!nativeFarmFluidBody(m,owner,state)||!m.column().equals(from)
+                ||m.movementEmissionLost||inRain(m)||!owner.noSlimeReceivers(m.pos)
+                ||!owner.simpleCarryResidents(m.box(),SavedBodyMotion.REST)
+                // The actual fixed block cannot occupy the current body
+                // or remove its known bank support. A changed cell in the
+                // conservative surrounding shell alone is not contact;
+                // its next body sweep must still prove the new geometry.
+                ||m.box().inflate(1e-7,1e-7,1e-7).intersects(block)
+                ||m.ground&&Objects.equals(m.floatSupport,edit.at()))return;
+        var old=state.navigation();
+        if(old.fence()==null||old.fence().farmNeutral())return;
+        var fence=world.nativeFloatAfterEdit(old.fence(),edit);
+        if(fence==null)return;
+        var nav=old.follow().copy();
+        if(nav.nearChangedBlock(m.pos,edit.at())){
+            if(!nav.recomputeDue(edit.time(),m.ground||m.floatWet))nav.delayRecompute();
+            else{
+                var found=world.nativeFloatRepath(m.pos,nav.target(),(float)m.width(),(float)m.height(),m.floatWet);
+                if(found==null)return;
+                fence=found.fence();nav.recomputed(found.path(),edit.time());
+            }
+        }
+        if(!world.acceptPassiveFarmDispatch())return;
+        m.floatGoal=state.withNavigation(new StockFloatGoal.Navigation(nav,fence,old.strolling(),old.target(),old.jump()));
+        nav.publishRemaining(m.path);m.pathTarget=nav.target();
     }
     /** The native delayed recompute runs at Navigation.tick, after goals
      * but before following the current node, with its original modifier. */
@@ -4387,8 +4427,8 @@ final class LiveResidentMobs {
                 ||!canonicalFarmStroll(m)||!owner.simpleCarryResidents(m.box(),SavedBodyMotion.REST))return false;
         var fence=world.nativeFloatDryHandoffFence(m.pos,(float)m.width(),(float)m.height(),nav.fence(),nav.follow().remaining());
         if(fence==null)return false;
-        float oldDistance=m.moveEmissionDistance;var oldJump=m.farmStrollJump;var oldSupport=m.floatSupport;
-        m.floatGoal=null;m.floatWet=false;m.floatBoundary=false;m.floatSupport=null;
+        float oldDistance=m.moveEmissionDistance;var oldJump=m.farmStrollJump;var oldSupport=m.floatSupport;var oldAnchor=m.floatSupportAnchor;
+        m.floatGoal=null;m.floatWet=false;m.floatBoundary=false;m.floatSupport=null;m.floatSupportAnchor=null;
         m.moveEmissionDistance=m.shallowWaterDistance;m.farmStrollJump=nav.jump();
         m.pigStroll=new StockPigStroll.State(new StockGroundMotion.Voice(old.random(),old.ambientTime()),old.look(),
                 nav.strolling(),nav.target(),nav.follow(),fence);
@@ -4397,23 +4437,26 @@ final class LiveResidentMobs {
         // accepted read/collision receipt; failure leaves these values
         // as the old source, not a partially started dry selector.
         m.pigStroll=null;m.moveEmissionDistance=oldDistance;m.farmStrollJump=oldJump;
-        m.floatGoal=old;m.floatBoundary=true;m.floatSupport=oldSupport;
+        m.floatGoal=old;m.floatBoundary=true;m.floatSupport=oldSupport;m.floatSupportAnchor=oldAnchor;
         return false;
     }
-    private boolean tickNativeFarmFluidBoundary(Mob m,LiveItemEntities owner,StockFloatGoal.State state,boolean wasWet,
-            float distance,float nextStep,long gameTime){
-        if(owner==null||mobs.size()!=1||!players.isEmpty()||!nearbyPlayers.isEmpty()||!naturalPlayers.isEmpty()
+    private boolean nativeFarmFluidBody(Mob m,LiveItemEntities owner,StockFloatGoal.State state){
+        return !(state==null||owner==null||mobs.size()!=1||!players.isEmpty()||!nearbyPlayers.isEmpty()||!naturalPlayers.isEmpty()
                 ||ambientSounds==null||m.ground&&(state.navigation()==null||m.floatSupport==null)||m.noAi()||m.health!=m.type.health()||m.fireTicks!=0||m.air<0||m.air>300
                 ||m.stuck!=LiveItemEntities.ResidentStuck.NONE||m.pendingLidMove||m.wanderTarget!=null
                 ||state.navigation()==null&&(!m.path.isEmpty()||m.yaw!=0)||m.target!=null||m.mate!=null||!Float.isFinite(m.yaw)||!Float.isFinite(m.pitch)
                 ||m.look==null||m.home!=null||!m.persistent()||m.panicTicks!=0||m.frozenTicks!=0||m.damageCooldown!=0
                 ||m.floatGoal!=state||m.nativeBodyRandom||!knownCarryPeer(m)||!simpleVerticalBody(m,owner,m.column())
-                ||!(m.name.equals("minecraft:cow")||m.name.equals("minecraft:mooshroom")||m.name.equals("minecraft:pig")))return false;
+                ||!(m.name.equals("minecraft:cow")||m.name.equals("minecraft:mooshroom")||m.name.equals("minecraft:pig")));
+    }
+    private boolean tickNativeFarmFluidBoundary(Mob m,LiveItemEntities owner,StockFloatGoal.State state,boolean wasWet,
+            float distance,float nextStep,long gameTime){
+        if(!nativeFarmFluidBody(m,owner,state))return false;
         var voice=ResidentIdleAmbient.stock(m.name,m.appearance==null?"minecraft:classic":m.appearance.sound());
         var turn=world.nativeFarmFluidTravel(m.uuid,m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),m.velocity,
                 m.noGravity,m.age==0,wasWet,m.presentation.silent(),m.air,m.fallDistance,distance,nextStep,state,m.id,m.age+1,m.noAction+1,voice,
                 m.yaw,groundTemptBase(m),gameTime,m.name,p->magicLight(p,magicDarkening.getAsInt()),
-                m.ground,m.floatSupport,at->neutralAdultStep(m,at),wanted->isolatedDryCarry(m,wanted)&&owner.simpleCarryResidents(m.box(),wanted));
+                m.ground,m.floatSupport,m.floatSupportAnchor,at->neutralAdultStep(m,at),wanted->isolatedDryCarry(m,wanted)&&owner.simpleCarryResidents(m.box(),wanted));
         if(turn==null)return false;
         if(turn.splash()!=null)ambientSounds.accept(turn.splash());
         if(turn.goal().ambient()!=null)ambientSounds.accept(turn.goal().ambient());
@@ -4425,10 +4468,12 @@ final class LiveResidentMobs {
         m.pitch=m.look.tick(m.pos,m.eyeHeight(),nav!=null&&!nav.follow().done());
         m.look.body(m.pos,turn.move().position(),m.yaw);
         if(turn.movementSound()!=null)ambientSounds.accept(turn.movementSound());
+        var entry=m.pos;
         relocate(m,turn.move().position());m.velocity=turn.velocity();m.ground=turn.move().onGround();m.fallDistance=turn.fall();
         m.air=turn.air();m.airObserved=true;m.shallowWaterDistance=turn.distance();m.nextEmissionStep=turn.nextStep();
         m.floatGoal=turn.goal().next();m.floatWet=turn.wet();m.floatBoundary=true;
         m.floatSupport=m.ground?turn.move().support():null;
+        m.floatSupportAnchor=m.floatSupport==null?null:entry;
         if(nav!=null){
             nav.follow().publishRemaining(m.path);m.pathTarget=nav.follow().target();m.nativeGroundEntityPath=true;m.stockEntityPath=true;
         }

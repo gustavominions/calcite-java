@@ -362,14 +362,15 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             Vec3 velocity,boolean noGravity,boolean first,boolean wasWet,boolean silent,int air,double fall,float distance,float nextStep,
             StockFloatGoal.State before,int entity,int tick,int noAction,ResidentIdleAmbient.Kind voice,
             float yaw,double speed,long time,String species,java.util.function.ToDoubleFunction<BlockPos> light,
-            boolean entryGround,BlockPos entrySupport,java.util.function.Function<Vec3,ResidentIdleAmbient.Sound> stepVoice,
+            boolean entryGround,BlockPos entrySupport,Vec3 supportAnchor,java.util.function.Function<Vec3,ResidentIdleAmbient.Sound> stepVoice,
             java.util.function.Predicate<Vec3> isolated){
         if(!headlessFrameAudienceFree()||nativeRainActive.getAsBoolean()||groundPost==null||voice==null
                 ||!shapes.pinnedStock()||!(residentFluids instanceof LiveFluidCurrents delegate)||eyes<.4F
                 ||!LiveItemEntities.boundedDryCarry(velocity)||!Double.isFinite(fall)||fall<0
                 ||air<0||air>300||!Float.isFinite(distance)||distance<0||!Float.isFinite(nextStep)||nextStep<1)return null;
         var priorNav=before.navigation();
-        if(priorNav!=null&&(priorNav.follow().waiting()||priorNav.fence()!=null&&!nativeGroundFollowCurrent(priorNav.fence())))return null;
+        if(priorNav!=null&&(priorNav.follow().waiting()&&priorNav.fence()==null
+                ||priorNav.fence()!=null&&!nativeGroundFollowCurrent(priorNav.fence())))return null;
         double half=width/2F;
         var body=new Aabb(feet.x()-half,feet.y(),feet.z()-half,feet.x()+half,feet.y()+height,feet.z()+half);
         var plan=residentReadPlan();var reads=new OrdinaryStockFluidReads(delegate,plan,true);
@@ -381,9 +382,18 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             // to the center cell over water. Never infer bare OnGround
             // from a saved or projected foot height.
             if(priorNav==null||wet||entrySupport==null||feet.y()!=entrySupport.y()+1d
-                    ||!inertEscapeCube(level.block(entrySupport).orElse(-1))
-                    ||body.minX()>=entrySupport.x()+1d||body.maxX()<=entrySupport.x()
-                    ||body.minZ()>=entrySupport.z()+1d||body.maxZ()<=entrySupport.z())return null;
+                    ||!inertEscapeCube(level.block(entrySupport).orElse(-1)))return null;
+            if(body.minX()>=entrySupport.x()+1d||body.maxX()<=entrySupport.x()
+                    ||body.minZ()>=entrySupport.z()+1d||body.maxZ()<=entrySupport.z()){
+                // BodyKinematics.support retries at the old horizontal
+                // footprint after a vertical clip followed by stepping off.
+                // Retain that actual preceding accepted anchor, never
+                // infer a supporting block from a saved OnGround bit.
+                if(supportAnchor==null||!ChunkPos.containing(feet.x(),feet.z()).equals(ChunkPos.containing(supportAnchor.x(),supportAnchor.z()))
+                        ||!LiveItemEntities.boundedDryCarry(new Vec3(feet.x()-supportAnchor.x(),0,feet.z()-supportAnchor.z()))
+                        ||supportAnchor.x()-half>=entrySupport.x()+1d||supportAnchor.x()+half<=entrySupport.x()
+                        ||supportAnchor.z()-half>=entrySupport.z()+1d||supportAnchor.z()+half<=entrySupport.z())return null;
+            }
         }
         // No oxygen attributes or water breathing are admitted. Refilling
         // and decrement belong to this actual base observation, not the end.
@@ -420,6 +430,15 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         StockGroundMotion.Move control;
         if(navState!=null){
             var nav=navState.follow();
+            var fence=navState.fence();
+            // Navigation.tick's postponed recompute follows the goal
+            // pass, using the actual new base liquid/ground observation.
+            // Airborne dry retains the pending request and old cursor.
+            if(nav.waiting()&&nav.recomputeDue(time,wet||entryGround)){
+                var found=farmFloatRecompute(feet,nav.target(),width,height,wet,plan);
+                if(found==null)return null;
+                fence=found.fence();nav.recomputed(found.path(),time);
+            }
             var temp=nav.done()?feet:farmFluidTemp(feet,wet,plan);if(temp==null)return null;
             var waypoint=nav.tickAt(feet,width,wet||entryGround,time,temp);
             if(waypoint!=null){
@@ -442,7 +461,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 plan.load(StockLanding.onBlock(level,feet,entrySupport,.500001F));
             }
             control=StockGroundMotion.control(feet,pushed,yaw,entryGround,nav.wanted(),nav.moveSpeed(),navState.jump(),false,wet,goal.jump());
-            goal=new StockFloatGoal.Turn(goal.next().withNavigation(new StockFloatGoal.Navigation(nav,navState.fence(),
+            goal=new StockFloatGoal.Turn(goal.next().withNavigation(new StockFloatGoal.Navigation(nav,fence,
                     navState.strolling(),navState.target(),control.jump())),goal.jump(),goal.ambient());
         }else{
             control=StockGroundMotion.control(feet,pushed,yaw,false,null,0,StockGroundMotion.Jump.REST,false,wet,goal.jump());
@@ -455,12 +474,12 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         boolean sameShell=(floor(shell.minX())>>4)==(floor(shell.maxX())>>4)
                 &&(floor(shell.minZ())>>4)==(floor(shell.maxZ())>>4);
         if(!sameShell){
-            // A dry grounded continuation can prove the conservative
-            // surrounding shell in another already held owner, just
-            // as the existing grounded sweep does. Its actual native
-            // collision/read footprint still belongs to the one key.
+            // A retained dry bank continuation (grounded or its
+            // actual next jump/fall) can prove the conservative shell
+            // in another already held owner. Its actual native
+            // collision/read footprint must still stay in one key.
             var actualShell=swept.inflate(1,1,1);
-            if(!entryGround||wet||simpleDryCover(feet,width,height,wanted)==null
+            if(navState==null||wet||simpleDryCover(feet,width,height,wanted)==null
                     ||(floor(actualShell.minX())>>4)!=(floor(actualShell.maxX())>>4)
                     ||(floor(actualShell.minZ())>>4)!=(floor(actualShell.maxZ())>>4))return null;
         }
@@ -492,8 +511,11 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             // displacement and support come from native-style step
             // solver, not endpoint rounding or legacy projected ground.
             // The grounded immersion owner and arbitrary clipping
-            // remain distinct; this lane owns dry landings/ground.
-            if(navState==null||groundCandidate&&wet||!groundCandidate&&(!wet||!move.horizontalCollision()))return null;
+            // remain distinct. A retained source may also meet a
+            // whole-cube bank side during its dry jump after a real
+            // path replan. Its actual horizontal-only clip uses the
+            // identical held source (no roof or unproved contact).
+            if(navState==null||groundCandidate&&wet||!groundCandidate&&!move.horizontalCollision())return null;
             calcite.game.BodyKinematics.Move hit;
             try(var terrain=new HeldCollisionReads(level)){
                 hit=calcite.game.BodyKinematics.resolve(area->blocks(area,true,terrain),List.of(),body,feet,wanted,
@@ -700,6 +722,57 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         var temp=farmFluidTemp(feet,true,plan);if(temp==null)return null;
         follow.requestAt(found,temp,1.0);
         return new StockFloatGoal.Start(fence);
+    }
+    @Override public LiveItemEntities.FloatRepath nativeFloatRepath(Vec3 feet,BlockPos target,float width,float height,boolean wet){
+        if(passiveFarmDispatchReads==null)return null;
+        return farmFloatRecompute(feet,target,width,height,wet,passiveFarmDispatchReads);
+    }
+    /** Recompute's create_path with the old path taken out. Unlike
+     * move_along, it does not trim the path or reset its movement
+     * modifier and last-stuck anchor, even for identical node lists. */
+    private LiveItemEntities.FloatRepath farmFloatRecompute(Vec3 feet,BlockPos target,float width,float height,boolean wet,
+            NativeResidentChunkReads.Plan plan){
+        if(target==null||!headlessFrameAudienceFree()||!stockGroundNavigation()
+                ||width<=0||width>=1||height<=0||height>2||feet.y()<minY+4||feet.y()>=maxY-4
+                ||target.y()<minY+4||target.y()>=maxY-4)return null;
+        var chunk=new ChunkPos(target.x()>>4,target.z()>>4);
+        if(!level.nativeResidentNowAfter(plan,chunk.pack()))return null;
+        plan.now(chunk.x(),chunk.z());
+        // Native surface_of re-normalizes the actual retained target.
+        // Every probe is in the same proved FULL column. Only the
+        // known stock air, liquid and neutral whole cubes are read.
+        try(var reads=new HeldCollisionReads(level)){
+            int y=target.y();
+            java.util.function.IntUnaryOperator state=at->{
+                if(at<minY||at>=maxY)throw StockGroundPath.Unproved.INSTANCE;
+                var p=new BlockPos(target.x(),at,target.z());int st=reads.state(p).orElse(-1);
+                if(!farmPathCell(st))throw StockGroundPath.Unproved.INSTANCE;
+                plan.load(p);return st;
+            };
+            int st=state.applyAsInt(y);
+            if(climbExitAir(st)){
+                int down=y-1;
+                while(down>=minY&&climbExitAir(state.applyAsInt(down)))down--;
+                if(down>=minY)y=down+1;
+                else{
+                    do{y++;st=state.applyAsInt(y);}while(climbExitAir(st));
+                    while(inertEscapeCube(st)){y++;st=state.applyAsInt(y);}
+                }
+            }else while(inertEscapeCube(st)){y++;st=state.applyAsInt(y);}
+            var goal=new BlockPos(target.x(),y,target.z());
+            int bx=floor(feet.x()),bz=floor(feet.z());
+            // The cache is put aside during actual A* search. The
+            // ordinary same held source and real region opening only.
+            for(int x=(bx-24)>>4;x<=(bx+24)>>4;x++)for(int z=(bz-24)>>4;z<=(bz+24)>>4;z++)plan.now(x,z);
+            var fence=nativeGroundFollowFence(feet);if(fence==null)return null;
+            if(farmPathScratch==null)farmPathScratch=new calcite.game.MobPathSearch.FarmScratch();
+            var found=StockGroundPath.findWaterGeometry(feet,goal,width,height,minY,shapes,at->{
+                int cell=reads.state(at).orElse(-1);
+                if(!farmPathCell(cell))throw StockGroundPath.Unproved.INSTANCE;
+                return cell;
+            },this::farmFluidWater,farmPathScratch,wet);
+            return new LiveItemEntities.FloatRepath(fence,found);
+        }catch(StockGroundPath.Unproved refused){return null;}
     }
     private boolean farmFluidWater(int state){return state>0&&state<shapes.stateCount()&&registry.blockType(state)==WATER_TYPE;}
     /** Exact active dry selector with the native path refusal, not a
@@ -4856,7 +4929,13 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return new StockGroundFollow.Fence(List.copyOf(rows),farmNeutral);
     }
     @Override public StockGroundFollow.Fence nativePassiveFarmAfterEdit(StockGroundFollow.Fence fence,LiveItemEntities.PassiveFarmShape edit){
-        if(fence==null||!fence.farmNeutral()||!headlessFrameAudienceFree())return null;
+        return farmAfterEdit(fence,edit,true);
+    }
+    @Override public StockGroundFollow.Fence nativeFloatAfterEdit(StockGroundFollow.Fence fence,LiveItemEntities.PassiveFarmShape edit){
+        return farmAfterEdit(fence,edit,false);
+    }
+    private StockGroundFollow.Fence farmAfterEdit(StockGroundFollow.Fence fence,LiveItemEntities.PassiveFarmShape edit,boolean neutral){
+        if(fence==null||fence.farmNeutral()!=neutral||!headlessFrameAudienceFree())return null;
         var changed=new ChunkPos(edit.at().x()>>4,edit.at().z()>>4);
         var rows=new ArrayList<StockGroundFollow.Column>(fence.columns().size());
         boolean saw=false;
@@ -4867,15 +4946,15 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 var body=level.editable(row.pos()).map(calcite.world.SavedChunkFeed.LoadedChunk::world).orElse(null);
                 if(body==null||body!=row.body().get())return null;
                 if(!row.pos().equals(changed)){
-                    if(body.stockFarmPathVersion()!=row.version())return null;
+                    if((neutral?body.stockFarmPathVersion():body.blockVersion())!=row.version())return null;
                     rows.add(row);continue;
                 }
-                if(body!=edit.body()||row.residency()!=edit.residency()||row.version()!=edit.beforeFarm()
+                if(body!=edit.body()||row.residency()!=edit.residency()||row.version()!=(neutral?edit.beforeFarm():edit.beforeBlock())
                         ||body.blockVersion()!=edit.beforeBlock()+1||body.stockFarmPathVersion()!=body.blockVersion())return null;
-                rows.add(new StockGroundFollow.Column(row.pos(),row.residency(),row.body(),body.stockFarmPathVersion()));saw=true;
+                rows.add(new StockGroundFollow.Column(row.pos(),row.residency(),row.body(),neutral?body.stockFarmPathVersion():body.blockVersion()));saw=true;
             }
         }catch(IOException e){throw new IllegalStateException("could not check committed passive path edit",e);}
-        return saw?new StockGroundFollow.Fence(List.copyOf(rows),true):null;
+        return saw?new StockGroundFollow.Fence(List.copyOf(rows),neutral):null;
     }
     private NativeResidentChunkReads.Plan passiveFarmDispatchReads;
     @Override public boolean beginPassiveFarmDispatch(){

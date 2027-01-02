@@ -407,7 +407,7 @@ public final class LiveItemEntities {
                 boolean noGravity,boolean first,boolean wasWet,boolean silent,int air,double fall,float distance,float nextStep,
                 StockFloatGoal.State before,int entity,int tick,int noAction,ResidentIdleAmbient.Kind voice,
                 float yaw,double speed,long time,String species,java.util.function.ToDoubleFunction<BlockPos> light,
-                boolean entryGround,BlockPos entrySupport,java.util.function.Function<Vec3,ResidentIdleAmbient.Sound> stepVoice,
+                boolean entryGround,BlockPos entrySupport,Vec3 supportAnchor,java.util.function.Function<Vec3,ResidentIdleAmbient.Sound> stepVoice,
                 java.util.function.Predicate<Vec3> isolated){return null;}
         /** Exact ordinary stock GroundPathNavigation target projection, where owned.
          * Detached or unproved terrain adapters retain their previous navigation lane. */
@@ -442,9 +442,11 @@ public final class LiveItemEntities {
                 StockGroundFollow.Fence prior,List<BlockPos> remaining){return null;}
         default StockGroundFollow.Fence nativePassiveFarmFollowFence(Vec3 feet){return nativeGroundFollowFence(feet);}
         default StockGroundFollow.Fence nativePassiveFarmAfterEdit(StockGroundFollow.Fence fence,PassiveFarmShape edit){return null;}
+        default StockGroundFollow.Fence nativeFloatAfterEdit(StockGroundFollow.Fence fence,PassiveFarmShape edit){return null;}
         default boolean beginPassiveFarmDispatch(){return false;}
         default boolean acceptPassiveFarmDispatch(){return false;}
         default void discardPassiveFarmDispatch(){}
+        default FloatRepath nativeFloatRepath(Vec3 feet,BlockPos target,float width,float height,boolean wet){return null;}
         default calcite.game.MobPathSearch.Path nativePassiveFarmRepath(Vec3 feet,BlockPos target,float width,float height){return null;}
         default StockGroundFollow.Fence nativeGroundBlazeFence(Vec3 feet){return null;}
         default boolean nativeGroundFollowCurrent(StockGroundFollow.Fence fence){return false;}
@@ -1298,6 +1300,8 @@ public final class LiveItemEntities {
 
     /** Actual direct command edit receipt. A reference to the already
      * held body is lent only for this synchronous callback. */
+    // Non-null cut may prove a native search whose result is no path.
+    record FloatRepath(StockGroundFollow.Fence fence,calcite.game.MobPathSearch.Path path){}
     record PassiveFarmShape(BlockPos at,calcite.world.WorldChunk body,long residency,long beforeBlock,long beforeFarm,long time){}
     void passiveFarmShapeChanged(PassiveFarmShape edit){
         check();

@@ -36,19 +36,24 @@ final class StockGroundPath {
     static MobPathSearch.Path find(Vec3 feet,BlockPos goal,float width,float height,int minY,
                                    MovementShapeCatalog shapes,VanillaPathTerrain.Level held,int range,int reach,boolean floats,int maxFall,
                                    MobPathSearch.FarmScratch scratch){
-        return find(feet,goal,width,height,minY,shapes,held,range,reach,floats,maxFall,scratch,null);
+        return find(feet,goal,width,height,minY,shapes,held,range,reach,floats,maxFall,scratch,null,false);
     }
     static MobPathSearch.Path findFloating(Vec3 feet,BlockPos goal,float width,float height,int minY,
             MovementShapeCatalog shapes,VanillaPathTerrain.Level held,java.util.function.IntPredicate water,
             MobPathSearch.FarmScratch scratch){
-        return find(feet,goal,width,height,minY,shapes,held,16,1,true,3,scratch,water);
+        return findWaterGeometry(feet,goal,width,height,minY,shapes,held,water,scratch,true);
+    }
+    static MobPathSearch.Path findWaterGeometry(Vec3 feet,BlockPos goal,float width,float height,int minY,
+            MovementShapeCatalog shapes,VanillaPathTerrain.Level held,java.util.function.IntPredicate water,
+            MobPathSearch.FarmScratch scratch,boolean floating){
+        return find(feet,goal,width,height,minY,shapes,held,16,1,true,3,scratch,water,floating);
     }
     static VanillaPathTerrain rawTerrain(VanillaPathTerrain.Level held,int minY,MovementShapeCatalog shapes){
         return new VanillaPathTerrain(held,minY,STATES,shapes);
     }
     private static MobPathSearch.Path find(Vec3 feet,BlockPos goal,float width,float height,int minY,
             MovementShapeCatalog shapes,VanillaPathTerrain.Level held,int range,int reach,boolean floats,int maxFall,
-            MobPathSearch.FarmScratch scratch,java.util.function.IntPredicate water){
+            MobPathSearch.FarmScratch scratch,java.util.function.IntPredicate water,boolean floating){
         double half=width/2.0;
         var bounds=new Aabb(feet.x()-half,feet.y(),feet.z()-half,feet.x()+half,feet.y()+height,feet.z()+half);
         var terrain=new VanillaPathTerrain(held,minY,STATES,shapes)
@@ -65,7 +70,7 @@ final class StockGroundPath {
         // WalkNodeEvaluator.getStart: grounded at floor(y + .5), then
         // first viable corner of the actual body when its center rejects.
         int y=floor(feet.y()+.5);
-        if(water!=null){
+        if(floating){
             // WalkNodeEvaluator.getStart: the last water cell, not the
             // first air of Navigation.getTempMobPos. Held reader bounds
             // the actual scan, and may refuse unknown source geometry.

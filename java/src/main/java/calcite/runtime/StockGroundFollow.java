@@ -106,7 +106,7 @@ final class StockGroundFollow {
     }
     boolean waiting(){return delayed;}
     long lastRecompute(){return lastRecompute;}
-    boolean recomputeDue(long time,boolean ground){return time-lastRecompute>20&&ground;}
+    boolean recomputeDue(long time,boolean canUpdate){return time-lastRecompute>20&&canUpdate;}
     void delayRecompute(){delayed=true;}
     boolean nearChangedBlock(Vec3 feet,BlockPos cell){
         if(delayed||done())return false;
@@ -121,8 +121,8 @@ final class StockGroundFollow {
      * then put_path resets next even for identical nodes. Unlike
      * move_along this does not change the speed or stuck-check anchor. */
     void recomputed(MobPathSearch.Path found,long time){
-        Objects.requireNonNull(found);target=found.target();
-        putPath(found,++made);resetTimeout();
+        if(found==null)putPath(null,0);
+        else{target=found.target();putPath(found,++made);resetTimeout();}
         lastRecompute=time;delayed=false;
     }
     boolean done(){return path==null||next>=path.nodes().size();}

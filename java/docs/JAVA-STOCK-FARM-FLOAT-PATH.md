@@ -60,9 +60,40 @@ first dry candidate must succeed before the transfer is committed;
 no path ID, cursor, ambient/RNG clock or movement emission distance
 is recreated. The existing dry owner can then handle its actual
 direct local shape edits and immediate/delayed replans under its
-original gates. Mixed-water re-search, a changed/unheld prior fence,
-or a grounded positive new path before this verified handoff are
-not simulated as successful.
+original gates. The retained Float owner now also consumes the actual
+direct stock shape send before this dry handoff. The strict fence
+must bind the same held body/residency and exact old block version
+to the one committed neutral air/cube change. All other holder
+versions remain exact. The existing dry passive fence remains a
+separate owner and is not relaxed.
+
+The native remaining-path sphere is tested at the send, and
+recompute checks time since last recompute (>20), using the preceding
+actual body ground/liquid latch. A deferred request keeps the
+original cursor, and Navigation.tick retries after goals using the
+new real liquid/ground observation. The retained target is normalized
+again, native now/open_region are replayed, the pathfinder's water
+floor is independent of the actual start (float scan versus grounded),
+and no trim or move_along anchor reset is invented for recompute.
+Replacement releases the old cursor/identity, retains the speed,
+and does not reconstruct RNG or controls. A proved failed search
+is distinct from an unproved candidate.
+
+An ordinary air/cube edit is still refused if it occupies the current
+body or removes its current known supporting block. Its next body
+move must prove the actual changed geometry. For an accepted
+dry jump beside the new whole cube the same real horizontal-only
+clip is used; dry roof contacts and grounded fluid entry are not
+simulated. When vertical clipping is immediately followed by
+stepping off the bank, support can come from the previous horizontal
+footprint, as in native BodyKinematics.support. The uninterrupted
+accepted body alone retains this actual anchor; it is cleared on
+retirement or transferred ownership, and checked against the same
+known support. A retained dry airborne path near a column edge
+must still prove its whole conservative shell and actual native
+one-column read footprint. Unsupported dynamic geometry, a changed/
+unheld unrelated prior fence, other actors, and new unproved search
+admission remain refused.
 
 ## comparison
 
@@ -125,3 +156,51 @@ The historical three positive destination refusals in
 body/path/RNG and ordered held reads (417 exact turns overall).
 The previous 1,566-frame stock fluid boundary suite and 9,710-frame
 static shape suite remain exact.
+
+
+## native direct shape replan comparison
+
+`stock_farm_float_repath_fixture.calx` uses the same pinned native
+source and real `Entities.renavigate_changed`/sent-block log, not a
+detached path search. Two water-bank elevations, three admitted
+farm species, timed air→stone→air→stone edits and two pig dry-airborne
+edits exercise the actual native navigation in 14 complete 160-turn
+routes. The fourth numeric scenario field is the edit profile here
+(the original fixture's cold-cut field is zero in its continuous
+routes).
+
+The complete compressed resource contains 6,758 rows, raw SHA-256
+`62f290d770208b174c4396ac938b999fe43a9a834f0ff99092291323549c56d7`,
+gzip SHA-256
+`78f125ef0b13dd42d505291a5d20aee401c63bc8be801d7477ac92fd6a15f625`.
+Reproduce with pinned compiler/source, release x86-64-v3 and
+gzip -n -9. `StockFarmFloatPathOwnerTest repath` loads that witness,
+validates the raw digest and drives the actual `LivePlayWorld`
+direct stock replacement callback and real saved level/entity owners.
+
+* 2,240 exact physical states (1,654 wet, 586 dry), 2,220 real path
+  identity/cursor/full-node states, 2,200 previous/next pairs,
+  14 complete cold Anvil endpoints.
+* All 38 actual within-sphere edits; 12 immediate recalculations
+  with changed complete node lists and 26 delayed requests/retries,
+  including two requests sent during dry air and retried when the
+  body reaches ground. Actual path IDs, released cursor and removed
+  full old path, RNG, complete node list and recompute clock are
+  checked at synchronous sends and every body turn; the ordinary
+  four FULL slots and ordered UNKNOWN rows stay native-exact.
+* 20 native bank leaps, 144 signed-zero frames, 480 grounded
+  states, 18 actual safe landings and 24 STEP receipts. Six
+  complete transfers to the existing grounded owner.
+* Each intended block value is decoded from the actual saved Anvil
+  terrain. All physical block values in the nine columns are
+  checked against the initial terrain plus just the actual edits.
+  Ordinary relighting can change adjacent chunk bytes, so unchanged
+  light bytes are not asserted for the edited routes.
+* A separate real direct write without a matching send receipt
+  preserves the old strict fence and retires its stale navigation
+  on the next turn; the physical entity remains owned.
+
+The original 6,804 accepted Float states, 36 strict older cache
+seam refusals, and two independent off-sphere routes (320 states total)
+remain unchanged. This is not general arbitrary block mutation or
+complete whole-server entity parity.
