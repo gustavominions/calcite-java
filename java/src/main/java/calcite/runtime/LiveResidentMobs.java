@@ -279,6 +279,7 @@ final class LiveResidentMobs {
         WorldgenRandom.Legacy.State terminalFarmDeathRandom;
         StockFloatGoal.State floatGoal;
         boolean floatWet,floatBoundary;
+        BlockPos floatSupport;
         StockDryStroll.State dryStroll;
         StockSheepEat.State sheepEat;
         StockSheepTravel sheepTravel;
@@ -292,7 +293,7 @@ final class LiveResidentMobs {
         StockChickenTravel chickenTravel;
         void retireFloat(){
             if(floatGoal!=null&&floatGoal.navigation()!=null){path.clear();pathTarget=null;nativeGroundEntityPath=false;stockEntityPath=false;}
-            floatGoal=null;floatWet=false;floatBoundary=false;
+            floatGoal=null;floatWet=false;floatBoundary=false;floatSupport=null;
         }
         void retireSavedAmbient(){
             retireFloat();dryStroll=null;
@@ -2299,7 +2300,7 @@ final class LiveResidentMobs {
             m.dryStroll=null;
         }
         if(m.floatGoal!=null){
-            if(tickNativeFloatGoal(m,owner,gameTime)){
+            if(tryNativeFloatDryHandoff(m,from,owner,gameTime)||tickNativeFloatGoal(m,owner,gameTime)){
                 tickAnimal(m,owner,activate);turn.complete(BodyPost.GROUND,from);
                 return;
             }
@@ -4372,10 +4373,37 @@ final class LiveResidentMobs {
         finishOrdinaryBodyRain(m,true);
         return true;
     }
+    /** Same actual body/selector/navigation lifetime enters the
+     * already proved ordinary dry grounded owner. Neither reseeding nor
+     * recreating the path (including its released-cursor history).
+     * The first dry continuation must succeed before this transfer is
+     * committed; otherwise the intact fluid owner may still continue. */
+    private boolean tryNativeFloatDryHandoff(Mob m,ChunkPos from,LiveItemEntities owner,long time)throws IOException{
+        var old=m.floatGoal;var nav=old==null?null:old.navigation();
+        if(nav==null||nav.fence()==null||nav.follow().done()||nav.follow().waiting()
+                ||old.running()||!nav.strolling()||!m.floatBoundary||m.floatWet||!m.ground||m.floatSupport==null
+                ||m.noGravity||m.fallDistance!=0||m.noAction<100||m.movementEmissionLost||m.pigStroll!=null
+                ||mobs.size()!=1||owner==null||!players.isEmpty()||!nearbyPlayers.isEmpty()||!naturalPlayers.isEmpty()
+                ||!canonicalFarmStroll(m)||!owner.simpleCarryResidents(m.box(),SavedBodyMotion.REST))return false;
+        var fence=world.nativeFloatDryHandoffFence(m.pos,(float)m.width(),(float)m.height(),nav.fence(),nav.follow().remaining());
+        if(fence==null)return false;
+        float oldDistance=m.moveEmissionDistance;var oldJump=m.farmStrollJump;var oldSupport=m.floatSupport;
+        m.floatGoal=null;m.floatWet=false;m.floatBoundary=false;m.floatSupport=null;
+        m.moveEmissionDistance=m.shallowWaterDistance;m.farmStrollJump=nav.jump();
+        m.pigStroll=new StockPigStroll.State(new StockGroundMotion.Voice(old.random(),old.ambientTime()),old.look(),
+                nav.strolling(),nav.target(),nav.follow(),fence);
+        if(tickNativeFarmStroll(m,from,owner,time))return true;
+        // All regular pig/cow candidate effects occur only after the
+        // accepted read/collision receipt; failure leaves these values
+        // as the old source, not a partially started dry selector.
+        m.pigStroll=null;m.moveEmissionDistance=oldDistance;m.farmStrollJump=oldJump;
+        m.floatGoal=old;m.floatBoundary=true;m.floatSupport=oldSupport;
+        return false;
+    }
     private boolean tickNativeFarmFluidBoundary(Mob m,LiveItemEntities owner,StockFloatGoal.State state,boolean wasWet,
             float distance,float nextStep,long gameTime){
         if(owner==null||mobs.size()!=1||!players.isEmpty()||!nearbyPlayers.isEmpty()||!naturalPlayers.isEmpty()
-                ||ambientSounds==null||m.ground||m.noAi()||m.health!=m.type.health()||m.fireTicks!=0||m.air<0||m.air>300
+                ||ambientSounds==null||m.ground&&(state.navigation()==null||m.floatSupport==null)||m.noAi()||m.health!=m.type.health()||m.fireTicks!=0||m.air<0||m.air>300
                 ||m.stuck!=LiveItemEntities.ResidentStuck.NONE||m.pendingLidMove||m.wanderTarget!=null
                 ||state.navigation()==null&&(!m.path.isEmpty()||m.yaw!=0)||m.target!=null||m.mate!=null||!Float.isFinite(m.yaw)||!Float.isFinite(m.pitch)
                 ||m.look==null||m.home!=null||!m.persistent()||m.panicTicks!=0||m.frozenTicks!=0||m.damageCooldown!=0
@@ -4385,7 +4413,7 @@ final class LiveResidentMobs {
         var turn=world.nativeFarmFluidTravel(m.uuid,m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),m.velocity,
                 m.noGravity,m.age==0,wasWet,m.presentation.silent(),m.air,m.fallDistance,distance,nextStep,state,m.id,m.age+1,m.noAction+1,voice,
                 m.yaw,groundTemptBase(m),gameTime,m.name,p->magicLight(p,magicDarkening.getAsInt()),
-                wanted->isolatedDryCarry(m,wanted)&&owner.simpleCarryResidents(m.box(),wanted));
+                m.ground,m.floatSupport,at->neutralAdultStep(m,at),wanted->isolatedDryCarry(m,wanted)&&owner.simpleCarryResidents(m.box(),wanted));
         if(turn==null)return false;
         if(turn.splash()!=null)ambientSounds.accept(turn.splash());
         if(turn.goal().ambient()!=null)ambientSounds.accept(turn.goal().ambient());
@@ -4396,10 +4424,11 @@ final class LiveResidentMobs {
         m.yaw=turn.yaw();
         m.pitch=m.look.tick(m.pos,m.eyeHeight(),nav!=null&&!nav.follow().done());
         m.look.body(m.pos,turn.move().position(),m.yaw);
-        if(turn.swim()!=null)ambientSounds.accept(turn.swim());
-        relocate(m,turn.move().position());m.velocity=turn.velocity();m.ground=false;m.fallDistance=turn.fall();
+        if(turn.movementSound()!=null)ambientSounds.accept(turn.movementSound());
+        relocate(m,turn.move().position());m.velocity=turn.velocity();m.ground=turn.move().onGround();m.fallDistance=turn.fall();
         m.air=turn.air();m.airObserved=true;m.shallowWaterDistance=turn.distance();m.nextEmissionStep=turn.nextStep();
         m.floatGoal=turn.goal().next();m.floatWet=turn.wet();m.floatBoundary=true;
+        m.floatSupport=m.ground?turn.move().support():null;
         if(nav!=null){
             nav.follow().publishRemaining(m.path);m.pathTarget=nav.follow().target();m.nativeGroundEntityPath=true;m.stockEntityPath=true;
         }

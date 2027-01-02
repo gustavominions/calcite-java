@@ -161,7 +161,7 @@ public final class LiveItemEntities {
     public record NativeLivingWater(Move move,Vec3 wanted,Vec3 velocity,float movedDistance){}
     record NativeFloatTravel(NativeLivingWater water,StockFloatGoal.Turn goal){}
     record NativeFarmFluidTravel(Move move,Vec3 velocity,double fall,boolean wet,int air,float distance,float nextStep,float yaw,
-            StockFloatGoal.Turn goal,ResidentIdleAmbient.Sound splash,ResidentIdleAmbient.Sound swim){}
+            StockFloatGoal.Turn goal,ResidentIdleAmbient.Sound splash,ResidentIdleAmbient.Sound movementSound){}
     record NativeDryStroll(Move move,Vec3 velocity,double fall,StockDryStroll.Turn goal){}
     public record LivingFall(calcite.game.BodyKinematics.Fall fall,ResidentStuck stuck){}
     /** An admitted unblocked dry travel and its ordered sticky contact result. */
@@ -407,6 +407,7 @@ public final class LiveItemEntities {
                 boolean noGravity,boolean first,boolean wasWet,boolean silent,int air,double fall,float distance,float nextStep,
                 StockFloatGoal.State before,int entity,int tick,int noAction,ResidentIdleAmbient.Kind voice,
                 float yaw,double speed,long time,String species,java.util.function.ToDoubleFunction<BlockPos> light,
+                boolean entryGround,BlockPos entrySupport,java.util.function.Function<Vec3,ResidentIdleAmbient.Sound> stepVoice,
                 java.util.function.Predicate<Vec3> isolated){return null;}
         /** Exact ordinary stock GroundPathNavigation target projection, where owned.
          * Detached or unproved terrain adapters retain their previous navigation lane. */
@@ -437,6 +438,8 @@ public final class LiveItemEntities {
 
 
         default StockGroundFollow.Fence nativeGroundFollowFence(Vec3 feet){return null;}
+        default StockGroundFollow.Fence nativeFloatDryHandoffFence(Vec3 feet,float width,float height,
+                StockGroundFollow.Fence prior,List<BlockPos> remaining){return null;}
         default StockGroundFollow.Fence nativePassiveFarmFollowFence(Vec3 feet){return nativeGroundFollowFence(feet);}
         default StockGroundFollow.Fence nativePassiveFarmAfterEdit(StockGroundFollow.Fence fence,PassiveFarmShape edit){return null;}
         default boolean beginPassiveFarmDispatch(){return false;}

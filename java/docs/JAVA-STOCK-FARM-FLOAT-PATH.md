@@ -40,14 +40,29 @@ a new actor or general dynamic navigation admission.
   clip; the actual resolved motion, signed-zero restitution,
   swim clock and jump-out probe (no collider and no liquid, actual
   held body/peer proof) are ordered before the inside/fall tail.
-  Ground contact, arbitrary shape/dynamic fluid, different holder
-  or peers, damage, and unknown path cache are still fenced.
+  The same actual retained body now owns its safe dry bank landing:
+  true supporting block, source restitution, STEP/HIT_GROUND order,
+  incoming-air versus grounded friction and original retained cursor.
+  Grounded fluid reentry, arbitrary dynamic shape, new holder or peers,
+  damage, and unknown path cache remain fenced.
 
 This adds no new peers, authentication, receiver authority, terrain
 mutation or admitted entity kind. A source withdrawal clears the
 owned path; a later body cut never reconstructs the previous RNG,
-path, or transient controls. Live ground transfer/recompute across
-unproved geometry changes remain separate.
+path, or transient controls.
+
+Once the actual dry grounded shell and every remaining flat path
+node have a complete neutral physical proof, the same uninterrupted
+selector and Navigation may transfer into the existing dry Stroll
+owner. The old strict path fence must be unchanged and cover the
+same holder identities as the new passive-farm fence. The actual
+first dry candidate must succeed before the transfer is committed;
+no path ID, cursor, ambient/RNG clock or movement emission distance
+is recreated. The existing dry owner can then handle its actual
+direct local shape edits and immediate/delayed replans under its
+original gates. Mixed-water re-search, a changed/unheld prior fence,
+or a grounded positive new path before this verified handoff are
+not simulated as successful.
 
 ## comparison
 
@@ -75,17 +90,38 @@ motion, Air and fall checked by a fresh body constructor. Transient
 path/RNG is never restored on cold loading. Terrain and holder sets
 remain unchanged.
 
-* 6,701 exact physical turns (4,524 wet, 2,177 dry).
-* 2,777 path ID/node/cursor frames (2,742 wet, 35 dry air),
-  18 actual starts, 39 cursor advances after starts,
-  2,777 exact previous/next node pairs.
-* 18 native swim sounds/receipts, four actual .3f32 bank leaps and
-  172 signed-zero restitution frames.
-* 72 exact cold body endpoints; 36 strict source path-cache seam
-  withdrawals and 3 genuine ground-contact withdrawals.
-  None of their native suffixes is counted as implemented.
+* 6,804 exact physical turns (4,524 wet, 2,280 dry), including the
+  three previously excluded bank landings and 103 grounded frames.
+* 2,852 path ID/node/cursor frames (2,742 wet, 110 dry),
+  18 actual starts, 49 cursor advances after starts,
+  2,848 exact previous/next node pairs and two actual path releases.
+* 18 native swim sounds/receipts, four actual .3f32 bank leaps,
+  172 signed-zero restitution frames, six STEP and three safe
+  HIT_GROUND receipts.
+* Two actual dry-owner transfers at native turn 140 (path #1,
+  cursor 6), and 42 exact post-transfer native states in the existing
+  grounded owner, including the two path completions/releases.
+* 72 exact cold body endpoints; only 36 original strict path-cache
+  seam withdrawals remain. None of their native suffixes is counted
+  as implemented.
+
+Two separate real Anvil-backed direct air->stone edits on the
+transferred paths exercise the existing passive shape dispatcher.
+Each edit is physically outside the native remaining-path
+recompute sphere and outside its body shell. The same path identity
+and cursor remain, the actual changed holder's version is rebound,
+no speculative request is added, and all 320 turns of these two
+independent routes remain source-equivalent to the unchanged native
+traces (not a new native edited-fixture claim). These duplicate
+routes are separate from the 6,804 unique accepted source states.
+The existing `StockFarmCohortOwnerTest repath` native comparison
+also passes 2,816 physical frames, 28 actual shape edits, 8 immediate
+replans, 12 delayed queue entries, 10 delayed retries, 4 exact
+detours and 8 actual getChunkNow cache rows. These are tests of the
+same existing dry edit/recompute owner now used by the handoff.
 
 The historical three positive destination refusals in
 `StockFloatWetStrollOwnerTest` now pass their actual native start
 body/path/RNG and ordered held reads (417 exact turns overall).
-The previous 1,566-frame stock fluid boundary suite remains exact.
+The previous 1,566-frame stock fluid boundary suite and 9,710-frame
+static shape suite remain exact.

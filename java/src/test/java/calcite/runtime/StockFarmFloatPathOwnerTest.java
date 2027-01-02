@@ -29,7 +29,15 @@ public final class StockFarmFloatPathOwnerTest {
     private static ListTag vec(Vec3 p){return new ListTag(6,List.of(new DoubleTag(p.x()),new DoubleTag(p.y()),new DoubleTag(p.z())));}
     private static Object field(Object o,String name)throws Exception{var f=o.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(o);}
     private static Object mob(LiveItemEntities o)throws Exception{return ((Map<?,?>)field(field(o,"mobs"),"mobs")).get(ID);}
-    private static StockFloatGoal.State state(LiveItemEntities o)throws Exception{return (StockFloatGoal.State)field(mob(o),"floatGoal");}
+    private static StockFloatGoal.State state(LiveItemEntities o)throws Exception{
+        var m=mob(o);var floating=(StockFloatGoal.State)field(m,"floatGoal");
+        if(floating!=null)return floating;
+        var dry=(StockPigStroll.State)field(m,"pigStroll");
+        if(dry==null)return null;
+        // Test projection of already transferred real source clocks.
+        return new StockFloatGoal.State(dry.voice().random(),false,dry.voice().quiet(),dry.look(),
+                new StockFloatGoal.Navigation(dry.nav(),dry.fence(),dry.running(),dry.target(),(StockGroundMotion.Jump)field(m,"farmStrollJump")));
+    }
     private static CompoundTag row(Cut cut){
         var f=new LinkedHashMap<String,Tag>();
         f.put("id",new StringTag("minecraft:"+SPECIES.get(cut.kind)));f.put("UUID",LiveItemEntities.uuidTag(ID));
@@ -86,30 +94,30 @@ public final class StockFarmFloatPathOwnerTest {
     private static int stop(Cut cut){
         if(cut.seed==686)return cut.noGravity?99:11;
         if(cut.seed==5219)return 5;
-        if(cut.kind==2&&cut.seed==13&&!cut.noGravity)return cut.scenario==0?146:117;
         return 161;
     }
     private static double positiveZero(double v){return v==0?0:v;}
-    private static int[] route(Path path,StockAnimalStepOwnerTest.Store store,Cut cut,List<Expected> rows)throws Exception{
+    private static int[] route(Path path,StockAnimalStepOwnerTest.Store store,Cut cut,List<Expected> rows,boolean remoteEdit)throws Exception{
         var readBefore=new TreeMap<Long,byte[]>();
         var disk=new ItemEntityAnvil(path);disk.initializeIfAbsent(C,List.of(row(cut)),0,()->{});
-        int turns=0,wet=0,dry=0,splash=0,swim=0,breaths=0,current=0,refill=0,cold=0,refused=0,pathFrames=0,pathStarts=0,strolling=0,wetPath=0,dryPath=0,aboutFrames=0,advances=0,jumpOut=0,signedZero=0;
+        int turns=0,wet=0,dry=0,splash=0,swim=0,breaths=0,current=0,refill=0,cold=0,refused=0,pathFrames=0,pathStarts=0,strolling=0,wetPath=0,dryPath=0,aboutFrames=0,advances=0,jumpOut=0,signedZero=0,grounded=0,landings=0,steps=0,releases=0,handoffs=0,handedFrames=0,edits=0;
         var sounds=new ArrayList<ResidentIdleAmbient.Sound>();var events=new ArrayList<LiveItemPhysics.GroundLanding>();
-        try(var level=new TicketedStockLevel(4,1,store,p->{throw new AssertionError("generation");},new StockAnimalStepOwnerTest.Immediate(),true,TICKS,()->0L,BOUNDS);var hold=level.holdSpawn(C)){
+        var clock=new java.util.concurrent.atomic.AtomicLong();
+        try(var level=new TicketedStockLevel(4,1,store,p->{throw new AssertionError("generation");},new StockAnimalStepOwnerTest.Immediate(),true,TICKS,clock::get,BOUNDS);var hold=level.holdSpawn(C)){
             level.restoreTickets(ALL.stream().map(p->new TicketSavedData.Restored(p,new ChunkTickets.Ticket(ChunkTickets.Type.ENDER_PEARL,31))).toList());
             for(var p:ALL)StockLocalBlockCommandOwnerTest.load(level,p);
             level.promoteWaitingBodies();level.settleBetweenTicks();for(var p:ALL)readBefore.put(p.pack(),store.read(p).orElseThrow().bytes());
             var owner=open(level,disk,cut,cut.first,sounds,events,ALL);var held=owner.loadedColumns();
             eq(held.size(),9,"already held physical bodies");eq(owner.mobViews().size(),1,"existing admitted resident");
-            int oldAir=300,lastCursor=0;long lastPath=-1;
+            int oldAir=300,lastCursor=0;long lastPath=-1;boolean oldGround=false,handed=false;double oldFall=0;
             for(var expected:rows){
                 var p=expected.p;int t=Integer.parseInt(p[7]);String why=cut+" turn "+t;
                 if(state(owner)==null)throw new AssertionError(why+" no Float initial state");
-                level.clearResidentReadSlots();sounds.clear();events.clear();owner.tick(List.of(C),t,2);
+                clock.set(t);level.clearResidentReadSlots();sounds.clear();events.clear();owner.tick(List.of(C),t,2);
                 var v=owner.mobViews().getFirst();var s=state(owner);
                 if(s==null){
                     eq(t,stop(cut),why+" exact unchanged scope boundary");
-                    eq(b(p,18),cut.seed==13,why+" native ground or strict source seam");
+                    eq(b(p,18),false,why+" strict source cache seam, not a grounded withdrawal");
                     eq(b(p,28),true,why+" actual native Stroll retained/starting");
                     eq(owner.nativeGroundEntityPath(ID),null,why+" retired path publication");
                     eq(cold,1,why+" last exact physical endpoint cold");
@@ -117,10 +125,22 @@ public final class StockFarmFloatPathOwnerTest {
                     refused++;break;
                 }
                 if(t==stop(cut))throw new AssertionError(why+" escaped strict boundary");
+                if(field(mob(owner),"pigStroll")!=null){
+                    handedFrames++;
+                    if(!handed){handed=true;handoffs++;
+                        var dryOwner=(StockPigStroll.State)field(mob(owner),"pigStroll");
+                        eq(dryOwner.fence()!=null&&dryOwner.fence().farmNeutral(),true,why+" handoff actual passive edit fence");
+                        eq(field(mob(owner),"floatGoal"),null,why+" original stream transferred rather than duplicated");
+                        System.out.println("HANDOFF "+why+" native cursor="+p[39]);
+                    }
+                }else if(handed)throw new AssertionError(why+" dry source not retained");
                 eq(v.entity(),Integer.parseInt(p[8]),why+" actual id");eq(v.uuid(),ID,why+" uuid");
                 long[] actual={bits(v.position().x()),bits(v.position().y()),bits(v.position().z()),bits(v.velocity().x()),bits(v.velocity().y()),bits(v.velocity().z()),bits(v.yaw()),bits(v.pitch()),bits(v.headYaw())};
                 for(int i=0;i<actual.length;i++)eq(actual[i],n(p,9+i),why+" body field "+i);
-                eq(v.ground(),b(p,18),why+" ground");eq(s.random().seed(),n(p,20),why+" native complete draw stream");
+                eq(v.ground(),b(p,18),why+" ground");if(v.ground())grounded++;
+                boolean landed=v.ground()&&!oldGround&&oldFall>0;
+                if(landed)landings++;
+                oldGround=v.ground();oldFall=Double.longBitsToDouble(n(p,19));eq(s.random().seed(),n(p,20),why+" native complete draw stream");
                 eq(field(mob(owner),"noAction"),Integer.parseInt(p[21]),why+" noAction");
                 eq(s.running(),b(p,22),why+" Float running");
                 eq(s.ambientTime(),Integer.parseInt(p[23]),why+" ambient time");
@@ -137,6 +157,9 @@ public final class StockFarmFloatPathOwnerTest {
                 if(nav!=null){
                     var goal=nav.target();
                     eq(bits(goal.x()+.5),n(p,34),why+" target x");eq(bits((double)goal.y()),n(p,35),why+" target y");eq(bits(goal.z()+.5),n(p,36),why+" target z");
+                }
+                if(lifetime!=null&&lifetime.id()==null&&lastPath>=0){releases++;lastPath=-1;
+                    eq(owner.nativeGroundEntityPath(ID),List.of(),why+" source completed/cleared real path");
                 }
                 if(lifetime!=null&&lifetime.id()!=null){
                     pathFrames++;
@@ -168,18 +191,49 @@ public final class StockFarmFloatPathOwnerTest {
                     eq(bits(sound.at().y()),n(sr,at+4),why+" sound y");eq(bits(sound.at().z()),n(sr,at+5),why+" sound z");
                     if(sound.kind().name().endsWith(".splash")){splash++;expectedPosts.add("minecraft:splash");}
                     if(sound.kind().name().endsWith(".swim")){swim++;expectedPosts.add("minecraft:swim");}
+                    if(sound.kind().name().endsWith(".step")){steps++;expectedPosts.add("minecraft:step");}
                 }
+                if(landed)expectedPosts.add("minecraft:hit_ground");
                 eq(events.stream().map(LiveItemPhysics.GroundLanding::event).toList(),expectedPosts,why+" source movement posts");
                 owner.flush(t,()->{});var f=new ItemEntityAnvil(path).read(C).entities().getFirst().children();
                 eq(f.get("Pos"),vec(v.position()),why+" physical Anvil pose");eq(f.get("Motion"),vec(v.velocity()),why+" physical Anvil velocity");
                 eq(f.get("fall_distance"),new DoubleTag(Double.longBitsToDouble(n(p,19))),why+" physical fall");
                 eq(f.get("Air"),new ShortTag(Short.parseShort(p[31])),why+" physical air");
                 eq(f.containsKey("floatGoal"),false,why+" transient selector not serialized");turns++;
+                if(remoteEdit&&handed&&edits==0){
+                    // The transferred actual path has one remaining node
+                    // and still owns the current source cursor. This
+                    // direct ordinary air->stone edit is outside its
+                    // native recompute sphere and outside the body shell.
+                    // Existing dry path dispatcher must retain the real
+                    // identity while rebinding only the changed holder.
+                    var before=(StockPigStroll.State)field(mob(owner),"pigStroll");
+                    var cell=new BlockPos(15,(int)v.position().y(),14);
+                    eq(before.nav().nearChangedBlock(v.position(),cell),false,why+" native edit outside source sphere");
+                    int stone=REG.blockStates().decode(new StringTag("minecraft:stone"));
+                    var changedChunk=level.editable(C).orElseThrow().world();
+                    long blockVersion=changedChunk.blockVersion();
+                    var eventsBefore=level.pendingResidentReadRows();
+                    var editor=new LivePlayWorld(level,true,e->{});editor.bindPassiveFarmShapes(owner::passiveFarmShapeChanged);
+                    eq(editor.directStockReplace(cell,0,stone,null,true),true,why+" actual direct shape edit");
+                    editor.flush();
+                    eq(changedChunk.blockVersion(),blockVersion+1,why+" physical shape version");
+                    var after=(StockPigStroll.State)field(mob(owner),"pigStroll");
+                    eq(after.nav().snapshotForTest(),before.nav().snapshotForTest(),why+" source outside-sphere path unchanged");
+                    eq(after.nav().lifetime(),before.nav().lifetime(),why+" actual same native path ID/cursor");
+                    eq(after.fence().farmNeutral(),true,why+" actual passive shape fence");
+                    var holder=after.fence().columns().stream().filter(c->c.pos().equals(C)).findFirst().orElseThrow();
+                    eq(holder.version(),changedChunk.stockFarmPathVersion(),why+" changed actual holder rebound");
+                    if(Objects.equals(after.fence(),before.fence()))throw new AssertionError(why+" edit did not rebind old path fence");
+                    eq(level.pendingResidentReadRows(),eventsBefore,why+" no speculative recompute loads");
+                    eq(SavedChunkFeed.decodeStock(store.read(C).orElseThrow(),BOUNDS).world().block(cell.x(),cell.y(),cell.z()),stone,why+" physical edit");
+                    eq(owner.loadedColumns(),held,why+" no new entity holders");edits++;
+                }
                 if(t==stop(cut)-1){
                     // Fresh physical reader and constructor on exactly the
                     // accepted region bytes. No recreated body state,
                     // no guessed retained transient path on cold loading.
-                    var copy=Files.createDirectories(path.resolveSibling("cold"));
+                    var copy=Files.createDirectories(path.resolveSibling(path.getFileName()+"-cold"));
                     Path original=path.resolve("r.0.0.mca"),target=copy.resolve("r.0.0.mca");
                     Files.copy(original,target);eq(Files.mismatch(original,target),-1L,why+" exact cold Anvil bytes");
                     var coldDisk=new ItemEntityAnvil(copy);eq(coldDisk.read(C).entities().getFirst().children(),f,why+" cold physical root");
@@ -192,9 +246,10 @@ public final class StockFarmFloatPathOwnerTest {
                 }
             }
             owner.unload(C);
-            for(var at:ALL)eq(Arrays.equals(store.read(at).orElseThrow().bytes(),readBefore.get(at.pack())),true,"unchanged physical terrain "+at);
+            if(!remoteEdit)for(var at:ALL)eq(Arrays.equals(store.read(at).orElseThrow().bytes(),readBefore.get(at.pack())),true,"unchanged physical terrain "+at);
+            else eq(edits,1,"transferred path real direct shape edit");
         }
-        return new int[]{turns,wet,dry,splash,swim,breaths,current,refill,cold,refused,pathFrames,pathStarts,strolling,wetPath,dryPath,aboutFrames,advances,jumpOut,signedZero};
+        return new int[]{turns,wet,dry,splash,swim,breaths,current,refill,cold,refused,pathFrames,pathStarts,strolling,wetPath,dryPath,aboutFrames,advances,jumpOut,signedZero,grounded,landings,steps,releases,handoffs,handedFrames,edits};
     }
     public static void main(String[] args)throws Exception{
         var rows=new LinkedHashMap<Cut,List<Expected>>();
@@ -209,19 +264,27 @@ public final class StockFarmFloatPathOwnerTest {
                 rows.computeIfAbsent(k,x->new ArrayList<>()).add(new Expected(p,s));
             }
         }
-        int[] totals=new int[19];var temp=Files.createTempDirectory("stock-farm-fluid");
+        int[] totals=new int[26],editedTotals=new int[26];var temp=Files.createTempDirectory("stock-farm-fluid");
         try{
             for(var e:rows.entrySet()){
                 var root=Files.createTempDirectory(temp,"cut");
                 try{
-                    var counts=route(root.resolve("entities"),terrain(root.resolve("region"),e.getKey().scenario),e.getKey(),e.getValue());
+                    var counts=route(root.resolve("entities"),terrain(root.resolve("region"),e.getKey().scenario),e.getKey(),e.getValue(),false);
                     for(int i=0;i<counts.length;i++)totals[i]+=counts[i];
                     System.out.println(e.getKey()+" "+Arrays.toString(counts));
+                    if(e.getKey().kind==2&&e.getKey().seed==13&&!e.getKey().noGravity&&e.getKey().scenario>0){
+                        var changed=route(root.resolve("edited-entities"),terrain(root.resolve("edited-region"),e.getKey().scenario),e.getKey(),e.getValue(),true);
+                        for(int i=0;i<changed.length;i++)editedTotals[i]+=changed[i];
+                    }
                 }finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
             }
         }finally{Files.deleteIfExists(temp);}
         eq(rows.size(),72,"native complete routes");
-        eq(Arrays.toString(totals),Arrays.toString(new int[]{6701,4524,2177,0,18,0,2777,0,72,39,2777,18,2777,2742,35,2777,39,4,172}),"exact accepted inventory");
-        System.out.println("farm Float exact turns/wet/dry/splash/swim/breaths/current/refill/cold/refusals/path frames/starts/strolling/wet path/dry path/about/advances/bank jumps/signed zero: "+Arrays.toString(totals));
+        eq(Arrays.toString(totals),Arrays.toString(new int[]{6804,4524,2280,0,18,0,2858,0,72,36,2852,18,2852,2742,110,2848,49,4,172,103,3,6,2,2,42,0}),"exact accepted inventory");
+        eq(editedTotals[0],320,"source-identical independent off-sphere edit routes");
+        eq(editedTotals[23],2,"actual edited dry transfers");
+        eq(editedTotals[25],2,"actual same-path fence rebinds");
+        System.out.println("two actual direct off-sphere edit routes, full native unedited source-equivalent comparisons "+Arrays.toString(editedTotals));
+        System.out.println("farm Float exact turns/wet/dry/splash/swim/breaths/current/refill/cold/refusals/path frames/starts/strolling/wet path/dry path/about/advances/bank jumps/signed zero/grounded/landings/steps/releases/handoffs/handed frames/edits: "+Arrays.toString(totals));
     }
 }
