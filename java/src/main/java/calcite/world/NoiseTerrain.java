@@ -305,6 +305,26 @@ public final class NoiseTerrain {
         return new CornerPlan(NativeWorldgenPlan.stock(source,built,lowered.columns(),grid,null),corners);
     }
 
+    /** Offline D2619 host oracle. Evaluate both native slot orders with
+     * this CPU owner. No device output, external plan or terrain admission.
+     * The first reverse-order cut supplies the stock plan, so constructing
+     * it does not require an extra fill. All forward cuts are recomputed. */
+    NativeWorldgenBatch.Check checkStockBatch(List<ChunkPos> input,int slice,Level level,boolean filling){
+        var spots=List.copyOf(input);
+        if(spots.isEmpty()||spots.size()>256||slice<0)throw new IllegalArgumentException("stock batch extent");
+        var first=spots.getLast();
+        if(filling){
+            var cut=cpuFillReference(first.x(),first.z(),level);
+            var batch=nativeStockPlan(cut,first.x(),first.z(),level).hostBatch();
+            return batch.check(spots,slice,cut.nativeWords(),
+                    p->cpuFillReference(p.x(),p.z(),level).nativeWords());
+        }
+        var cut=nativeStockCornerPlan(first.x(),first.z(),level);
+        var extent=stockPlanExtent(level);
+        return cut.plan().hostBatch().check(spots,slice,cut.reference().nativeWords(),
+                p->density.cpuCornerReference(p.x(),p.z(),extent.minY(),extent.height()).nativeWords());
+    }
+
     String nativeBlockText(NativeTerrainFill cut,int cx,int cz,Level level){
         cut.verify(this,cx,cz,level);
         var facts=ChunkProperties.vanilla26_4_1();

@@ -24,10 +24,11 @@ final class NativeWorldgenPlan {
     private final List<Integer> once,each,outputs;
     private final List<Pass> passes;
     private final int most;
+    private final boolean localStock;
 
     private NativeWorldgenPlan(String source,String options,boolean doubles,List<byte[]> constants,
-            List<Integer> once,List<Integer> each,List<Pass> passes,List<Integer> outputs,int most) {
-        this.source=source;this.options=options;this.doubles=doubles;
+            List<Integer> once,List<Integer> each,List<Pass> passes,List<Integer> outputs,int most,boolean localStock) {
+        this.source=source;this.options=options;this.doubles=doubles;this.localStock=localStock;
         this.constants=List.copyOf(constants);this.once=List.copyOf(once);this.each=List.copyOf(each);
         this.passes=List.copyOf(passes);this.outputs=List.copyOf(outputs);this.most=most;
         int first=1+constants.size()+once.size(),last=first+each.size();
@@ -51,7 +52,7 @@ final class NativeWorldgenPlan {
         var each=stockEach(n,nx,columns,flat,result,height,cells,filling);
         var passes=stockPasses(n,ny,flat,points,columns,cells,height,filling);
         var plan=new NativeWorldgenPlan(source,"-cl-fp32-correctly-rounded-divide-sqrt",true,
-                layers.constants(),once,each,passes,List.of(11),Math.max(1,Math.min(256,CHUNK_BYTES/result)));
+                layers.constants(),once,each,passes,List.of(11),Math.max(1,Math.min(256,CHUNK_BYTES/result)),true);
         plan.stockLayout(grid,fill);
         return plan;
     }
@@ -72,7 +73,7 @@ final class NativeWorldgenPlan {
         for(int i=0;i<n;i++)passes.add(new Pass(r.text(),r.count(),r.count(),r.sizes()));
         var outputs=r.sizes();int most=r.count();
         if(r.in.hasRemaining())throw invalid("trailing plan data");
-        return new NativeWorldgenPlan(source,options,useDoubles!=0,constants,once,each,passes,outputs,most);
+        return new NativeWorldgenPlan(source,options,useDoubles!=0,constants,once,each,passes,outputs,most,false);
     }
 
     byte[] write() {
@@ -84,6 +85,15 @@ final class NativeWorldgenPlan {
         for(var pass:passes){w.text(pass.kernel);w.count(pass.items);w.count(pass.once);w.sizes(pass.args);}
         w.sizes(outputs);w.count(most);
         return w.out.toByteArray();
+    }
+
+    /** Only the verified in-process translator may construct an offline
+     * host batch. Deserializing even an identical stock frame is not a
+     * way to acquire a producer or use device results. */
+    NativeWorldgenBatch hostBatch(){
+        if(!localStock)throw invalid("host geometry requires a locally constructed stock plan");
+        return new NativeWorldgenBatch(constants.stream().map(a->a.length).toList(),
+                once,each,passes,outputs.getFirst(),most);
     }
 
     long resultBytes() {
