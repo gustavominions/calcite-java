@@ -1,0 +1,200 @@
+// Native ordinary player base fluids + current, splash, Living.travel,
+// swim emission, inside collector and do_tick snap, pinned 0a957126.
+module test.stock_player_sprint_transition
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates}
+import world.chunk_reads.{ChunkReads,READ_FULL}
+import world.collision.{CollisionBlocks,pose_box,pose_size,eye_height}
+import world.body.{BodyFacts,EntitySound,splash_draws}
+import world.living.{Living,LivingFacts,Stepped,in_wall_at,drawn_block}
+import world.attributes.{Attributes,sprint}
+import world.entity_data.{player_data}
+import worldgen.facts.{Facts}
+import world.movement.{MovementStates,Mover,WHO_PLAYER}
+import math.mth.{table_sin}
+import world.inside.{Rain,inside_told,Collector,fluid_effects,BlockEffect,EXTINGUISH}
+import world.currents.{FlowFacts,InFluids,fluids_seen,current_impulse,apply_impulses}
+import world.vibrations.{post_chunk_reads}
+import random.legacy.{LegacyRandom}
+import world.pos.{ChunkPos}
+import random.xoroshiro.{mix_stafford13}
+
+fn registry(i:usize,name:str)->Registry{
+    var r=Registry.new(Identifier{namespace:"minecraft",path:String(name)},false)
+    for e in builtin_entries(i){r.add(Identifier{namespace:"minecraft",path:e.copy()},none)}
+    return r
+}
+struct Terrain{cache:ChunkReads,stone:u32,water:u32,flow:u32,top:i32,base:i32,wet:bool}
+impl CollisionBlocks for Terrain{
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        _=self.cache.get(ChunkPos{x:x>>4,z:z>>4}.pack(),READ_FULL,true,true)
+        if y<=63{return some(self.stone)}
+        if self.wet and y>=self.base and y<=self.top and (x&15)>=5 and (x&15)<=11 and (z&15)>=5 and (z&15)<=11{
+            return some(if (x&15)>=8{self.flow}else{self.water})
+        }
+        return some(0u32)
+    }
+    fn loaded_at(self,x:i32,y:i32,z:i32)->bool{_=(self.stone,x,y,z);return true}
+    fn now_at(self,x:i32,y:i32,z:i32)->bool{
+        _=y;_=self.cache.get(ChunkPos{x:x>>4,z:z>>4}.pack(),READ_FULL,true,false);return true
+    }
+    fn peek_loaded(self,cx:i32,cz:i32,y:i32)->bool{return self.now_at(cx<<4,y,cz<<4)}
+    fn fluid_sections(self,cx:i32,cz:i32,y0:i32,y1:i32)->bool{_=(cx,cz,y0,y1);return self.wet}
+}
+impl Rain for Terrain{
+    fn rains_at_all(self)->bool{return false}
+    fn rains_on(self,x:i32,y:i32,z:i32)->bool{_=(self.stone,x,y,z);panic("unexpected rain")}
+    fn precipitates_on(self,x:i32,y:i32,z:i32)->bool{_=(self.stone,x,y,z);panic("unexpected precipitation")}
+}
+fn sound_row(s:EntitySound,seeds:mut i64){
+    seeds+=-7046029254386353131i64
+    let draw=mix_stafford13(seeds)
+    if s.for_all{panic("unexpected all-player sound")}
+    print("{s.sound},{s.source},{s.volume.to_bits()},{s.pitch.to_bits()},{i32.saturate(s.x*8.0)},{i32.saturate(s.y*8.0)},{i32.saturate(s.z*8.0)},{draw}")
+}
+pub fn main(){
+    let f=Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1))!
+    let m=MovementStates.new(f);let t=BodyFacts.new(f);let lf=LivingFacts.new(f);let currents=FlowFacts.new(f)
+    let kind=u32.wrap(registry(7,"entity_type").id_named(String("player"))!)
+    let stone=f.default_state(f.block_named(String("minecraft:stone"))!)
+    let water=f.default_state(f.block_named(String("minecraft:water"))!)
+    let initial=[(7.85,64.0,0.9,-0.125,0.8,64,0),(8.05,75.25,-0.85,0.2,-0.8,78,3),
+        (7.95,75.25,0.6,-0.125,0.6,75,3),(8.05,64.0,-0.85,-0.05,-0.8,64,3),
+        (7.95,75.25,0.9,0.125,0.8,78,0),(8.95,75.25,0.003,-0.08,0.002,78,3)]
+    for (scene,(at,y,vx,vy,vz,top,lv)) in initial.enumerate(){
+        let flow=f.with_int(water,String("level"),lv)!
+        for col in 0..2{
+            var b=Living.player_body(kind,1,player_data())
+            b.attributes=Attributes.of_type(kind);b.attributes.set_base(lf.movement_speed,f64(0.1f32));b.refresh_body(lf)
+            let x=at-f64(col)*16.0
+            b.body.x=x;b.body.y=y;b.body.z=8.5
+            b.body.vx=vx;b.body.vy=vy;b.body.vz=vz;b.body.fall=3.25;b.body.fire=-5;b.body.on_ground=scene==0 or scene==3
+            var random=LegacyRandom.new(i64.wrap(scene)*2+i64(col))
+            _=random.next_long();_=random.next_long();_=random.next_float()
+            b.body.random=random
+            var sound_seeds=0i64
+            var air=300
+            var sprinting=false
+            var swimming=false
+            let pitches=[0.0f32,-30.0f32,30.0f32,0.0f32,15.0f32,-45.0f32]
+            let look_pitch=pitches[scene]
+            var accepted_command=false
+            for turn in 0..=9{
+                let start=if scene==2 or scene==3{2}else{1}
+                if turn==start or ((scene==3 or scene==4) and turn==6){
+                    sprint(mut b.attributes,true);sprinting=true;accepted_command=true
+                }
+                if ((scene==3 or scene==4) and turn==4) or
+                        ((scene==0 or scene==2 or scene==3 or scene==4) and turn==9) or (scene==5 and turn==8){
+                    sprint(mut b.attributes,false);sprinting=false;accepted_command=true
+                }
+                b.sprinting=sprinting;b.refresh_body(lf)
+                let wet=(turn>=2 and turn<=4) or (turn>=7 and turn<=8)
+                let w=Terrain{cache:ChunkReads.new(),stone:stone,water:water,flow:flow,top:top,
+                    base:if scene==0 or scene==3{64}else{74},wet:wet}
+                b.body.xo=x;b.body.yo=y;b.body.zo=8.5
+                // Native prior fluid flag, not the sample about to run:
+                // dry-to-wet still reads and draws on actual old support;
+                // wet-to-dry has no particle draw on this source turn.
+                var particle=false
+                if sprinting and not b.body.in_water{
+                    let(px,py,pz)=b.body.on_pos(f,t,w,0.2f32)
+                    particle=drawn_block(f,w.collision_state(px,py,pz) ?? 0u32)
+                    if particle{_=b.body.random.next_double();_=b.body.random.next_double()}
+                }
+                var sounds=List<EntitySound>()
+                let seen=if not accepted_command and not wet { InFluids() } else { fluids_seen(f,currents,w,b.body.bounding_box(),false,some((i32.saturate(x.floor()),y+f64(b.body.eyes),8))) }
+                let was=b.body.in_water
+                b.body.in_water=seen.water>0.0;b.body.water=seen.water;b.body.lava=seen.lava
+                if w.wet!=b.body.in_water{panic("incorrect native base water")}
+                var splash:EntitySound?=none
+                if b.body.in_water and not was and turn>0{
+                    let (volume,pitch)=splash_draws(mut b.body.random,b.body.width,b.body.vx,b.body.vy,b.body.vz)
+                    let name=if volume<0.25f32{"entity.player.splash"}else{"entity.player.splash.high_speed"}
+                    splash=some(EntitySound{sound:String(name),x:x,y:y,z:8.5,volume:volume,pitch:pitch,source:7,for_all:false})
+                    post_chunk_reads(w,String("minecraft:splash"),x,8.5)
+                }
+                if b.body.in_water{
+                    let(ix,iy,iz)=current_impulse(seen.water_current,0.014,true)
+                    let (px,py,pz)=apply_impulses(ix,iy,iz,b.body.vx,b.body.vy,b.body.vz)
+                    b.body.vx=px;b.body.vy=py;b.body.vz=pz
+                }
+                // Native Network.update_swimming after fresh fluid sample.
+                var next_swim=false
+                if swimming{next_swim=sprinting and seen.swimmable}
+                else if sprinting and seen.swimmable_eyes{
+                    next_swim=f.fluid_in(w.collision_state(i32.saturate(x.floor()),i32.saturate(y.floor()),8) ?? 0u32,String("minecraft:swimmable"))
+                }
+                swimming=next_swim;b.swimming=swimming
+                if in_wall_at(f,m,lf,w,x,y,8.5,b.body.width,b.body.eyes){panic("unexpected wall")}
+                if seen.water_eyes{_=w.collision_state(i32.saturate(x.floor()),i32.saturate((y+f64(b.body.eyes)).floor()),8);air-=1}else{air=(air+4).min(300)}
+                if b.body.vx*b.body.vx+b.body.vz*b.body.vz<9.0e-6{b.body.vx=0.0;b.body.vz=0.0}
+                if b.body.vy.abs()<0.003{b.body.vy=0.0}
+                if swimming{
+                    let look=f64(-table_sin(f64(look_pitch*0.017453292f32)))
+                    let multiplier=if look < -0.2{0.085}else{0.06}
+                    if look<=0.0 or f.fluid(w.collision_state(i32.saturate(x.floor()),i32.saturate((y+1.0-0.1).floor()),8) ?? 0u32)!=0u32{
+                        b.body.vy=b.body.vy+(look-b.body.vy)*multiplier
+                    }
+                }
+                b.travel(lf,f,m,t,w,false,mut sounds)
+                let posted=b.take_game_events()
+                let (mx,my,mz)=(b.body.x,b.body.y,b.body.z)
+                match b.step_on_block_fast(lf,f,t,w){Stepped.Nothing=>{},_=>panic("unexpected step")}
+                let moves=b.final_moves()
+                let(inside,_)=inside_told(f,w,moves,b.body.width,b.body.height,b.body.fall,false)
+                let mut_was=(b.body.burning(false),false,b.body.fire)
+                var collector=Collector()
+                for entry in inside{
+                    if entry.block{collector.advance(entry.step)}
+                    if entry.fluid{
+                        collector.advance(entry.step)
+                        if not f.is_water(entry.state){panic("unexpected fluid")}
+                        b.body.touched_water=true
+                        fluid_effects(f,entry,mut collector)
+                    }
+                }
+                for effect in collector.finish(){
+                    match effect{BlockEffect.Apply(k) if k==EXTINGUISH=>b.body.put_out(),_=>panic("unexpected inside effect")}
+                }
+                b.body.after_inside(false,mut_was,false,false,mut sounds)
+                b.check_fall_along(lf,f,m,t,w,moves,mut sounds)
+                if b.body.fall!=3.25 or b.body.fire!=-20 or sounds.len()>2 or posted.len()>1{panic("not ordinary held body")}
+                // Native update_pose's real tiny-deflated fit queries at
+                // temporary feet, then the new dimensions before snap.
+                let mover=Mover{y:my,fall:b.body.fall,who:WHO_PLAYER}
+                if m.has_collider(f,w,pose_box(3,mx,my,mz).deflate(1.0e-7),mover){panic("no swim fit")}
+                let pose=if swimming{3}else{0}
+                if m.has_collider(f,w,pose_box(pose,mx,my,mz).deflate(1.0e-7),mover){panic("no desired fit")}
+                let(width,height)=pose_size(pose)
+                b.body.width=width;b.body.height=height;b.body.eyes=f32.nearest(eye_height(pose))
+                if turn>0{
+                    let flags=(if sprinting{8}else{0})+(if swimming{16}else{0})
+                    print("{scene}\t{col}\t{turn}\t{mx.to_bits()}\t{my.to_bits()}\t{mz.to_bits()}\t{b.body.vx.to_bits()}\t{b.body.vy.to_bits()}\t{b.body.vz.to_bits()}\t{air}\t{b.body.random.raw_seed()}\t{flags}\t{pose}\t{particle}\t")
+                    if accepted_command{print("{b.attributes.value(lf.movement_speed).to_bits()}\t")}else{print("-\t")}
+                    print("{b.body.fall.to_bits()}\t{b.body.on_ground}\t{b.body.horizontal_collision}\t{b.body.vertical_collision}\t{b.body.vertical_below}\t")
+                    if let(sx,sy,sz)=b.body.support{print("{sx},{sy},{sz}")}else{print("-")}
+                    print("\t")
+                    if let sp=splash{sound_row(sp,mut sound_seeds)}else{print("-")}
+                    print("\t")
+                    if sounds.is_empty(){print("-")}else{
+                        if posted.len()!=1{panic("expected single step/swim post")}
+                        let(event,_,_,_,asked)=posted[0].copy()
+                        if not asked or (event!="minecraft:swim" and event!="minecraft:step"){panic("not held step/swim")}
+                        print("{event},")
+                        for j in 0..sounds.len(){if j>0{print(";")};sound_row(sounds[j].copy(),mut sound_seeds)}
+                    }
+                    print("\t")
+                    for j in 0usize..4{if let(k,s)=w.cache.slot(j){if j>0{print(",")};print("{k}:{s}")}}
+                    print("\t")
+                    for j in 0usize..w.cache.pending(){let(k,pending_level)=w.cache.pending_at(j);if j>0{print(",")};print("{k}@{pending_level}")}
+                    println("")
+                }
+                b.body.x=x;b.body.y=y;b.body.z=8.5;b.body.touched_water=false
+            }
+        }
+    }
+}

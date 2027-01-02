@@ -205,9 +205,12 @@ public final class StockPlayerSprintSwimTest {
                         vitals.environmentTick(1,player.snapshot(),level,inv,b->{},source);
                         check(player.knownDryServerEmission(),"proved dry predecessor");
                         if(guard==1){
-                            var binding=new PlayMotionBinding(player,()->AuthoritativeMovement.Rules.DEFAULT,()->true);
+                            var binding=new PlayMotionBinding(player,()->AuthoritativeMovement.Rules.DEFAULT,()->true,true);
+                            // The prior-dry sprint transition is now owned;
+                            // retain the genuine accepted shift refusal.
+                            binding.receiveOnFootInput(PlayHeldInputPackets.write(new PlayHeldInputPackets.Input(PlayerHeldInput.SHIFT)));
                             new LiveGliding(inv,vitals,()->null,1).command(new PacketWriter().varInt(LiveGliding.COMMAND).varInt(1).varInt(1).varInt(0).toByteArray(),
-                                    binding,level,packet->{throw new AssertionError("prior unsupported sprint route publishes nothing new");});
+                                    binding,level,packet->{throw new AssertionError("shift/sprint still unsupported in this source");});
                         }
                         else if(guard==2)random.unproved();
                         else vitals.bindEnteredWater(()->true,()->{}); // existing observer, not this body's authority

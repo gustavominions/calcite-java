@@ -545,10 +545,11 @@ final class LivePlayerEnvironment {
                 if(wet!=null)carried=wet.body();
             }else if(!water&&(!touchedWater||travelBaseKnown&&travelWasWet)){
                 int air=vitals.status().air();
-                if(travel.motion().stockSprintSeen()&&travelBaseKnown&&!travelWasWet&&!waterObserver&&air>=-19&&air<=300){
-                    // Native sprint_particle consults the previous dry
-                    // body, before the current dry base and body travel.
-                    drySprint=travel.beginDrySprint(entity,motion,level,()->vitals.status().setAir(Math.min(300,air+4)));
+                if(travel.motion().stockSprintSeen()&&travelBaseKnown&&!waterObserver&&air>=-19&&air<=300){
+                    // Native sprint_particle consults the preceding
+                    // dry/wet base before current fluids. On a wet exit
+                    // the old short dimensions remain through travel.
+                    drySprint=travel.beginDrySprint(entity,motion,level,()->vitals.status().setAir(Math.min(300,air+4)),travelWasWet);
                     if(drySprint!=null){carried=drySprint.body();dryAirOwned=true;}
                 }else if(dryExitSource&&!waterObserver&&air>=-19&&air<=300){
                     // The native base query peeks current FULL before the
@@ -569,7 +570,7 @@ final class LivePlayerEnvironment {
             if(carried!=null){
                 insideFrom=motion.position();motion=carried.snapshot();insideTo=motion.position();insideLevel=level;
             }
-            touchedInside=quietInside(motion,level,vitals,inventory,initialFire,wet!=null);
+            touchedInside=quietInside(motion,level,vitals,inventory,initialFire,wet!=null||drySprint!=null&&drySprint.wetExit());
             // Unrepresented prior inside callbacks may have left a
             // persistent native stuck/body effect. Don't restart a dry
             // travel witness from a later air cell with unknown history.
@@ -587,6 +588,7 @@ final class LivePlayerEnvironment {
                     stockSprintRevision=wet.sprintRevision();frostSpeedRevision++;
                 }
             }else if(travelBaseKnown&&drySprint!=null){
+                if(drySprint.wetExit())carried.finishWaterPose();
                 stockSwim=false;stockSprint=drySprint.sprint();stockSprintSpeedOwner=drySprint.sprintRevision()>0;
                 stockSprintFlagRevision=drySprint.sprintFlagRevision();
                 if(stockSprintRevision!=drySprint.sprintRevision()){

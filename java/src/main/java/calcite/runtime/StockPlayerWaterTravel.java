@@ -8,8 +8,8 @@ import java.util.function.IntConsumer;
 
 /** Native player_fluids -> update_swimming -> player base air -> ordinary
  * Living.travel_in_water -> body_back/STEP/inside/pose/snap, for a continuously
- * witnessed already held on-foot player. Active sprint requires an actual
- * previous wet body and accepted existing commands. No first-tick or
+ * witnessed already held on-foot player. Active sprint uses the actual
+ * previous dry/wet body and accepted existing commands. No first-tick or
  * prior swim state guess, lateral/ledge contact, or new receiver authority. */
 final class StockPlayerWaterTravel {
     private static final VanillaWorldRegistries REG=VanillaWorldRegistries.v26_4_1();
@@ -31,22 +31,26 @@ final class StockPlayerWaterTravel {
         var motion=source.motion();var random=source.random();var delegate=source.fluids();
         if(source.level()!=level||!motion.snapshot().equals(snapshot)||!level.stockDryPlayerTravelReady(entity,snapshot)
                 ||random==null||!random.precise()||delegate==null||!delegate.ownedBy(level)
-                ||air< -19||air>300||motion.stockShift()||motion.stockSprintSeen()&&(!priorWet||snapshot.profile().mode()!=AuthoritativeMovement.Mode.SURVIVAL)
+                ||air< -19||air>300||motion.stockShift()||!priorWet&&motion.stockSwimPose()||motion.stockSprintSeen()&&snapshot.profile().mode()!=AuthoritativeMovement.Mode.SURVIVAL
                 ||motion.heldWaterServerVector(snapshot.physics().velocity(),false,false)==null)return null;
         var feet=snapshot.position();var column=ChunkPos.containing(feet.x(),feet.z());
         long publication=level.fullResidencyOrder(column);var held=level.editable(column).orElse(null);
         if(held==null||publication==0)return null;
         var world=held.world();var box=snapshot.box();
         var plan=new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(ChunkPos.unpack(k)));
+        // The actual previous dry/wet owner decides whether the particle
+        // query happens before this current fluid peek. Its cursor must
+        // be consumed before SPLASH and before the body random loan.
+        var particle=StockPlayerSprintParticle.plan(source,snapshot,priorWet,plan);
+        if(particle==null)return null;
         var reads=new Reads(level,delegate,plan,column);
         var pose=snapshot.profile().body().pose();
         double eye=feet.y()+pose.eyeHeight(snapshot.profile().body().scale());
         var fluid=FluidCurrents.at(reads,box,false,new FluidCurrents.Eyes(floor(feet.x()),eye,floor(feet.z())));
         if(!reads.valid||!(fluid.waterDepth()>0)||fluid.lavaDepth()>0||fluid.lavaEyes()||!fluid.swimmable()
                 ||fluid.waterEyes()&&air<=-19||fluid.waterEyes()!=fluid.swimmableEyes())return null;
-        // The accepted command history has an exact previous wet body:
-        // sprint_particle is suppressed by native prior in_water. Flag
-        // onset uses the entering eye/body, retention uses in_swimmable.
+        // Flag onset uses the entering eye/body, retention uses
+        // in_swimmable at the current actual cut.
         boolean sprint=motion.stockSprintRequested();
         boolean swimming=sprint&&(motion.stockSwimPose()?fluid.swimmable():
                 fluid.swimmableEyes()&&water(reads.state(new BlockPos(floor(feet.x()),floor(feet.y()),floor(feet.z())))));
@@ -109,6 +113,7 @@ final class StockPlayerWaterTravel {
 
         StockPlayerTravel.Turn turn=null;
         try{
+            particle.consume(random);
             if(splash){
                 float volume=Math.min(1F,speed(initial)*.2F);
                 float pitch=1F+(random.nextFloat()-random.nextFloat())*.4F;

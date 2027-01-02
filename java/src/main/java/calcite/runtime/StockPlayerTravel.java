@@ -46,7 +46,8 @@ final class StockPlayerTravel {
     record Step(Vec3 at,int entity,String sound,float volume,float pitch){
         Step(Vec3 at,int entity,String sound){this(at,entity,sound,.15F,1F);}
     }
-    record DrySprint(Turn body,boolean sprint,long sprintRevision,long sprintFlagRevision){}
+    static boolean drawnFloor(int state){return Floor.of(state)!=null;}
+    record DrySprint(Turn body,boolean sprint,long sprintRevision,long sprintFlagRevision,boolean wetExit){}
     record Source(AuthoritativeMovement motion,TicketedStockLevel level,LiveItemEntities items,
                   BlockRaycast.Border border,Consumer<AuthoritativeMovement.Snapshot> localView,Consumer<Step> step,StockPlayerRandom random,LiveFluidCurrents fluids){
         Source(AuthoritativeMovement motion,TicketedStockLevel level,LiveItemEntities items,
@@ -68,31 +69,37 @@ final class StockPlayerTravel {
         Source{Objects.requireNonNull(motion);Objects.requireNonNull(level);Objects.requireNonNull(items);
             Objects.requireNonNull(border);Objects.requireNonNull(localView);}
         Turn begin(int entity,AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel actual)throws java.io.IOException{
-            return begin(entity,snapshot,actual,()->{},null,false);
+            return begin(entity,snapshot,actual,()->{},null,false,false);
         }
         /** Exact base air recovery of a previously witnessed wet body
          * leaving into this proved dry shell; commit it before body_back
          * and the existing step / temporary view callbacks. */
         Turn begin(int entity,AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel actual,Runnable dryBase,NativeResidentChunkReads.Plan dryBaseReads)throws java.io.IOException{
-            return begin(entity,snapshot,actual,dryBase,dryBaseReads,false);
+            return begin(entity,snapshot,actual,dryBase,dryBaseReads,false,false);
         }
-        /** Only LivePlayerEnvironment's completed previous dry source
-         * may call this command history continuation. Prior wet or
-         * unrepresented base/particle history is not a fresh sprint. */
-        DrySprint beginDrySprint(int entity,AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel actual,Runnable dryBase)throws java.io.IOException{
+        /** Native accepted command continuation, called only with
+         * the actual preceding completed dry/wet source owned by the
+         * environment. A wet exit retains the earlier swimming dimensions
+         * until update_pose on its real temporary dry body. */
+        DrySprint beginDrySprint(int entity,AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel actual,
+                                 Runnable dryBase,boolean priorWet)throws java.io.IOException{
             if(!motion.stockSprintSeen()||random==null||!random.precise()||!motion.knownDryServerEmission()||
                     motion.stockShift()||snapshot.profile().mode()!=AuthoritativeMovement.Mode.SURVIVAL)return null;
-            var body=begin(entity,snapshot,actual,dryBase,null,true);
-            return body==null?null:new DrySprint(body,motion.stockSprintRequested(),motion.stockSprintRevision(),motion.stockSprintFlagRevision());
+            var body=begin(entity,snapshot,actual,dryBase,null,true,priorWet);
+            return body==null?null:new DrySprint(body,motion.stockSprintRequested(),motion.stockSprintRevision(),motion.stockSprintFlagRevision(),priorWet);
         }
         private Turn begin(int entity,AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel actual,Runnable dryBase,
-                           NativeResidentChunkReads.Plan dryBaseReads,boolean sprintSource)throws java.io.IOException{
+                           NativeResidentChunkReads.Plan dryBaseReads,boolean sprintSource,boolean wetExit)throws java.io.IOException{
             if(level!=actual||!motion.snapshot().equals(snapshot)||!level.stockDryPlayerTravelReady(entity,snapshot))return null;
-            var wanted=motion.heldDryServerVector(sprintSource);if(wanted==null)return null;
+            var wanted=motion.heldDryServerVector(sprintSource,wetExit);if(wanted==null)return null;
             boolean ground=snapshot.physics().onGround();
             var feet=snapshot.position();
             if(ground&&(feet.y()!=Math.floor(feet.y())||wanted.y()>0))return null;
-            var shell=LiveItemEntities.dryCarryShell(snapshot.box().sweep(wanted.x(),wanted.y(),wanted.z()));
+            // On a genuine wet exit native update_swimming runs first,
+            // but update_pose runs after the old body's travel/inside.
+            // Prove the full ordinary standing envelope at that dry cut.
+            var poseBox=wetExit&&motion.stockSwimPose()?calcite.game.PlayerPose.STANDING.box(feet,1F):snapshot.box();
+            var shell=LiveItemEntities.dryCarryShell(poseBox.sweep(wanted.x(),wanted.y(),wanted.z()));
             var column=ChunkPos.containing(snapshot.position().x(),snapshot.position().z());
             if(!ChunkPos.containing(shell.minX(),shell.minZ()).equals(column)
                     ||!ChunkPos.containing(shell.maxX(),shell.maxZ()).equals(column)||!border.contains(shell)
@@ -118,27 +125,15 @@ final class StockPlayerTravel {
             Floor entering=ground?Floor.of(world.block((support==null?floor(feet.x()):support.x())&15,
                     floor(feet.y())-1,(support==null?floor(feet.z()):support.z())&15)):Floor.STONE;
             if(entering==null)return null;
-            // Native Network.sprint_particle is before the base fluid
-            // refresh and before body_of. A proved preceding dry body
-            // is required even in air (the read still occurs). The
-            // checked ordinary Floor rows are all native drawn_block;
-            // clear air is not. The server itself emits no particle.
-            boolean particleDraw=false;
+            StockPlayerSprintParticle particle=null;
             var reads=dryBaseReads==null?new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(ChunkPos.unpack(k))):dryBaseReads;
             if(sprintSource){
-                if(motion.stockSprintRequested()){
-                    var at=new BlockPos(support==null?floor(feet.x()):support.x(),
-                            floor(feet.y()-(double).2F),support==null?floor(feet.z()):support.z());
-                    if(at.chunk().pack()!=column.pack()||at.x()<lx||at.x()>hx||at.y()<y0||at.y()>y1||at.z()<lz||at.z()>hz)return null;
-                    int state=world.block(at.x()&15,at.y(),at.z()&15);
-                    if(state!=0&&Floor.of(state)==null)return null;
-                    particleDraw=state!=0;
-                    reads.load(at);
-                }
+                particle=StockPlayerSprintParticle.plan(this,snapshot,wetExit,reads);
+                if(particle==null)return null;
                 reads=StockPlayerWaterTravel.dryCurrentReads(this,snapshot,actual,reads);
                 if(reads==null)return null;
             }
-            var body=motion.prepareHeldDryServerTravel(ground,entering.friction,sprintSource);
+            var body=motion.prepareHeldDryServerTravel(ground,entering.friction,sprintSource,wetExit);
             if(body==null)return null;
             Floor stepped=null;
             if(body.stepped()){
@@ -164,7 +159,7 @@ final class StockPlayerTravel {
                 // Particle draws from the current private owner, not a
                 // fresh seed, body copy, or the independent level sound
                 // stream. Its body has not yet been lent.
-                if(particleDraw){random.nextDouble();random.nextDouble();}
+                if(particle!=null)particle.consume(random);
                 dryBase.run();
                 try(var bodyRandom=random!=null&&random.available()?random.lendBody():null){
                     body.bodyBack();

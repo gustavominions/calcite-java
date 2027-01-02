@@ -267,9 +267,10 @@ public final class AuthoritativeMovement {
     /** The dry sprint owner must separately prove its command/base/RNG
      * cut. This is still the original zero-input body vector, not a new
      * input acceleration or movement acceptance rule. */
-    public Vec3 heldDryServerVector(boolean sprintSource){
-        if(stockSprintRequested&&!sprintSource||stockSwimPose||sprintSource&&stockShift)return null;
-        return heldServerVector(physics.velocity(),sprintSource,false);
+    public Vec3 heldDryServerVector(boolean sprintSource){return heldDryServerVector(sprintSource,false);}
+    public Vec3 heldDryServerVector(boolean sprintSource,boolean wetExit){
+        if(stockSprintRequested&&!sprintSource||stockSwimPose&&!wetExit||sprintSource&&stockShift||wetExit&&!sprintSource)return null;
+        return heldServerVector(physics.velocity(),sprintSource,wetExit&&stockSwimPose);
     }
     public Vec3 heldWaterServerVector(Vec3 pushed,boolean swimming,boolean fluidAbove){
         if(!dryEmissionKnown||stockShift||swimming&&!stockSprintRequested)return null;
@@ -308,7 +309,10 @@ public final class AuthoritativeMovement {
         return prepareHeldDryServerTravel(groundFloor,groundFriction,false);
     }
     public DryServerTravel prepareHeldDryServerTravel(boolean groundFloor,float groundFriction,boolean sprintSource){
-        var wanted=heldDryServerVector(sprintSource);if(wanted==null||groundFriction!=.6F&&groundFriction!=.98F&&groundFriction!=.989F)return null;
+        return prepareHeldDryServerTravel(groundFloor,groundFriction,sprintSource,false);
+    }
+    public DryServerTravel prepareHeldDryServerTravel(boolean groundFloor,float groundFriction,boolean sprintSource,boolean wetExit){
+        var wanted=heldDryServerVector(sprintSource,wetExit);if(wanted==null||groundFriction!=.6F&&groundFriction!=.98F&&groundFriction!=.989F)return null;
         var s=snapshot();var b=profile.body();var p=physics.position();var prior=physics;
         if(groundFloor!=prior.onGround()||!groundFloor&&prior.supportingBlock()!=null||
                 (!dryEmissionKnown&&(groundFloor||wanted.x()!=0||wanted.z()!=0)))return null;
@@ -342,7 +346,7 @@ public final class AuthoritativeMovement {
         float fly=dryFlyDistance+(float)(Math.sqrt(d.x()*d.x()+d.y()*d.y()+d.z()*d.z())*(double).6F);
         boolean step=groundFloor&&distance>dryNextStep;
         float next=step?(float)((int)distance+1L):dryNextStep;
-        return new DryServerTravel(prior,carried,distance,fly,next,step,null,false,null);
+        return new DryServerTravel(prior,carried,distance,fly,next,step,wetExit?Boolean.FALSE:null,false,null);
     }
 
     public enum WaterStanding { AIR, WATER, STONE, UNPROVED }
