@@ -591,6 +591,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private Predicate<calcite.game.Aabb> clearOfPlayers = box -> false;
     private MovementShapeCatalog ticketShapes;
     private PinnedVanillaRegistrySnapshot ticketRegistries;
+    private boolean stockLavaVerified;
     private ResidentHostileSight.Masks residentMasks;
     private PlayJoinBootstrap.Bootstrap ticketBootstrap;
     private volatile boolean localPlayDrained;
@@ -1593,7 +1594,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
             catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
             boolean deferDrowning=drowningType>=0&&vitals.canDeferStockDrownFood(difficulty,regenerates,stockInventory,entry.motion().snapshot());
             boolean deferBreathing=drowningType>=0&&vitals.canDeferStockBreathing(difficulty,regenerates,stockInventory,entry.motion().snapshot());
-            vitals.tick(difficulty,regenerates,deferDrowning,deferBreathing).ifPresent(packet->play.emitPreparedPeer(List.of(packet)));
+            boolean deferLava=drowningType>=0&&stockLavaVerified&&vitals.canDeferStockLava(difficulty,regenerates,stockInventory,entry.motion().snapshot(),
+                    ticketLevel,true);
+            vitals.tick(difficulty,regenerates,deferDrowning,deferBreathing,deferLava).ifPresent(packet->play.emitPreparedPeer(List.of(packet)));
             var pluginExperience=vitals.takePluginExperience(entry.join().entityId());
             if(!pluginExperience.isEmpty())play.emitPreparedPeer(pluginExperience);
             if(ticketLevel!=null&&entry!=null&&stockInventory!=null){
@@ -2672,6 +2675,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if (peerUsed.get() || ticketWorld != null) throw new IllegalStateException("ticket world already bound");
         ticketShapes=MovementShapeCatalog.builtin();
         ticketRegistries=Objects.requireNonNull(registry);
+        stockLavaVerified=StockPlayerLavaTravel.verifiedFireTag(registry)
+                &&world.advancements().map(StockAdvancementCatalog::quietStockLavaEntry).orElse(true);
         residentMasks=ResidentHostileSight.Masks.read(registry);
         ticketWorld = Objects.requireNonNull(world);
     }

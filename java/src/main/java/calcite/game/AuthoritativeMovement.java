@@ -356,6 +356,41 @@ public final class AuthoritativeMovement {
         return new DryServerTravel(prior,carried,distance,fly,next,step,wetExit?Boolean.FALSE:null,false,null);
     }
 
+    /** Native ordinary lava travel after the actual held player current.
+     * No accepted-client movement, shape change, step, or grounding. */
+    public Vec3 heldLavaServerVector(Vec3 pushed){
+        if(!dryEmissionKnown||stockShift||stockSprintSeen||stockSwimPose||
+                physics.onGround()||physics.supportingBlock()!=null)return null;
+        return heldServerVector(pushed,true,false);
+    }
+    public DryServerTravel prepareHeldLavaServerTravel(Vec3 pushed,double depth){
+        if(!(depth>0&&Double.isFinite(depth)))return null;
+        var wanted=heldLavaServerVector(pushed);if(wanted==null)return null;
+        var s=snapshot();var prior=physics;
+        var snapped=new Physics(prior.position(),wanted,false,prior.horizontalCollision(),prior.verticalCollision(),
+                prior.verticalBelow(),null,false);
+        var input=new Snapshot(snapped,s.facing(),s.profile(),s.firstGood(),s.lastGood(),s.knownMovement(),
+                s.tick(),s.movePackets(),s.knownPackets(),s.floating(),s.floatingTicks(),s.loaded(),s.awaitingTeleport());
+        var move=((MovementCollisionWorld)world).heldDryPlayerMove(input,wanted);
+        if(move==null||move.hitX()||move.hitZ()||move.verticalCollision()||move.verticalBelow()
+                ||move.onGround()||move.support()!=null||!move.displacement().equals(wanted))return null;
+        var d=move.displacement();var at=move.updatePosition()?add(prior.position(),d):prior.position();
+        double gravity=s.profile().body().gravity();
+        double vy;
+        if(depth<=.4){
+            vy=wanted.y()*(double).8F;
+            vy=wanted.y()<=0&&Math.abs(vy-.005)>=.003&&Math.abs(vy-gravity/16)<.003?-.003:vy-gravity/16;
+        }else vy=wanted.y()*.5;
+        // Native lava's last gravity/4 adjustment is in addition to the
+        // shallow fluid_falling step, and adds +0 on the across axes.
+        var velocity=new Vec3(wanted.x()*.5+0.0,vy+-gravity/4,wanted.z()*.5+0.0);
+        var carried=new Physics(at,velocity,false,false,false,false,null,false);
+        float distance=dryMoveDistance+(float)(Math.sqrt(d.x()*d.x()+d.z()*d.z())*(double).6F);
+        float fly=dryFlyDistance+(float)(Math.sqrt(d.x()*d.x()+d.y()*d.y()+d.z()*d.z())*(double).6F);
+        // In lava off ground, native emits neither STEP nor swimming.
+        return new DryServerTravel(prior,carried,distance,fly,dryNextStep,false,null,false,null);
+    }
+
     public enum StaticDryMaterial { AIR, STONE, UNPROVED }
     public record StaticDryTravel(DryServerTravel body,Vec3 asked,boolean audible){}
 

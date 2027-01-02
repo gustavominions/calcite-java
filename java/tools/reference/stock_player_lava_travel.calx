@@ -1,0 +1,150 @@
+// Calx 0a957126. Actual stocked player lava base sample/current, Living
+// travel, native inside collector and rule-spared lava hurt. No external
+// owner, ground contact, mixed fluid, or positive damage.
+module test.stock_player_lava_travel
+import registry.builtin.{builtin_entries}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import test.support.fluids.{with_fluid_tags}
+import world.chunk.{BlockStates}
+import world.chunk_reads.{ChunkReads,READ_FULL}
+import world.collision.{CollisionBlocks,pose_box}
+import world.body.{BodyFacts,EntitySound}
+import world.living.{Living,LivingFacts,Stepped,forgets_fall,in_wall_at}
+import world.attributes.{Attributes}
+import world.entity_data.{player_data,SHARED_FLAGS,ON_FIRE_FLAG,TICKS_FROZEN}
+import worldgen.facts.{Facts}
+import world.movement.{MovementStates,Mover,WHO_PLAYER}
+import world.inside.{Rain,inside_told,Collector,fluid_effects,BlockEffect,CLEAR_FREEZE,LAVA_IGNITE,InsideFacts,Touched}
+import world.pos.{ChunkPos}
+import world.currents.{FlowFacts,fluids_seen,current_impulse,apply_impulses}
+import world.damage.{DamageRules}
+import random.legacy.{LegacyRandom}
+import protocol.play.{ClientboundSetEntityData}
+import protocol.wire.{Writer,Wire,Packet,write_packet}
+import protocol.state.{State}
+import std.bytes.{hex}
+fn packet<T:Wire+Packet>(p:T)->String{var w=Writer.new();write_packet(p,State.Play,mut w);if let e=w.problem(){panic(e)};return hex(w.into_bytes())}
+fn registry(i:usize,name:str)->Registry{
+    var r=Registry.new(Identifier{namespace:"minecraft",path:String(name)},false)
+    for e in builtin_entries(i){r.add(Identifier{namespace:"minecraft",path:e.copy()},none)}
+    return r
+}
+struct Terrain{cache:ChunkReads,stone:u32,lava:u32,flow:u32,deep:bool,wet:bool}
+impl CollisionBlocks for Terrain{
+    fn collision_state(self,x:i32,y:i32,z:i32)->u32?{
+        _=self.cache.get(ChunkPos{x:x>>4,z:z>>4}.pack(),READ_FULL,true,true)
+        if y<=63{return some(self.stone)}
+        if self.wet and y>=75 and y<=(if self.deep{77}else{75}) and (x&15)>=5 and (x&15)<=11 and (z&15)>=5 and (z&15)<=11{
+            return some(if (x&15)>=8{self.flow}else{self.lava})
+        }
+        return some(0u32)
+    }
+    fn loaded_at(self,x:i32,y:i32,z:i32)->bool{_=(self.stone,x,y,z);return true}
+    fn now_at(self,x:i32,y:i32,z:i32)->bool{_=y;_=self.cache.get(ChunkPos{x:x>>4,z:z>>4}.pack(),READ_FULL,true,false);return true}
+    fn peek_loaded(self,cx:i32,cz:i32,y:i32)->bool{return self.now_at(cx<<4,y,cz<<4)}
+    fn fluid_sections(self,cx:i32,cz:i32,y0:i32,y1:i32)->bool{_=(cx,cz,y0,y1);return self.wet}
+}
+impl Rain for Terrain{
+    fn rains_at_all(self)->bool{return false}
+    fn rains_on(self,x:i32,y:i32,z:i32)->bool{_=(self.stone,x,y,z);panic("unexpected rain")}
+    fn precipitates_on(self,x:i32,y:i32,z:i32)->bool{_=(self.stone,x,y,z);panic("unexpected precipitation")}
+}
+pub fn main(){
+    let f=Facts.new(registry(5,"block"),with_fluid_tags(registry(2,"fluid")),BlockStates.new([1],[1],1))!
+    let m=MovementStates.new(f);let t=BodyFacts.new(f);let lf=LivingFacts.new(f);let currents=FlowFacts.new(f);let facts=InsideFacts.new(f)
+    let kind=u32.wrap(registry(7,"entity_type").id_named(String("player"))!)
+    let stone=f.default_state(f.block_named(String("minecraft:stone"))!)
+    let lava=f.default_state(f.block_named(String("minecraft:lava"))!)
+    let rules=DamageRules{fire:false}
+    if not rules.spare(lf.damage,lf.damage.id("lava")){panic("not rule-spared")}
+    for scene in 0..12{
+        let first=scene%3==0
+        let fast=scene%2!=0
+        let deep=scene%4>=2
+        let flow=f.with_int(lava,String("level"),if first{0}else{1})!
+        let vy=if scene/4==0{-0.002}else if scene/4==1{-0.2}else{0.2}
+        for col in 0..2{
+            var b=Living.player_body(kind,1,player_data())
+            b.attributes=Attributes.of_type(kind);b.refresh_body(lf);b.set_health(lf,20.0f32);b.data.clear_dirty()
+            let x=7.85-f64(col)*16.0
+            let y=if deep{75.125}else{75.6}
+            b.body.x=x;b.body.y=y;b.body.z=8.5
+            b.body.vx=if scene/4==0{0.0}else if scene%2==0{0.2}else{-0.2}
+            b.body.vy=vy;b.body.vz=if scene/4==0{0.0}else{0.1}
+            b.body.fall=3.25;b.body.fire=-5
+            var random=LegacyRandom.new(i64(scene)*2+i64(col))
+            _=random.next_long();_=random.next_long();_=random.next_float()
+            b.body.random=random
+            for turn in 0..=5{
+                if turn==0 and first{continue}
+                let wet=turn>0
+                let w=Terrain{cache:ChunkReads.new(),stone:stone,lava:lava,flow:flow,deep:deep,wet:wet}
+                b.body.xo=x;b.body.yo=y;b.body.zo=8.5
+                let seed=b.body.random.raw_seed()
+                let seen=fluids_seen(f,currents,w,b.body.bounding_box(),false,some((i32.saturate(x.floor()),y+f64(b.body.eyes),8)))
+                if (seen.lava>0.0)!=wet or seen.water>0.0 or seen.water_eyes{panic("not pure lava")}
+                b.body.lava=seen.lava;b.body.in_water=false;b.body.water=0.0
+                if wet{
+                    let(ix,iy,iz)=current_impulse(seen.lava_current,if fast{0.007}else{0.0023333333333333335},true)
+                    let(px,py,pz)=apply_impulses(ix,iy,iz,b.body.vx,b.body.vy,b.body.vz)
+                    b.body.vx=px;b.body.vy=py;b.body.vz=pz
+                }
+                let(px,py,pz)=(b.body.vx,b.body.vy,b.body.vz)
+                if b.body.fire_tick(false){panic("unexpected base fire hurt")}
+                if in_wall_at(f,m,lf,w,x,y,8.5,b.body.width,b.body.eyes){panic("unexpected wall")}
+                let base_fire=b.body.fire
+                let burning=base_fire>0
+                b.data.set_flag(SHARED_FLAGS,ON_FIRE_FLAG,burning)
+                if b.body.vx*b.body.vx+b.body.vz*b.body.vz<9.0e-6{b.body.vx=0.0;b.body.vz=0.0}
+                if b.body.vy.abs()<0.003{b.body.vy=0.0}
+                var sounds=List<EntitySound>()
+                b.travel(lf,f,m,t,w,fast,mut sounds)
+                let posted=b.take_game_events()
+                let(mx,my,mz)=(b.body.x,b.body.y,b.body.z)
+                match b.step_on_block_fast(lf,f,t,w){Stepped.Nothing=>{},_=>panic("unexpected step")}
+                let moves=b.final_moves()
+                let(inside,_)=inside_told(f,w,moves,b.body.width,b.body.height,b.body.fall,false)
+                let was=b.fire_before()
+                var collector=Collector()
+                var met_lava=false
+                for entry in inside{
+                    if entry.block{
+                        collector.advance(entry.step)
+                        if forgets_fall(lf,f,entry.state,entry.center_inside,true,b.body.portal){panic("unexpected fall reset")}
+                        match b.touch(f,facts,entry,mut collector){Touched.Nothing=>{},_=>panic("nonneutral block touch")}
+                    }
+                    if entry.fluid{
+                        collector.advance(entry.step)
+                        if f.fluid(entry.state)==0u32{panic("unexpected fluid")}
+                        fluid_effects(f,entry,mut collector)
+                        met_lava=true
+                    }
+                }
+                if not collector.asks.is_empty() or met_lava!=wet{panic("unexpected inside")}
+                for effect in collector.finish(){
+                    match effect{
+                        BlockEffect.Apply(k) if k==CLEAR_FREEZE or k==LAVA_IGNITE=>b.apply_effect(lf,k,0),
+                        BlockEffect.LavaHurt=>{if not rules.spare(lf.damage,lf.damage.id("lava")){panic("unexpected hurt")}},
+                        _=>panic("unexpected inside effect")
+                    }
+                }
+                if inside.is_empty() and b.body.fire<=0{b.body.fire=-20}
+                else{b.after_inside(was,false,mut sounds)}
+                b.check_fall_along(lf,f,m,t,w,moves,mut sounds)
+                if not sounds.is_empty() or not posted.is_empty() or b.body.on_ground or b.body.fall!=3.25 or b.body.random.raw_seed()!=seed or b.data.number(TICKS_FROZEN)!=0 or (wet and b.body.fire!=300){panic("not ordinary spared air/lava")}
+                let mover=Mover{y:my,fall:b.body.fall,who:WHO_PLAYER}
+                if m.has_collider(f,w,pose_box(3,mx,my,mz).deflate(1.0e-7),mover) or m.has_collider(f,w,pose_box(0,mx,my,mz).deflate(1.0e-7),mover){panic("not plain standing fit")}
+                let notice=if let values=b.data.pack_dirty(){packet(ClientboundSetEntityData{entity_id:1,items:values})}else{String("-")}
+                b.body.x=x;b.body.y=y;b.body.z=8.5
+                if not wet{continue}
+                print("{scene}\t{col}\t{turn}\t{mx.to_bits()}\t{my.to_bits()}\t{mz.to_bits()}\t{b.body.vx.to_bits()}\t{b.body.vy.to_bits()}\t{b.body.vz.to_bits()}\t")
+                print("{seen.lava.to_bits()}\t{px.to_bits()}\t{py.to_bits()}\t{pz.to_bits()}\t{base_fire}\t{b.body.fire}\t{b.body.fall.to_bits()}\t{seed}\t{b.data.byte(SHARED_FLAGS)}\t{notice}\t")
+                for j in 0usize..4{if let(k,s)=w.cache.slot(j){if j>0{print(",")};print("{k}:{s}")}}
+                print("\t")
+                for j in 0usize..w.cache.pending(){let(k,lv)=w.cache.pending_at(j);if j>0{print(",")};print("{k}@{lv}")}
+                println("")
+            }
+        }
+    }
+}

@@ -294,6 +294,16 @@ public final class StockAdvancementCatalog {
                 criterion.conditions().isEmpty()&&def.criteria().size()==1&&def.requirements().equals(List.of(List.of("potion")))&&
                 def.experience()==0&&def.recipes().isEmpty();
     }
+    /** The verified full stock catalog has no enter_block criterion for
+     * lava. Unknown holder sets or custom definitions are not guesses. */
+    boolean quietStockLavaEntry(){
+        if(!verifiedBundle)return false;
+        for(var row:triggeredBy("minecraft:enter_block")){
+            Object blocks=row.criterion().conditions().get("blocks");
+            if(!"minecraft:water".equals(blocks)&&!"minecraft:end_gateway".equals(blocks))return false;
+        }
+        return true;
+    }
     boolean waterEntryPlan(Map<?,?> conditions){return waterEntryPlans.contains(conditions);}
     List<Listener> recipeCandidates(String id){return recipes.getOrDefault(id,List.of());}
     List<Listener> triggeredBy(String trigger){return triggers.getOrDefault(trigger,List.of());}
