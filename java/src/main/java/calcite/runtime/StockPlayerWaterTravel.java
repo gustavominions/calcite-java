@@ -82,7 +82,7 @@ final class StockPlayerWaterTravel {
         AuthoritativeMovement.DryServerTravel body;
         AuthoritativeMovement.StaticWaterTravel partial=null;
         if(shaped){
-            partial=StockPlayerWetGeometry.prepare(motion,delegate,world,column,shell,box,pose,feet,wanted,pushed,swimming,fluidAbove);
+            partial=StockPlayerWetGeometry.prepare(motion,delegate,world,column,shell,box,wanted,pushed,swimming,fluidAbove);
             if(partial==null)return null;
             body=partial.body();
         }else{

@@ -133,6 +133,21 @@ public class MovementCollisionWorld implements AuthoritativeMovement.World {
                 p.onGround(),false,false,p.blockless(),p.verticalCollision(),p.verticalBelow(),p.supportingBlock());
     }
 
+    /** The actual native after-drag fluid exit clearance at the carried
+     * body. Caller has certified its entire static held query shell. Not
+     * a client move or boxFree admission/placement change. */
+    final Boolean heldWaterExitClear(Snapshot state,Aabb target){
+        if(nextStuck!=null||!level.factsReady(state))return null;
+        if(level.anyBlockContact(state,target,Query.PHYSICS,ignored->true))return false;
+        // Native uses the same real move's known hard colliders. This
+        // source permits none; an unexpected one invalidates the cut.
+        if(!entities(state,target).isEmpty())return null;
+        var border=level.border(state);
+        if(border!=null)for(var edge:border.shape(state.position().x(),state.position().z(),target))
+            if(ShapeCollision.meets(edge,target))return false;
+        return true;
+    }
+
     @Override
     public boolean boxFree(Snapshot simulated, Aabb oldBox) {
         var border = level.border(simulated);

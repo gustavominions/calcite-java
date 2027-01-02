@@ -407,14 +407,20 @@ public final class AuthoritativeMovement {
     }
 
     public enum WaterStanding { AIR, WATER, STONE, UNPROVED }
-    public record StaticWaterTravel(DryServerTravel body,Vec3 asked,boolean audible,boolean horizontal,Vec3 afterDrag){}
+    public record StaticWaterTravel(DryServerTravel body,Vec3 asked,boolean audible){}
+    /** A fluid exit is a read at the same already held static geometry
+     * cut, not an opportunity to load or admit a new destination. */
+    public interface HeldFluidExit {
+        boolean owns(Aabb target);
+        boolean anyLiquid(Aabb target);
+    }
 
     /** Ordinary source-native water travel on the already certified
      * neutral static cuboids. Native bounce_after and emit execute on the
-     * actual held collider result, before its water slow/fall adjustment.
-     * The runtime must separately prove no positive fluid-exit jump. */
+     * actual held collider result, before its water slow/fall adjustment
+     * and actual swim exit clearance. */
     public StaticWaterTravel prepareHeldStaticWaterTravel(Vec3 pushed,boolean swimming,boolean fluidAbove,
-            java.util.function.Function<BlockPos,WaterStanding> material){
+            java.util.function.Function<BlockPos,WaterStanding> material,HeldFluidExit exit){
         var wanted=heldWaterServerVector(pushed,swimming,fluidAbove);if(wanted==null)return null;
         var s=snapshot();var prior=physics;var p=prior.position();var support=prior.supportingBlock();
         if(support!=null&&material.apply(support)!=WaterStanding.STONE)return null;
@@ -455,7 +461,23 @@ public final class AuthoritativeMovement {
         boolean audible=emit&&(!stepping||effected==WaterStanding.STONE);
         boolean muffled=stepping&&effected==WaterStanding.STONE;
         float next=emit?(float)((int)distance+1L):dryNextStep;
-        return new StaticWaterTravel(new DryServerTravel(prior,carried,distance,fly,next,emit,swimming,muffled,emitted),wanted,audible,h,velocity);
+        if(h&&swimming){
+            // Native jump_out_of_fluid uses the actual old body and its
+            // after-drag vector; only the retained Y velocity changes on
+            // success. No second displacement or recomputed emission.
+            double up=velocity.y()+(double).6F-at.y()+p.y();
+            var target=s.profile().body().pose().box(at,1F).move(velocity.x(),up,velocity.z());
+            if(exit==null||!exit.owns(target))return null;
+            var simulated=new Snapshot(carried,s.facing(),s.profile(),s.firstGood(),s.lastGood(),s.knownMovement(),
+                    s.tick(),s.movePackets(),s.knownPackets(),s.floating(),s.floatingTicks(),s.loaded(),s.awaitingTeleport());
+            Boolean free=((MovementCollisionWorld)world).heldWaterExitClear(simulated,target);
+            if(free==null)return null;
+            if(free&&!exit.anyLiquid(target)){
+                velocity=new Vec3(velocity.x(),(double).3F,velocity.z());
+                carried=new Physics(at,velocity,move.onGround(),h,move.verticalCollision(),move.verticalBelow(),move.support(),false);
+            }
+        }
+        return new StaticWaterTravel(new DryServerTravel(prior,carried,distance,fly,next,emit,swimming,muffled,emitted),wanted,audible);
     }
 
     /** Native ordinary Living.travel_in_water, including an already

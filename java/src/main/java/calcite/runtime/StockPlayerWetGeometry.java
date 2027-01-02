@@ -32,7 +32,7 @@ final class StockPlayerWetGeometry {
         return shell.contains(new Vec3(box.minX(),box.minY(),box.minZ()))&&shell.contains(new Vec3(box.maxX(),box.maxY(),box.maxZ()));
     }
     static AuthoritativeMovement.StaticWaterTravel prepare(AuthoritativeMovement motion,LiveFluidCurrents fluids,
-            WorldChunk world,ChunkPos column,Aabb shell,Aabb box,PlayerPose pose,Vec3 feet,Vec3 wanted,Vec3 pushed,
+            WorldChunk world,ChunkPos column,Aabb shell,Aabb box,Vec3 wanted,Vec3 pushed,
             boolean swimming,boolean fluidAbove){
         int x0=floor(shell.minX()),x1=floor(shell.maxX()),y0=floor(shell.minY()),y1=floor(shell.maxY()),z0=floor(shell.minZ()),z1=floor(shell.maxZ());
         if(y0<world.minY()||y1>=world.maxYExclusive())return null;
@@ -47,6 +47,24 @@ final class StockPlayerWetGeometry {
             if(p.chunk().pack()!=column.pack()||p.x()<x0||p.x()>x1||p.y()<y0||p.y()>y1||p.z()<z0||p.z()>z1)
                 return AuthoritativeMovement.WaterStanding.UNPROVED;
             return material(fluids,world.block(p.x()&15,p.y(),p.z()&15));
+        },new AuthoritativeMovement.HeldFluidExit(){
+            @Override public boolean owns(Aabb target){
+                // The actual native has_collider adds a complete outer
+                // row in every dimension, plus its voxel epsilon. Prove
+                // even those reads inside the same already captured shell.
+                double eps=ShapeCollision.EPSILON;
+                return enclosed(shell,target)&&floor(target.minX()-eps)-1>=x0&&floor(target.maxX()+eps)+1<=x1
+                        &&floor(target.minY()-eps)-1>=y0&&floor(target.maxY()+eps)+1<=y1
+                        &&floor(target.minZ()-eps)-1>=z0&&floor(target.maxZ()+eps)+1<=z1;
+            }
+            @Override public boolean anyLiquid(Aabb target){
+                // Native any_liquid tests state presence over an inclusive
+                // cell range, not a depth or overlap with the fluid shape.
+                // This entire range was just certified by owns().
+                for(int x=floor(target.minX());x<=floor(target.maxX());x++)for(int y=floor(target.minY());y<=floor(target.maxY());y++)
+                    for(int z=floor(target.minZ());z<=floor(target.maxZ());z++)if(wet(fluids,world.block(x&15,y,z&15)))return true;
+                return false;
+            }
         });
         if(result==null)return null;
         var body=result.body();if(!result.asked().equals(wanted)){body.close();return null;}
@@ -61,18 +79,6 @@ final class StockPlayerWetGeometry {
                 int state=world.block(x&15,y,z&15);
                 if(state!=0&&!StockPlayerWaterTravel.water(state)&&StockPlayerStaticTravel.colliderOverlap(endBox,state,x,y,z)){body.close();return null;}
             }
-        if(result.horizontal()&&swimming){
-            // Native jump_out_of_fluid queries this exact box after drag.
-            // Even if the native collider doesn't block it, any actual
-            // fluid in its inclusive cell range prevents a positive jump.
-            // Do not guess the positive ledge/air jump case.
-            var v=result.afterDrag();var jump=pose.box(end,1F).move(v.x(),v.y()+(double).6F-end.y()+feet.y(),v.z());
-            if(!enclosed(shell,jump)){body.close();return null;}
-            boolean liquid=false;
-            for(int x=floor(jump.minX());x<=floor(jump.maxX())&&!liquid;x++)for(int y=floor(jump.minY());y<=floor(jump.maxY())&&!liquid;y++)
-                for(int z=floor(jump.minZ());z<=floor(jump.maxZ());z++)if(wet(fluids,world.block(x&15,y,z&15))){liquid=true;break;}
-            if(!liquid){body.close();return null;}
-        }
         return result;
     }
 
