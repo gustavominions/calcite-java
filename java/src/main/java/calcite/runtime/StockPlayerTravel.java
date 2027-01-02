@@ -45,10 +45,14 @@ final class StockPlayerTravel {
     }
     record Step(Vec3 at,int entity,String sound){}
     record Source(AuthoritativeMovement motion,TicketedStockLevel level,LiveItemEntities items,
-                  BlockRaycast.Border border,Consumer<AuthoritativeMovement.Snapshot> localView,Consumer<Step> step){
+                  BlockRaycast.Border border,Consumer<AuthoritativeMovement.Snapshot> localView,Consumer<Step> step,StockPlayerRandom random){
         Source(AuthoritativeMovement motion,TicketedStockLevel level,LiveItemEntities items,
                BlockRaycast.Border border,Consumer<AuthoritativeMovement.Snapshot> localView){
-            this(motion,level,items,border,localView,null);
+            this(motion,level,items,border,localView,null,null);
+        }
+        Source(AuthoritativeMovement motion,TicketedStockLevel level,LiveItemEntities items,
+               BlockRaycast.Border border,Consumer<AuthoritativeMovement.Snapshot> localView,Consumer<Step> step){
+            this(motion,level,items,border,localView,step,null);
         }
         Source{Objects.requireNonNull(motion);Objects.requireNonNull(level);Objects.requireNonNull(items);
             Objects.requireNonNull(border);Objects.requireNonNull(localView);}
@@ -84,41 +88,44 @@ final class StockPlayerTravel {
             Floor entering=ground?Floor.of(world.block((support==null?floor(feet.x()):support.x())&15,
                     floor(feet.y())-1,(support==null?floor(feet.z()):support.z())&15)):Floor.STONE;
             if(entering==null)return null;
-            var body=motion.prepareHeldDryServerTravel(ground,entering.friction);
-            if(body==null)return null;
-            Floor stepped=null;
-            if(body.stepped()){
-                if(step==null||!items.stockPlayerStepEmpty(body.end())){body.close();return null;}
-                var endSupport=body.endSupport();var end=body.end();
-                int bx=endSupport==null?floor(end.x()):endSupport.x(),bz=endSupport==null?floor(end.z()):endSupport.z();
-                if(bx<lx||bx>hx||bz<lz||bz>hz||endSupport!=null&&endSupport.y()!=feet.y()-1){body.close();return null;}
-                stepped=Floor.of(world.block(bx&15,floor(end.y())-1,bz&15));
-                if(stepped==null){body.close();return null;}
+            try(var bodyRandom=random!=null&&random.available()?random.lendBody():null){
+                var body=motion.prepareHeldDryServerTravel(ground,entering.friction);
+                if(body==null)return null;
+                Floor stepped=null;
+                if(body.stepped()){
+                    if(step==null||!items.stockPlayerStepEmpty(body.end())){body.close();return null;}
+                    var endSupport=body.endSupport();var end=body.end();
+                    int bx=endSupport==null?floor(end.x()):endSupport.x(),bz=endSupport==null?floor(end.z()):endSupport.z();
+                    if(bx<lx||bx>hx||bz<lz||bz>hz||endSupport!=null&&endSupport.y()!=feet.y()-1){body.close();return null;}
+                    stepped=Floor.of(world.block(bx&15,floor(end.y())-1,bz&15));
+                    if(stepped==null){body.close();return null;}
+                }
+                // Friction/climb, actual collision/effect, and standing read
+                // precede the native STEP event. Its full radius getChunkNow
+                // walk is x then z; the subsequent slow/stepOn read restores
+                // the current column after that walk evicts its cache entry.
+                var reads=new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(ChunkPos.unpack(k)));
+                var at=new BlockPos(floor(feet.x()),floor(feet.y()),floor(feet.z()));reads.load(at);
+                if(body.stepped()){
+                    int x=floor(body.end().x()),z=floor(body.end().z());
+                    for(int cx=(x-16)>>4;cx<=(x+16)>>4;cx++)for(int cz=(z-16)>>4;cz<=(z+16)>>4;cz++)
+                        reads.peek(new BlockPos(cx<<4,0,cz<<4));
+                    reads.load(at);
+                }
+                if(level.fullResidencyOrder(column)!=publication||!level.acceptResidentReads(reads)){body.close();return null;}
+                body.bodyBack();
+                if(bodyRandom!=null)bodyRandom.bodyBack(); // before moved_from/step/inside callbacks
+                var turn=new Turn(this,body,entity);
+                try{
+                    if(!snapshot.position().equals(motion.snapshot().position()))turn.publishView();
+                    // The actual source has no listeners, no packet to self,
+                    // but the level sound seed and ordered STEP cache receipts
+                    // are consumed before the independent inside owner.
+                    if(stepped!=null)step.accept(new Step(body.end(),entity,stepped.sound));
+                    return turn;
+                }
+                catch(RuntimeException failure){turn.close();throw failure;}
             }
-            // Friction/climb, actual collision/effect, and standing read
-            // precede the native STEP event. Its full radius getChunkNow
-            // walk is x then z; the subsequent slow/stepOn read restores
-            // the current column after that walk evicts its cache entry.
-            var reads=new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(ChunkPos.unpack(k)));
-            var at=new BlockPos(floor(feet.x()),floor(feet.y()),floor(feet.z()));reads.load(at);
-            if(body.stepped()){
-                int x=floor(body.end().x()),z=floor(body.end().z());
-                for(int cx=(x-16)>>4;cx<=(x+16)>>4;cx++)for(int cz=(z-16)>>4;cz<=(z+16)>>4;cz++)
-                    reads.peek(new BlockPos(cx<<4,0,cz<<4));
-                reads.load(at);
-            }
-            if(level.fullResidencyOrder(column)!=publication||!level.acceptResidentReads(reads)){body.close();return null;}
-            body.bodyBack();
-            var turn=new Turn(this,body,entity);
-            try{
-                if(!snapshot.position().equals(motion.snapshot().position()))turn.publishView();
-                // The actual source has no listeners, no packet to self,
-                // but the level sound seed and ordered STEP cache receipts
-                // are consumed before the independent inside owner.
-                if(stepped!=null)step.accept(new Step(body.end(),entity,stepped.sound));
-                return turn;
-            }
-            catch(RuntimeException failure){turn.close();throw failure;}
         }
     }
     static final class Turn implements AutoCloseable{

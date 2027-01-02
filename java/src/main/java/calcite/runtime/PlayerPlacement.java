@@ -64,7 +64,15 @@ public final class PlayerPlacement {
 
     public record Join(UUID player, int entityId, String dimension, Position position, Rotation rotation,
                        GameMode mode, Optional<GameMode> previousMode, int selectedSlot,
-                       PlayJoinPackets.Abilities abilities, boolean mayBuild, CompoundTag savedData) {
+                       PlayJoinPackets.Abilities abilities, boolean mayBuild, CompoundTag savedData,
+                       WorldgenRandom.Legacy.State constructorRandom) {
+        // Existing detached presentation/identity-check inputs have no
+        // constructor receipt and must not invent a private seed.
+        public Join(UUID player,int entityId,String dimension,Position position,Rotation rotation,
+                    GameMode mode,Optional<GameMode> previousMode,int selectedSlot,
+                    PlayJoinPackets.Abilities abilities,boolean mayBuild,CompoundTag savedData){
+            this(player,entityId,dimension,position,rotation,mode,previousMode,selectedSlot,abilities,mayBuild,savedData,null);
+        }
         public ChunkPos chunk() { return ChunkPos.containing(position.x(), position.z()); }
     }
 
@@ -226,9 +234,8 @@ public final class PlayerPlacement {
         state = State.COMMITTED;
         long seed;
         synchronized(entitySeeds){seed=entitySeeds.take(entityId,ownerMillis);}
-        var constructor=new WorldgenRandom.Legacy(seed);
-        constructor.nextLong();constructor.nextLong();
-        var turn=new ResidentRotation(constructor.nextFloat()*360f,0);
+        var constructor=StockPlayerRandom.construct(seed);
+        var turn=new ResidentRotation(constructor.yaw(),0);
         CompoundTag data;
         try { data = saves.load(player); }
         catch (IOException failedSecondRead) { data = firstData; }
@@ -248,7 +255,7 @@ public final class PlayerPlacement {
         var sent = new PlayJoinPackets.Abilities(creative || spectator, spectator || creative && flying != null && flying.doubleValue() != 0,
                 creative || spectator, creative, flySpeed == null ? .05f : flySpeed.floatValue(), walkSpeed == null ? .1f : walkSpeed.floatValue());
         return committed=new Join(player, entityId, dimension, position, new Rotation(turn.yaw(),turn.pitch()), mode, prior, slot >= 0 && slot < 9 ? slot : 0,
-                sent, !spectator && mode != GameMode.ADVENTURE, data);
+                sent, !spectator && mode != GameMode.ADVENTURE, data,constructor.state());
     }
     /** The saved-world owner can bind a realm ticket only to this placement's actual ACK commit. */
     public boolean committed(Join joined){owner();return committed!=null&&committed==joined;}

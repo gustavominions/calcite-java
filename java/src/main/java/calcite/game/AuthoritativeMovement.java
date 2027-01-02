@@ -171,6 +171,9 @@ public final class AuthoritativeMovement {
     private float dryMoveDistance,dryFlyDistance,dryNextStep=1F;
     private boolean dryEmissionKnown=true;
     public void retireDryServerEmission(){dryEmissionKnown=false;}
+    /** An unrepresented prior body/packet move cannot supply an exact
+     * future movement-emission RNG history for a stochastic travel lane. */
+    public boolean knownDryServerEmission(){return dryEmissionKnown;}
 
     /** Native player body_of/travel/body_back, narrowly for an owner-verified
      * held clear air or an ordinary verified full-cube floor. Not packet input, a

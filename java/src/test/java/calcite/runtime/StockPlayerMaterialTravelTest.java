@@ -81,18 +81,22 @@ public final class StockPlayerMaterialTravelTest {
                     level.enter(1,body.snapshot());level.settleBetweenTicks();
                     var movedViews=new ArrayList<AuthoritativeMovement.Snapshot>();var output=new LiveBlockPublications();
                     var seeds=output.soundSeeds(DIM);var receipts=new ArrayList<StockPlayerTravel.Step>();
+                    var random=new StockPlayerRandom(StockPlayerRandom.construct(scene*2L+col).state());
+                    var beforeRandom=random.snapshot();
                     var source=new StockPlayerTravel.Source(body,level,items,BlockRaycast.Border.widest(),p->{
                         check(level.ownsLocalRelativeStart(1,p),"current held view");
+                        check(random.snapshot().equals(beforeRandom),"actual body random returned before moved_from");
                         movedViews.add(p);
                     },step->{
                         check(body.snapshot().position().equals(step.at()),"step after body_back/view");
                         check(level.ownsLocalRelativeStart(1,body.snapshot()),"step while source at temporary feet");
                         receipts.add(step);output.stockPlayerGroundStep(DIM,step.at(),step.entity(),step.sound(),seeds.getAsLong());
-                    });
+                    },random);
                     for(int turn=1;turn<=9;turn++){
                         movedViews.clear();receipts.clear();level.clearResidentReadSlots();var before=body.snapshot();
                         var packets=vitals.environmentTick(1,before,level,inv,b->{throw new AssertionError("no tracked event");},source);
                         var after=body.snapshot();var p=after.physics();var v=p.velocity();
+                        check(random.snapshot().equals(beforeRandom),"native dry body and actual level STEP do not spend private random");
                         check(packets.isEmpty()&&vitals.health()==20&&fire(vitals)==-20&&after.position().equals(at)&&vitals.fallDistance()==3.25,
                                 "actual dry body returned unchanged feet/fall "+scene+" "+turn);
                         check(after.firstGood().equals(before.firstGood())&&after.lastGood().equals(before.lastGood())&&

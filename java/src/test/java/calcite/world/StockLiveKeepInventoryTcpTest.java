@@ -60,7 +60,7 @@ public final class StockLiveKeepInventoryTcpTest {
                         "minecraft:fire_damage",new ByteTag((byte)0),"minecraft:keep_inventory",new ByteTag((byte)(kind.death?0:1)),
                         "minecraft:spawn_mobs",new ByteTag((byte)0))),ignored->{});
     }
-    private static void physical(Path root,Case kind)throws Exception{
+    private static void physical(Path root,Case kind,int expectedNewSeed)throws Exception{
         try(var saved=SavedWorldStart.open(root)){
             eq(saved.stockGameRules().flag("keep_inventory"),kind.respawn,"cold final rule");
         }
@@ -80,6 +80,9 @@ public final class StockLiveKeepInventoryTcpTest {
         eq(player.get("XpTotal"),new IntTag(kind.retains()?27:0),"cold XP total");
         eq(player.get("XpP"),new FloatTag(kind.retains()?.25F:0F),"cold XP progress");
         eq(player.get("XpSeed"),new IntTag(77),"native XP seed retained");
+        var second=PlayerSaveFiles.readOnly(root.resolve("players/data")).load(B.id()).orElseThrow().data().children();
+        eq(second.get("XpSeed"),new IntTag(expectedNewSeed),"actual admitted saved-zero player consumes constructor cursor");
+        check(!second.containsKey("constructorRandom")&&!second.containsKey("Random")&&!second.containsKey("random"),"private body cursor not in cold save");
         eq(player.get("Score"),new IntTag(kind.respawn?7:0),"score follows native respawn keep flag");
         eq(player.get("Health"),new FloatTag(20F),"cold respawn health");
         eq(new PlayerStatisticsFiles(root).load(A.id(),false).orElseThrow().value("minecraft:custom","minecraft:deaths"),1,"one real death, no duplicate on respawn");
@@ -104,12 +107,12 @@ public final class StockLiveKeepInventoryTcpTest {
             var registry=PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin"));
             for(Case kind:args.length==0?List.of(Case.values()):List.of(Case.valueOf(args[0]))){
                 Path world=tmp.resolve(kind.name());StockWorldInitializer.createFlat(world,assets,42);prepare(world,kind);
-                exercise(world,assets,registry,kind);physical(world,kind);
+                int expected=exercise(world,assets,registry,kind);physical(world,kind,expected);
                 System.out.println(kind+": actual current death/respawn cuts, exact scalar inventory/XP/score/seed/slot cold state and no duplicate items/XP,2 healthy saves");
             }
         }finally{try(var files=Files.walk(tmp)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
-    private static void exercise(Path root,Path assets,PinnedVanillaRegistrySnapshot registry,Case kind)throws Exception{
+    private static int exercise(Path root,Path assets,PinnedVanillaRegistrySnapshot registry,Case kind)throws Exception{
         var rate=new TickRate();rate.setRate(40);
         var tab=new PlayRecipePackets.BookTab(false,false);var empty=PlayRecipePackets.RegistryEntries.empty();
         var recipes=new PreparedJoinPresentation.Recipes(new PlayRecipePackets.Update(List.of(),empty),new PlayRecipePackets.BookSettings(tab,tab,tab,tab),new PlayRecipePackets.BookAdd(empty,true));
@@ -118,6 +121,7 @@ public final class StockLiveKeepInventoryTcpTest {
         var stop=new AtomicBoolean();var players=new AtomicReference<List<PreparedCohortService.Player>>(List.of());
         var drops=new AtomicReference<List<LiveItemEntities.View>>(List.of());var tick=new AtomicLong();
         var denied=new AtomicInteger();var authorized=new AtomicInteger();
+        var expectedSeed=new AtomicReference<Integer>();
         var observer=new PreparedCohortService.AfterTick(){
             PreparedCohortService.TicketedWorld owner;
             public void worldOpened(PreparedCohortService.TicketedWorld value)throws java.io.IOException{
@@ -148,8 +152,14 @@ public final class StockLiveKeepInventoryTcpTest {
             var address=listener.boundAddress();
             var drive=service.submit(()->PreparedCohortService.runWithTicketedWorld(listener,root,registry,
                     (n,digest,ip)->List.of(A,B).stream().filter(p->p.name().equals(n)).findFirst(),policy,
-                    (ack,placed)->new PreparedJoinPresentation.OwnerView(status,2,2,0,rate.snapshot(),recipes,effects,
-                            new PreparedOverworldEnvironment.Levels(0,0,0,0),new PlayLevelInfoPackets.Content(0,0,Collections.nCopies(46,PlayLevelInfoPackets.Stack.empty()),PlayLevelInfoPackets.Stack.empty())),
+                    (ack,placed)->{
+                        if(placed.player().equals(B.id())){
+                            var constructor=WorldgenRandom.Legacy.fromState(Objects.requireNonNull(placed.constructorRandom()));
+                            expectedSeed.set(constructor.nextInt());
+                        }
+                        return new PreparedJoinPresentation.OwnerView(status,2,2,0,rate.snapshot(),recipes,effects,
+                            new PreparedOverworldEnvironment.Levels(0,0,0,0),new PlayLevelInfoPackets.Content(0,0,Collections.nCopies(46,PlayLevelInfoPackets.Stack.empty()),PlayLevelInfoPackets.Stack.empty()));
+                    },
                     observer,factory,pub,chat));
             try(var sa=new Socket();var sb=new Socket()){
                 var a=join(sa,address,A);var b=join(sb,address,B);
@@ -202,6 +212,7 @@ public final class StockLiveKeepInventoryTcpTest {
             }finally{stop.set(true);var result=drive.get(30,TimeUnit.SECONDS);
                 check(result.exits().size()==2&&result.exits().stream().allMatch(e->e.saved()&&e.failure().isEmpty()),"unhealthy cohort "+result.exits());}
         }
+        return Objects.requireNonNull(expectedSeed.get(),"actual admitted constructor receipt");
     }
     private static SavedWorldTcpAdmissionTest.Client join(Socket socket,InetSocketAddress address,LoginPackets.Profile profile)throws Exception{
         socket.connect(address);socket.setSoTimeout(15000);var c=new SavedWorldTcpAdmissionTest.Client(socket);

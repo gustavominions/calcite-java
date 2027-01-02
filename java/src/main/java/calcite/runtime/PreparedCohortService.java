@@ -743,6 +743,14 @@ public final class PreparedCohortService {
         /** First actual tick-owner receipt, before any admissions; optional
          * factories remain on their existing ID-only branch. */
         default void bindEntityIds(java.util.function.IntSupplier ids,long ownerMillis)throws IOException {bindEntityIds(ids);}
+        /** Only the current ordinary stock constructor drawer, not a
+         * detached/replay/custom owner. Existing acknowledged placement
+         * supplies the exact already consumed constructor state. */
+        default boolean stockPlayerRandomOwner(){return false;}
+        /** Native respawn consumes a fresh constructor ID/seed even though
+         * the new player retains the old public entity ID. Empty means the
+         * precise current constructor route cannot supply a private seed. */
+        default java.util.OptionalLong stockPlayerRespawnSeed(){return java.util.OptionalLong.empty();}
         /** Route upward block displacement to the admitted players of each dimension. */
         default void bindPlayerPushUp(java.util.function.BiConsumer<String,calcite.game.BlockPos> pushUp) {}
         /** A successful ordinary stock birth credits its actual playing cause,

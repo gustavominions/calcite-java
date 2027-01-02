@@ -2783,6 +2783,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             pregen=new StockPregenTasks(source.orElseThrow(),levels,System.nanoTime(),ordinaryNativeCadence);
         }
         private StockConstructorReservations constructors;
+        private StockEntityIds playerConstructorIds;
         public void bindItems(SavedWorldStart save,java.util.function.IntSupplier ids)throws IOException {
             check();for(var world:dimensions.values())world.bindItems(save,ids,null);
         }
@@ -2793,7 +2794,16 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             check();if(!(ids instanceof StockEntityIds)||constructors!=null||dimensions.values().stream().anyMatch(w->!(w.hooks instanceof LiveSimulationHooks)))
                 throw new IOException("native saved constructor reservations need the live stock cohort owner");
             constructors=new StockConstructorReservations(save.stockConstructorSeeds(),ownerMillis);
+            playerConstructorIds=(StockEntityIds)ids;
             for(var world:dimensions.values())world.bindItems(save,ids,constructors);
+        }
+        @Override public boolean stockPlayerRandomOwner(){
+            check();return constructors!=null&&constructors.precise();
+        }
+        @Override public java.util.OptionalLong stockPlayerRespawnSeed(){
+            check();if(constructors==null||playerConstructorIds==null)return java.util.OptionalLong.empty();
+            int made=playerConstructorIds.getAsInt();
+            return constructors.selected(constructors.reserve(made),made);
         }
         public void handedConstructorMillis(long ownerMillis){check();if(constructors!=null)constructors.handed(ownerMillis);}
         public void bindStockChickenGiftLoot(StockBlockLoot loot){

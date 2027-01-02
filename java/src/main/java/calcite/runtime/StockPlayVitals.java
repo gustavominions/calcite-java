@@ -358,10 +358,20 @@ public final class StockPlayVitals {
         catch(java.io.IOException invalid){throw new java.io.UncheckedIOException(invalid);}
         return java.util.List.copyOf(out);
     }
+    /** Native Ready.spawn after read_status: only actual saved data with
+     * an enchantment seed of zero consumes this private player draw. */
+    void initializeSavedXpSeed(CompoundTag source,StockPlayerRandom random){
+        check();java.util.Objects.requireNonNull(random);
+        if(source!=null&&status.xpSeed()==0){
+            var xp=status.experience();
+            status.setExperience(xp.progress(),xp.level(),xp.total(),random.nextInt());
+        }
+    }
     void revive(boolean keep){
         check();var prior=status;effects.clear();environment.reset();status=new PlayerStatus(20);
         status.setScore(prior.score());
         if(keep){var xp=prior.experience();status.setExperience(xp.progress(),xp.level(),xp.total(),prior.xpSeed());}
+        else status.setExperience(0,0,0,prior.xpSeed());
         hurt=PlayerHurt.read(null,status);ticks=0;deathTime=0;pendingPluginXp=false;
     }
     /** Narrow current-rule ordinary stock respawn: native retains XP seed,

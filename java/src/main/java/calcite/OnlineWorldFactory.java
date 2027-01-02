@@ -733,6 +733,8 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             @Override public void bindEntityIds(java.util.function.IntSupplier ids,long ownerMillis)throws IOException {
                 bindResidentConstructors(world,save,ids,ownerMillis,replaySeeds==null);finishEntityBinding();
             }
+            @Override public boolean stockPlayerRandomOwner(){return world.stockPlayerRandomOwner();}
+            @Override public java.util.OptionalLong stockPlayerRespawnSeed(){return world.stockPlayerRespawnSeed();}
             private void finishEntityBinding(){
                 if(stockSelectorOwner)world.bindStockChickenGiftLoot(liveLoot);
                 world.bindSheepColors(crafting);

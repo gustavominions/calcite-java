@@ -1,0 +1,65 @@
+// Native Seeds/IdBlock, LegacyRandom and read/write_status source cuts.
+// 0a957126 / ff3db0fa, Ready.spawn, respawned and repair_with_xp's
+// actual bounded private choice (the stock inventory outcome is tested separately).
+module test.stock_player_random_owner
+import server.counters.{Seeds,IdBlock}
+import random.legacy.{LegacyRandom}
+import nbt.tag.{Tag}
+import world.entity_data.{player_data}
+import world.player_status.{read_status,write_status}
+
+fn constructor(seed:i64)->(LegacyRandom,f32){
+    var r=LegacyRandom.new(seed)
+    _=r.next_long();_=r.next_long()
+    let yaw=r.next_float()*360.0f32
+    return (r,yaw)
+}
+
+pub fn main(){
+    for scene in 0..8{
+        var seeds=Seeds{base:if scene<4{none}else{some(i64(scene)*-1729)}}
+        var ids=IdBlock.alone(scene*64)
+        let now=u64.wrap(scene)*12345+19u64
+        for saved_kind in 0..3{
+            let id=ids.take()
+            // Ready.spawn's constructor and profile-independent read_status.
+            let (made,yaw)=constructor(seeds.take(id,now))
+            var r=made
+            let initial=r.raw_seed()
+            var saved=JavaHashMap<String,Tag>()
+            if saved_kind==2{saved.insert(String("XpSeed"),Tag.Int(77))}
+            var data=player_data()
+            var status=read_status(if saved_kind==0{none}else{some(saved.copy())},mut data,20.0f32)
+            if saved_kind!=0 and status.xp_seed==0{status.xp_seed=r.next_int()}
+            let loaded=r.raw_seed()
+            // An actual stock mending choice samples this private stream;
+            // the next selection, like gliding's Util.getRandom singleton,
+            // still draws when its bound is one.
+            let pick=r.next_int_below(2)
+            let one=r.next_int_below(1)
+            let after_choice=r.raw_seed()
+            let next=r.next_int()
+            let after=r.raw_seed()
+            // Respawn draws a new discarded entity ID/constructor. XP
+            // seed is retained whether or not its inventory survives.
+            let made_id=ids.take()
+            let (respawned,head)=constructor(seeds.take(made_id,now+1))
+            var new_random=respawned
+            let respawn_raw=new_random.raw_seed()
+            var packed=JavaHashMap<String,Tag>()
+            write_status(status,data,mut packed)
+            let saved_seed=packed["XpSeed"].number_int()!
+            // Cold Ready.spawn makes another entity, not the prior
+            // player's last raw LCG state. Only the stored XP seed survives.
+            let cold_id=ids.take()
+            let (cold_made,cold_yaw)=constructor(seeds.take(cold_id,now+2))
+            var cold=cold_made
+            var cold_data=player_data()
+            var cold_status=read_status(some(packed),mut cold_data,20.0f32)
+            if cold_status.xp_seed==0{cold_status.xp_seed=cold.next_int()}
+            let cold_raw=cold.raw_seed()
+            let next_respawn=new_random.next_int()
+            println("{scene}\t{saved_kind}\t{id}\t{yaw.to_bits()}\t{initial}\t{status.xp_seed}\t{loaded}\t{pick}\t{one}\t{after_choice}\t{next}\t{after}\t{made_id}\t{head.to_bits()}\t{respawn_raw}\t{saved_seed}\t{cold_id}\t{cold_yaw.to_bits()}\t{cold_status.xp_seed}\t{cold_raw}\t{next_respawn}\t{seeds.next}")
+        }
+    }
+}

@@ -149,8 +149,31 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private Optional<StockPlayReceipt> peekStockPlay(StockPlayReceipt.Kind kind)throws IOException{
         return stockViewAudit.peekStockPlay(stockViewConnection,admitted.profile().id(),kind);
     }
+    // Bound to the actual Ready.spawn constructor receipt once. Ordinary
+    // view/realm moves keep this owner; a successful native replacement
+    // consumes a new constructor. A replay retains its recorded stream.
+    private StockPlayerRandom stockPlayerRandom;
     private java.util.random.RandomGenerator gameplayRandom(){
-        return replayRandom==null?java.util.concurrent.ThreadLocalRandom.current():replayRandom;
+        if(replayRandom!=null)return replayRandom;
+        return stockPlayerRandom!=null&&stockPlayerRandom.available()
+                ?stockPlayerRandom:java.util.concurrent.ThreadLocalRandom.current();
+    }
+    private java.util.random.RandomGenerator unprovedPlayerRandom(){
+        if(stockPlayerRandom!=null)stockPlayerRandom.unproved();
+        return gameplayRandom();
+    }
+    // Sound packet seeds are a level publication owner's draws, not
+    // Living's private random. Detached/replay output behavior stays put.
+    private long gameplaySoundSeed(){
+        if(replayRandom!=null)return replayRandom.nextLong();
+        if(stockPlayerRandom!=null&&ticketWorld!=null&&entry!=null){
+            try{
+                var seeds=ticketWorld.liveHooks(currentDimension(entry.join().dimension()))
+                        .map(LiveSimulationHooks::stockLevelSoundSeeds).orElse(null);
+                if(seeds!=null)return seeds.getAsLong();
+            }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+        }
+        return java.util.concurrent.ThreadLocalRandom.current().nextLong();
     }
     private List<java.security.PublicKey> cohortChatKeys;
     private PlaySignedChatAudience cohortChatAudience;
@@ -755,7 +778,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 ticketWorld.flushItemTransfers(dimension);
                 var motion=close.snapshot();var p=motion.position();var body=motion.profile().body();
                 var eye=new Vec3(p.x(),p.y()+body.pose().eyeHeight(body.scale()),p.z());
-                var toss=LiveItemTransfers.guestDeathCursor(eye,motion.facing().yaw(),motion.facing().pitch(),gameplayRandom());
+                var toss=LiveItemTransfers.guestDeathCursor(eye,motion.facing().yaw(),motion.facing().pitch(),unprovedPlayerRandom());
                 var drop=items.prepareGuestDeparture(leave.stack(),toss);if(drop.isEmpty()||!leave.current())return;
                 if(lease.coupledGuestDeparture(admitted,saveOwner,close,stockInventory.inventory(),stockInventory.selected(),vitals,
                         savedRecipeBook,entry.freshBook(),drop.orElseThrow())){
@@ -925,6 +948,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
             vitals = new StockPlayVitals(joined.savedData(),new LivePlayerEnvironment.Rules(
                     prepared.environmentalDamage("drowning_damage"),prepared.environmentalDamage("fire_damage"),
                     prepared.environmentalDamage("fall_damage")),()->motion.snapshot().profile().mode());
+            if(replayRandom==null&&joined.constructorRandom()!=null&&ticketWorld.stockPlayerRandomOwner()){
+                stockPlayerRandom=new StockPlayerRandom(joined.constructorRandom());
+                vitals.initializeSavedXpSeed(joined.savedData(),stockPlayerRandom);
+            }
             vitals.bindEnvironmentRules(ticketWorld::stockEnvironmentalDamageRules);
             vitals.bindOtherStockDamage(()->stockDirectCombatInterval.other(playerTicks));
             if(vitals.health()<=0){
@@ -1571,11 +1598,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     var items=ticketWorld.liveItems(dimension).orElse(null);
                     if(items!=null)travel=new StockPlayerTravel.Source(entry.motion(),ticketLevel,items,
                             world.liveBorder(dimension).bounds(),p->{publishOrbBody(items,p);followResidents(items,p);},
-                            ticketWorld.liveHooks(dimension).map(LiveSimulationHooks::stockPlayerStep).orElse(null));
+                            ticketWorld.liveHooks(dimension).map(LiveSimulationHooks::stockPlayerStep).orElse(null),stockPlayerRandom);
                 }}catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
                 if(travel==null&&entry.motion().snapshot().loaded())entry.motion().retireDryServerEmission();
                 var packets=vitals.environmentTick(entry.join().entityId(),entry.motion().snapshot(),ticketLevel,stockInventory,
                         this::publishTracked,travel);
+                if(stockPlayerRandom!=null&&!entry.motion().knownDryServerEmission())stockPlayerRandom.unproved();
                 if(!packets.isEmpty())play.emitPreparedPeer(packets);
                 var motion=entry.motion().snapshot();
                 if(motion.loaded()&&!motion.awaitingTeleport()&&motion.profile().body().alive()
@@ -1773,7 +1801,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     }
 
     private byte[] orbLevelUpSound(int priorLevel,int level,Vec3 at)throws ProtocolException {
-        return levelUpSound(priorLevel,level,at,()->gameplayRandom().nextLong());
+        return levelUpSound(priorLevel,level,at,this::gameplaySoundSeed);
     }
     private byte[] levelUpSound(int priorLevel,int level,Vec3 at,java.util.function.LongSupplier seeds)throws ProtocolException {
         byte[] packet=levelUpPacket(priorLevel,level,lastLevelUp,playerTicks,at,seeds);
@@ -2191,13 +2219,13 @@ public final class PreparedWorldPlay implements AutoCloseable {
         boolean scalarLive=liveKeep.isPresent()&&(stockInventory.scalarClosedInventory()||stockInventory.scalarGuestDeathInventory());
         boolean keep=scalarLive?liveKeep.orElseThrow():prepared.keepInventory();
         var plan=stockInventory.prepareDeath(keep);
-        var drops=items.preparePlayerDeathDrops(motion.position(),plan.drops(),gameplayRandom())
+        var drops=items.preparePlayerDeathDrops(motion.position(),plan.drops(),unprovedPlayerRandom())
                 .orElseThrow(()->new IOException("death items cannot be reserved"));
         LiveItemEntities.BlockDrops guestCursor=null;
         if(plan.guestCursor()!=null){
             var p=motion.position();var body=motion.profile().body();
             var eye=new Vec3(p.x(),p.y()+body.pose().eyeHeight(body.scale()),p.z());
-            var toss=LiveItemTransfers.guestDeathCursor(eye,motion.facing().yaw(),motion.facing().pitch(),gameplayRandom());
+            var toss=LiveItemTransfers.guestDeathCursor(eye,motion.facing().yaw(),motion.facing().pitch(),unprovedPlayerRandom());
             guestCursor=items.prepareMenuDrops(List.of(plan.guestCursor()),toss)
                     .orElseThrow(()->new IOException("guest death cursor cannot be reserved"));
         }
@@ -2255,7 +2283,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             if(items==null){if(allowReturn)return;throw new IOException("missing guest death item owner");}
             var p=motion.position();var body=motion.profile().body();
             var eye=new Vec3(p.x(),p.y()+body.pose().eyeHeight(body.scale()),p.z());
-            var toss=LiveItemTransfers.guestDeathCursor(eye,motion.facing().yaw(),motion.facing().pitch(),gameplayRandom());
+            var toss=LiveItemTransfers.guestDeathCursor(eye,motion.facing().yaw(),motion.facing().pitch(),unprovedPlayerRandom());
             var drop=items.prepareMenuDrops(List.of(pending.stack()),toss);
             if(drop.isEmpty()){if(allowReturn)return;throw new IOException("guest death cursor cannot be reserved at removal");}
             pending.validate();drop.orElseThrow().commit();
@@ -2376,6 +2404,15 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if(commit==null){
             packets.add(vitals.experiencePacket());packets.add(vitals.healthPacket());packets.add(stockInventory.contentPacket());
         }
+        if(stockPlayerRandom!=null){
+            var afterInventory=commit;
+            commit=out->{
+                var seed=ticketWorld.stockPlayerRespawnSeed();
+                if(seed.isPresent())stockPlayerRandom.replace(StockPlayerRandom.construct(seed.getAsLong()).state());
+                else stockPlayerRandom.retire(); // never continue the dead player's old cursor
+                if(afterInventory!=null)afterInventory.finish(out);
+            };
+        }
         String from=currentDimension(entry.join().dimension());
         if(!play.respawnTicketed(target,collision,global.dimension(),destination,
                 new AuthoritativeMovement.Angles(respawnYaw,respawnPitch),packets,commit))
@@ -2416,7 +2453,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             return new LiveItemTransfers(items,peerId(),()->{
                 var m=entry.motion().snapshot();var p=m.position();var body=m.profile().body();
                 var eye=new Vec3(p.x(),p.y()+body.pose().eyeHeight(body.scale()),p.z());
-                return LiveItemTransfers.forward(eye,m.facing().yaw(),m.facing().pitch(),gameplayRandom());
+                return LiveItemTransfers.forward(eye,m.facing().yaw(),m.facing().pitch(),unprovedPlayerRandom());
             });
         }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
@@ -2900,7 +2937,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             if(items==null)return Optional.empty();
             var p=motion.position();
             drops=items.prepareGiveDrops(peerId(),new Vec3(p.x(),p.y()+1.3,p.z()),inventory.overflow(),
-                    gameplayRandom()).orElse(null);
+                    unprovedPlayerRandom()).orElse(null);
             if(drops==null)return Optional.empty();
         }
         var reserved=drops;
@@ -3186,7 +3223,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if(plan.overflow()){
             var body=motion.profile().body();var eye=new Vec3(p.x(),p.y()+body.pose().eyeHeight(body.scale()),p.z());
             var facing=motion.facing();
-            var toss=LiveItemTransfers.forward(eye,facing.yaw(),facing.pitch(),gameplayRandom());
+            var toss=LiveItemTransfers.forward(eye,facing.yaw(),facing.pitch(),unprovedPlayerRandom());
             overflow=items.prepareUseOverflow(plan.result(),toss).orElse(null);
             if(overflow==null)return null;
         }
@@ -3411,7 +3448,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             }
             double dx=from.position().x()-at.position().x(),dz=from.position().z()-at.position().z();
             if(dx*dx+dz*dz<1.0e-5){
-                var random=gameplayRandom();
+                var random=unprovedPlayerRandom();
                 do{dx=(random.nextDouble()-random.nextDouble())*.01;dz=(random.nextDouble()-random.nextDouble())*.01;}
                 while(dx*dx+dz*dz<1.0e-5);
             }
@@ -3462,7 +3499,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             var event=new calcite.wire.PlaySoundPackets.At(new calcite.wire.PlaySoundPackets.Registered(id),
                     calcite.wire.PlaySoundPackets.Source.PLAYERS,
                     calcite.wire.PlaySoundPackets.Position.fromBlocks(at.x(),at.y(),at.z()),1,1,
-                    gameplayRandom().nextLong());
+                    gameplaySoundSeed());
             byte[] body=event.encode();
             sendTransientPeer(body);
             if(peerSound!=null)peerState().ifPresent(state->peerSound.accept(state,body));

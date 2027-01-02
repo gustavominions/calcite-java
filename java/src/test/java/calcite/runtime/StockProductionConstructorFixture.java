@@ -89,6 +89,7 @@ public final class StockProductionConstructorFixture {
         var join=p.commit(ids,OptionalInt.empty(),clock);eq(join.entityId(),3,"same allocator follows item and arrow");
         var r=new WorldgenRandom.Legacy(expected);r.nextLong();r.nextLong();float yaw=r.nextFloat()*360F;
         eq(Float.floatToRawIntBits(join.rotation().yaw()),Float.floatToRawIntBits(yaw),"native player constructor yaw on shared source");
+        eq(join.constructorRandom(),r.snapshot(),"same actual remaining player constructor stream");
     }
     public static void exercise(PreparedCohortService.TicketedWorld owner,SavedWorldStart save,IntSupplier ids)throws Exception{
         var over=owner.liveItems(OVER).orElseThrow();var nether=owner.liveItems(NETHER).orElseThrow();
@@ -129,6 +130,9 @@ public final class StockProductionConstructorFixture {
             var items=owner.liveItems(OVER).orElseThrow();items.activate(FIRST);
             eq(items.bodyRandomState(ARROW).orElseThrow(),arrowSeed(mix(stream(initial,2))),"first actual bind clock seeds before a later handedMillis");
             eq(save.stockConstructorSeeds().snapshot().next(),stream(initial,2),"initial owner receipt two constructors");
+            eq(owner.stockPlayerRandomOwner(),true,"actual production random owner gate");
+            eq(owner.stockPlayerRespawnSeed().orElseThrow(),mix(stream(initial,3)),"native extra constructor from actual factory owner");
+            eq(save.stockConstructorSeeds().snapshot().next(),stream(initial,3),"respawn draws once on same actual source");
         }
         // Receipt cannot be reused or claimed for a different allocation.
         var local=new StockConstructorReservations(new RegionCounters.Seeds(null,0),initial);
@@ -140,6 +144,9 @@ public final class StockProductionConstructorFixture {
     public static void legacy(PreparedCohortService.TicketedWorld owner,SavedWorldStart save)throws Exception{
         try(var first=hold(owner,OVER,FIRST)){var items=owner.liveItems(OVER).orElseThrow();items.activate(FIRST);
             eq(items.bodyRandomState(ARROW),Optional.empty(),"legacy/replay stationary body stays unseeded");
-            eq(save.stockConstructorSeeds().snapshot().next(),0L,"legacy/replay resident source never drawn");}
+            eq(save.stockConstructorSeeds().snapshot().next(),0L,"legacy/replay resident source never drawn");
+            eq(owner.stockPlayerRandomOwner(),false,"replay player random source remains separate");
+            eq(owner.stockPlayerRespawnSeed(),OptionalLong.empty(),"recorded owner no extra constructor draw");
+            eq(save.stockConstructorSeeds().snapshot().next(),0L,"legacy/replay seed untouched");}
     }
 }
