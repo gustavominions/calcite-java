@@ -755,10 +755,16 @@ final class LivePlayerEnvironment {
                 insideTickFeet=motion.position();insideLevel=level;insideFrom=insideTo=null;insideInvalid=false;
             }else if(wet!=null&&wet.bubbles()!=null){
                 // Native body_back after each Touched.Bubble, before the
-                // extinguish collector and pose/snap. The real prior
-                // fall-start observer is fenced at preparation.
-                carried.finishSubmergedBubbles(wet.bubbles());motion=carried.snapshot();
-                resetFall();fire=-20;quietAccepted=true;touchedInside=wet.bubbles().water();
+                // extinguish collector and pose/snap. Surface particles
+                // use the actual current body and level cursor; only
+                // submerged contacts reset fall. The real prior fall
+                // observer is fenced at preparation.
+                for(var contact:wet.bubbles().contacts()){
+                    carried.finishBubbleContact(contact);
+                    if(contact.above())wet.bubbles().surface().emit(level,contact.at());
+                    else resetFall();
+                }
+                motion=carried.snapshot();fire=-20;quietAccepted=true;touchedInside=wet.bubbles().water();
                 insideTickFeet=motion.position();insideLevel=level;insideFrom=insideTo=null;insideInvalid=false;
             }else touchedInside=quietInside(motion,level,vitals,inventory,initialFire,wet!=null||drySprint!=null&&drySprint.wetExit(),
                     carried==null?null:carried.shapeAsked(),carried==null?null:carried.shapeWater());

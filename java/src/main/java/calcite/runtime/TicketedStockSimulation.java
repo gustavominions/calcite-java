@@ -95,6 +95,12 @@ public final class TicketedStockSimulation implements AutoCloseable {
     // trial, even for a silent body or an empty audience.
     int drawLivingHoney(){check();return (levelRandom.nextInt(5)==0?1:0)|(levelRandom.nextInt(5)==0?2:0);}
     boolean mobFarmlandFall(double distance){check();return (double)levelRandom.nextFloat()<distance-0.5;}
+    /** The actual level stream, not the fluid/particle source's
+     * guessed or separately initialized random. Player bodies remain
+     * on this same coordinator owner. */
+    boolean ownsStockPlayerLevelRandom(TicketedStockLevel current,StockLevelRandom random){
+        check();return !closed&&level==current&&levelRandom==random;
+    }
     public void bindRandomTicks(IntSupplier speed,RandomGenerator random){
         requireIdleTurn();randomTickSpeed=Objects.requireNonNull(speed);levelRandom=Objects.requireNonNull(random);
         // Production seeds both independent streams as native does. Retain the

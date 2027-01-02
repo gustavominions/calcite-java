@@ -50,7 +50,11 @@ final class StockPlayerTravel {
     static boolean drawnFloor(int state){return Floor.of(state)!=null||StockPlayerStaticTravel.neutralStone(state);}
     record DrySprint(Turn body,boolean sprint,long sprintRevision,long sprintFlagRevision,boolean wetExit){}
     record Source(AuthoritativeMovement motion,TicketedStockLevel level,LiveItemEntities items,
-                  BlockRaycast.Border border,Consumer<AuthoritativeMovement.Snapshot> localView,Consumer<Step> step,StockPlayerRandom random,LiveFluidCurrents fluids,int drowningType){
+                  BlockRaycast.Border border,Consumer<AuthoritativeMovement.Snapshot> localView,Consumer<Step> step,StockPlayerRandom random,LiveFluidCurrents fluids,int drowningType,StockPlayerBubbleColumn.Surface surfaceBubbles){
+        Source(AuthoritativeMovement motion,TicketedStockLevel level,LiveItemEntities items,BlockRaycast.Border border,Consumer<AuthoritativeMovement.Snapshot> localView,
+               Consumer<Step> step,StockPlayerRandom random,LiveFluidCurrents fluids,int drowningType){
+            this(motion,level,items,border,localView,step,random,fluids,drowningType,null);
+        }
         Source(AuthoritativeMovement motion,TicketedStockLevel level,LiveItemEntities items,BlockRaycast.Border border,
                Consumer<AuthoritativeMovement.Snapshot> localView,Consumer<Step> step,StockPlayerRandom random,LiveFluidCurrents fluids){
             this(motion,level,items,border,localView,step,random,fluids,-1);
@@ -239,7 +243,7 @@ final class StockPlayerTravel {
             var state=snapshot();source.level.moved(entity,state);source.localView.accept(state);
         }
         void finishWaterPose(){body.finishWaterPose();}
-        void finishSubmergedBubbles(StockPlayerBubbleColumn.Cut cut){body.finishSubmergedBubbles(cut.drag());}
+        void finishBubbleContact(StockPlayerBubbleColumn.Contact contact){body.finishBubbleColumnContact(contact.drag(),contact.above());}
         @Override public void close(){
             if(closed)throw new IllegalStateException("player travel already returned");
             closed=true;var was=snapshot().position();body.close();

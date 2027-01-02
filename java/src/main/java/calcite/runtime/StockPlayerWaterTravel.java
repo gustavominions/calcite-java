@@ -147,9 +147,14 @@ final class StockPlayerWaterTravel {
         if(possibleBubble){
             // All actual contacts, their order and above fluid are
             // certified before committing base/body or consuming draws.
-            // No grounded, partial-collider, open-surface or observer cut.
+            // No grounded, partial-collider or observer cut.
             if(!reads.bubbles||snapshot.physics().onGround()||body.endSupport()!=null){body.close();return null;}
-            bubbles=StockPlayerBubbleColumn.prepare(level,delegate,world,column,feet,body.end(),wanted,pose,plan);
+            // The immediate native particle publication precedes dirty
+            // self status and snap. Existing queued SPLASH/SWIM must not
+            // be reordered across that cut; such surface turns are
+            // outside this source until those sound receipts are immediate.
+            var surface=splash||swim?null:source.surfaceBubbles();
+            bubbles=StockPlayerBubbleColumn.prepare(level,delegate,world,column,feet,body.end(),wanted,pose,plan,surface);
             if(bubbles==null){body.close();return null;}
         }
         if(level.fullResidencyOrder(column)!=publication||!level.acceptResidentReads(plan)){body.close();return null;}

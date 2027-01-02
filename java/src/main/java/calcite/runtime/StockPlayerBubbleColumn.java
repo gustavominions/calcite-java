@@ -7,9 +7,10 @@ import calcite.world.WorldChunk;
 import calcite.world.VanillaWorldRegistries;
 import java.util.*;
 
-/** Actual ordered submerged BubbleColumnBlock.entityInside cut for the
- * already held stock player water body. Surface bubbles draw from the
- * level and emit particles; those remain outside this owner. */
+/** Actual ordered BubbleColumnBlock.entityInside cut for the already
+ * held ordinary stock player water body. A surface contact is admitted
+ * only with the actual current level random and immediate centered
+ * particle owner, after the prior native sound cut is quiet. */
 final class StockPlayerBubbleColumn {
     private static final VanillaWorldRegistries REG=VanillaWorldRegistries.v26_4_1();
     private static final int UP=state(false),DOWN=state(true);
@@ -24,11 +25,25 @@ final class StockPlayerBubbleColumn {
         return fluids.water(liquid.id())&&fluids.swimmable(liquid.id())&&liquid.source()&&liquid.amount()==8;
     }
     private static int floor(double d){return (int)Math.floor(d);}
-    record Cut(List<Boolean> drag,boolean water){
-        Cut{drag=List.copyOf(drag);}
+    record Contact(BlockPos at,boolean drag,boolean above){}
+    record Cut(List<Contact> contacts,boolean water,Surface surface){
+        Cut{contacts=List.copyOf(contacts);}
+    }
+    record Surface(TicketedStockSimulation simulation,StockLevelRandom random,LiveBlockPublications publications,String dimension){
+        Surface{Objects.requireNonNull(simulation);Objects.requireNonNull(random);Objects.requireNonNull(publications);Objects.requireNonNull(dimension);}
+        boolean ready(TicketedStockLevel level){
+            return simulation.ownsStockPlayerLevelRandom(level,random)&&publications.stockSurfaceBubbleReady(dimension);
+        }
+        void emit(TicketedStockLevel level,BlockPos block){
+            if(!ready(level))throw new IllegalStateException("stale actual surface bubble owner");
+            // Native Level.bubbles takes all eight doubles from the
+            // level's own cursor before emitting its splash/bubble pairs.
+            var drawn=new double[8];for(int i=0;i<drawn.length;i++)drawn[i]=random.nextDouble();
+            for(int i=0;i<4;i++)publications.stockSurfaceBubbleParticle(dimension,block,drawn[2*i],drawn[2*i+1],(i&1)==0);
+        }
     }
     static Cut prepare(TicketedStockLevel level,LiveFluidCurrents fluids,WorldChunk world,ChunkPos column,
-            Vec3 from,Vec3 to,Vec3 asked,PlayerPose pose,NativeResidentChunkReads.Plan plan){
+            Vec3 from,Vec3 to,Vec3 asked,PlayerPose pose,NativeResidentChunkReads.Plan plan,Surface surface){
         if(pose!=PlayerPose.STANDING&&pose!=PlayerPose.SWIMMING)return null;
         var walk=new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(ChunkPos.unpack(k)));
         var visit=new Visits(level,fluids,world,column,pose,walk);
@@ -48,13 +63,19 @@ final class StockPlayerBubbleColumn {
         if(left<=0||!visit.water||visit.directions.isEmpty())return null;
         plan.append(walk);
         // Native all touches gathered before player_bubble's above
-        // query. Actual submerged water or bubble, not open surface.
-        for(var at:visit.contacts){
+        // query. Certified plain air is the actual open surface; plain
+        // water or bubble above is submerged.
+        var contacts=new ArrayList<Contact>(visit.contacts.size());
+        for(int i=0;i<visit.contacts.size();i++){
+            var at=visit.contacts.get(i);
             int above=visit.state(at.offset(0,1,0),plan);
-            if(!StockPlayerWaterTravel.water(above)&&!bubble(fluids,above))return null;
+            if(above==0){
+                if(surface==null||!surface.ready(level))return null;
+            }else if(!StockPlayerWaterTravel.water(above)&&!bubble(fluids,above))return null;
+            contacts.add(new Contact(at,visit.directions.get(i),above==0));
         }
         level.appendPlayerRain(new BlockPos(floor(to.x()),floor(to.y()),floor(to.z())),floor(to.y()+pose.height(1F)),plan);
-        return new Cut(visit.directions,true);
+        return new Cut(contacts,true,surface);
     }
     private static final class Visits{
         final TicketedStockLevel level;final LiveFluidCurrents fluids;final WorldChunk world;final ChunkPos column;

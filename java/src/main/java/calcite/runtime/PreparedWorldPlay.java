@@ -1612,7 +1612,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     var hooks=ticketWorld.liveHooks(dimension).orElse(null);
                     if(items!=null&&hooks!=null)travel=new StockPlayerTravel.Source(entry.motion(),ticketLevel,items,
                             world.liveBorder(dimension).bounds(),p->{publishOrbBody(items,p);followResidents(items,p);},
-                            hooks.stockPlayerStep(),stockPlayerRandom,hooks.stockPlayerCurrents(),drowningType);
+                            hooks.stockPlayerStep(),stockPlayerRandom,hooks.stockPlayerCurrents(),drowningType,hooks.stockPlayerSurfaceBubbles());
                 }}catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
                 if(travel==null){
                     entry.motion().retireStockWaterPose();

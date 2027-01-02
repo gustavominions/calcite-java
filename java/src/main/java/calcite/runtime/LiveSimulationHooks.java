@@ -19,6 +19,7 @@ import java.util.random.RandomGenerator;
 /** Connect scheduled block and fluid work to a live ticketed dimension. */
 public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks {
     private final TicketedStockLevel level;
+    private final TicketedStockWorld dimensionOwner;
     private final LivePlayWorld world;
     private final LiveFluidWorld fluids;
     private final LiveBlockUpdates blocks;
@@ -53,6 +54,19 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     private java.util.function.Consumer<StockPlayerTravel.Step> stockPlayerStep;
     java.util.function.Consumer<StockPlayerTravel.Step> stockPlayerStep(){return stockPlayerStep;}
     LiveFluidCurrents stockPlayerCurrents(){return currents;}
+    private StockPlayerBubbleColumn.Surface bubbleSurface;
+    private StockLevelRandom surfaceRandom;
+    private LiveBlockPublications surfacePublications;
+    private String surfaceDimension;
+    StockPlayerBubbleColumn.Surface stockPlayerSurfaceBubbles(){
+        if(surfaceRandom==null)return null;
+        if(bubbleSurface==null){
+            var simulation=dimensionOwner.simulation();
+            if(simulation==null)return null;
+            bubbleSurface=new StockPlayerBubbleColumn.Surface(simulation,surfaceRandom,surfacePublications,surfaceDimension);
+        }
+        return bubbleSurface.ready(level)?bubbleSurface:null;
+    }
     java.util.function.LongSupplier stockLevelSoundSeeds(){return stockLevelSoundSeeds;}
     private Consumer<calcite.game.Vec3> honeySound=at->{};
     void itemHoneySound(calcite.game.Vec3 at){honeySound.accept(at);}
@@ -71,7 +85,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
             SavedChunkTicks codec, LiveBlockUpdates.BlockIds ids, IntUnaryOperator fluidFamily,
             int water, int lava, boolean fastLava, boolean waterSources, boolean lavaSources,
             RandomGenerator random, LiveFluidWorld.Effects effects, Consumer<LiveChunkEditor.Edit> published) {
-        this.level = dimension.level();
+        this.level = dimension.level();this.dimensionOwner=dimension;
         this.codec = Objects.requireNonNull(codec); this.ids = Objects.requireNonNull(ids);
         this.fluidFamily = Objects.requireNonNull(fluidFamily);
         Objects.requireNonNull(published);
@@ -112,6 +126,9 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         rocketHoneySound=at->out.rocketHoneySound(dimension,at,seeds.getAsLong());
         ordinaryArrowSound=(at,pitch)->out.ordinaryArrowSound(dimension,at,pitch,seeds.getAsLong());
         residentIdleAmbient=sound->out.residentIdleAmbient(dimension,sound,seeds.getAsLong());
+        if(random instanceof StockLevelRandom stock&&fluids.random()==stock){
+            surfaceRandom=stock;surfacePublications=out;surfaceDimension=dimension;
+        }
         stockPlayerStep=step->out.stockPlayerTravelSound(dimension,step.at(),step.entity(),step.sound(),step.volume(),step.pitch(),seeds.getAsLong(),step.includeSelf());
         fixedFrameLoadSound=sound->out.fixedFrameLoadSound(dimension,sound.at(),sound.glow(),seeds.getAsLong());
     }

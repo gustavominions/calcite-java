@@ -97,6 +97,26 @@ public final class LiveBlockPublications {
         catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
 
+    /** Existing immediate centered particle audience; the native
+     * bubble cut sends its four registered particles before the body
+     * returns to first-good feet. No new viewer/admission API. */
+    boolean stockSurfaceBubbleReady(String dimension){
+        checkOwner();
+        // Native send_level_events_with also flushes earlier level
+        // effects. Do not overtake an existing queued effect here.
+        return vibrationParticles!=null&&effects.stream().noneMatch(p->p.dimension().equals(dimension));
+    }
+    void stockSurfaceBubbleParticle(String dimension,calcite.game.BlockPos block,double ax,double az,boolean splash){
+        checkOwner();if(!stockSurfaceBubbleReady(dimension))throw new IllegalStateException("no immediate quiet stock particle owner");
+        var pos=new Vec3(block.x()+ax,block.y()+1.0,block.z()+az);
+        var speed=splash?1F:.2F;
+        var update=new PlayParticlePackets.Update(new PlayParticlePackets.Particle(
+                splash?PlayParticlePackets.Type.SPLASH:PlayParticlePackets.Type.BUBBLE,PlayParticlePackets.Simple.INSTANCE),
+                false,false,pos.x(),pos.y(),pos.z(),0,splash?0:.01F,0,speed,speed,speed,1,PlayParticlePackets.Randomization.DEFAULT);
+        try{vibrationParticles.send(dimension,pos,update.encode());}
+        catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
+
     /** One shared sound sequence per stock level, independently of worldgen and pitch. */
     public java.util.function.LongSupplier soundSeeds(String dimension) {
         checkOwner();
