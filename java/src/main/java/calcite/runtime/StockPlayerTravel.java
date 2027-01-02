@@ -69,7 +69,8 @@ final class StockPlayerTravel {
         Source{Objects.requireNonNull(motion);Objects.requireNonNull(level);Objects.requireNonNull(items);
             Objects.requireNonNull(border);Objects.requireNonNull(localView);}
         Turn begin(int entity,AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel actual)throws java.io.IOException{
-            return begin(entity,snapshot,actual,()->{},null,false,false);
+            var flat=begin(entity,snapshot,actual,()->{},null,false,false);
+            return flat!=null?flat:StockPlayerStaticTravel.begin(this,entity,snapshot,actual);
         }
         /** Exact base air recovery of a previously witnessed wet body
          * leaving into this proved dry shell; commit it before body_back
@@ -180,8 +181,13 @@ final class StockPlayerTravel {
         private final Source source;
         private final AuthoritativeMovement.DryServerTravel body;
         private final int entity;
+        private final Vec3 shapeAsked;
         private boolean closed;
-        Turn(Source source,AuthoritativeMovement.DryServerTravel body,int entity){this.source=source;this.body=body;this.entity=entity;}
+        Turn(Source source,AuthoritativeMovement.DryServerTravel body,int entity){this(source,body,entity,null);}
+        Turn(Source source,AuthoritativeMovement.DryServerTravel body,int entity,Vec3 shapeAsked){
+            this.source=source;this.body=body;this.entity=entity;this.shapeAsked=shapeAsked;
+        }
+        Vec3 shapeAsked(){return shapeAsked;}
         AuthoritativeMovement.Snapshot snapshot(){return source.motion.snapshot();}
         void publishView(){
             var state=snapshot();source.level.moved(entity,state);source.localView.accept(state);

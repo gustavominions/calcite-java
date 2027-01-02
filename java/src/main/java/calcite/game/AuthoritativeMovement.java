@@ -349,6 +349,55 @@ public final class AuthoritativeMovement {
         return new DryServerTravel(prior,carried,distance,fly,next,step,wetExit?Boolean.FALSE:null,false,null);
     }
 
+    public enum StaticDryMaterial { AIR, STONE, UNPROVED }
+    public record StaticDryTravel(DryServerTravel body,Vec3 asked,boolean audible){}
+
+    /** The actual authoritative held collider, with client-owned vertical
+     * bits and support retained exactly as on the old native Body. The
+     * source has already verified static neutral shape materials across
+     * the whole held sweep, not just the current or requested center.
+     * Native step-up may resolve a different Y or lateral displacement. */
+    public StaticDryTravel prepareHeldStaticDryTravel(java.util.function.Function<BlockPos,StaticDryMaterial> material){
+        var wanted=heldDryServerVector();if(wanted==null||!dryEmissionKnown||stockSprintSeen||stockShift)return null;
+        var s=snapshot();var prior=physics;var p=prior.position();
+        var support=prior.supportingBlock();
+        if(support!=null&&material.apply(support)!=StaticDryMaterial.STONE)return null;
+        var snapped=new Physics(p,wanted,prior.onGround(),prior.horizontalCollision(),prior.verticalCollision(),
+                prior.verticalBelow(),support,false);
+        var input=new Snapshot(snapped,s.facing(),s.profile(),s.firstGood(),s.lastGood(),s.knownMovement(),
+                s.tick(),s.movePackets(),s.knownPackets(),s.floating(),s.floatingTicks(),s.loaded(),s.awaitingTeleport());
+        var move=((MovementCollisionWorld)world).heldDryPlayerMove(input,wanted);
+        if(move==null||move.support()!=null&&material.apply(move.support())!=StaticDryMaterial.STONE||
+                wanted.y()!=0&&move.onGround()&&move.support()==null)return null;
+        var d=move.displacement();
+        var at=move.updatePosition()?add(p,d):p;
+        boolean h=move.hitX()||move.hitZ();
+        // Native bounce_after invokes restitution only on its actual hit
+        // bits. A zero-Y client-owned step may retain previous vertical
+        // bits, and a clipped component within Mth.equal keeps velocity.
+        double vx=move.hitX()?-wanted.x()*0.0:wanted.x(),vz=move.hitZ()?-wanted.z()*0.0:wanted.z(),vy=wanted.y();
+        if(move.verticalCollision()&&(wanted.y()!=0||h))vy=(0.0-wanted.y())*1.0*0.0;
+        float across=(prior.onGround()?.6F:1F)*(1F-(1F-.91F)*1F),drag=1F-(1F-.98F)*1F;
+        var velocity=new Vec3(vx*(double)across,(vy-s.profile().body().gravity())*(double)drag,vz*(double)across);
+        var carried=new Physics(at,velocity,move.onGround(),h,move.verticalCollision(),move.verticalBelow(),move.support(),false);
+        float distance=dryMoveDistance+(float)(Math.sqrt(d.x()*d.x()+d.z()*d.z())*(double).6F);
+        float fly=dryFlyDistance+(float)(Math.sqrt(d.x()*d.x()+d.y()*d.y()+d.z()*d.z())*(double).6F);
+        // Native on_pos_of(.2F) takes the neutral support's x/z but the
+        // requested below height (no fence/wall exceptions); 1e-5F
+        // returns the actual standing support. These can differ after
+        // a step and after first-good feet snap back on the next turn.
+        var endSupport=move.support();
+        var stood=endSupport==null?containing(new Vec3(at.x(),at.y()-(double)1e-5F,at.z())):endSupport;
+        var effect=new BlockPos(endSupport==null?(int)Math.floor(at.x()):endSupport.x(),
+                (int)Math.floor(at.y()-(double).2F),endSupport==null?(int)Math.floor(at.z()):endSupport.z());
+        var standing=material.apply(stood);var effected=material.apply(effect);
+        if(standing==StaticDryMaterial.UNPROVED||effected==StaticDryMaterial.UNPROVED)return null;
+        boolean step=distance>dryNextStep&&standing==StaticDryMaterial.STONE&&move.onGround();
+        boolean sound=step&&effected==StaticDryMaterial.STONE;
+        float next=step?(float)((int)distance+1L):dryNextStep;
+        return new StaticDryTravel(new DryServerTravel(prior,carried,distance,fly,next,step,null,false,null),wanted,sound);
+    }
+
     public enum WaterStanding { AIR, WATER, STONE, UNPROVED }
 
     /** Native ordinary Living.travel_in_water, including an already

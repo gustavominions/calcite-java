@@ -161,7 +161,7 @@ final class LivePlayerEnvironment {
     private static boolean plainWater(int state){
         return state>0&&VanillaWorldRegistries.v26_4_1().blockType(state)==STOCK_WATER;
     }
-    private boolean quietInside(AuthoritativeMovement.Snapshot motion,TicketedStockLevel level,StockPlayVitals vitals,StockPlayInventoryOwner inventory,int initialFire,boolean ownedSwim)
+    private boolean quietInside(AuthoritativeMovement.Snapshot motion,TicketedStockLevel level,StockPlayVitals vitals,StockPlayInventoryOwner inventory,int initialFire,boolean ownedSwim,calcite.game.Vec3 shapeAsked)
             throws IOException{
         var to=motion.position();quietAccepted=false;
         try{
@@ -177,6 +177,16 @@ final class LivePlayerEnvironment {
             var plan=new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(calcite.world.ChunkPos.unpack(k)));
             var walk=new NativeResidentChunkReads.Plan(k->level.fullResidencyOrder(calcite.world.ChunkPos.unpack(k)));
             var pose=motion.profile().body().pose();
+            if(shapeAsked!=null){
+                // A separately certified ordinary static shape body has
+                // no block/inside effects. Walk the real native asked-axis
+                // path, including neutral stone cells, at the same held
+                // cut. Never apply this to the generic accepted-client leg.
+                if(frozen!=0||!StockPlayerStaticTravel.inside(level,from,to,shapeAsked,column,plan,walk,pose))
+                    return false;
+                if(level.acceptResidentReads(plan)){quietAccepted=true;fire=-20;}
+                return false;
+            }
             calcite.game.Aabb start=null;
             calcite.game.Vec3 delta=null;
             boolean waterBlock=false,wet=false,powderBlock=false;
@@ -570,7 +580,8 @@ final class LivePlayerEnvironment {
             if(carried!=null){
                 insideFrom=motion.position();motion=carried.snapshot();insideTo=motion.position();insideLevel=level;
             }
-            touchedInside=quietInside(motion,level,vitals,inventory,initialFire,wet!=null||drySprint!=null&&drySprint.wetExit());
+            touchedInside=quietInside(motion,level,vitals,inventory,initialFire,wet!=null||drySprint!=null&&drySprint.wetExit(),
+                    carried==null?null:carried.shapeAsked());
             // Unrepresented prior inside callbacks may have left a
             // persistent native stuck/body effect. Don't restart a dry
             // travel witness from a later air cell with unknown history.
