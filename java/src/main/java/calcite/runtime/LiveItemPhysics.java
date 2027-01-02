@@ -3192,6 +3192,36 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         }
         captureResidentReads=true;readAlive=alive;readEntryGround=grounded;readTravel=travel;baseResidentReads=plan;
     }
+    /** The uninterrupted accepted bank body carries its real previous
+     * support (and horizontal fallback footprint), so friction does not
+     * guess the center's side when its feet span two held columns. */
+    @Override public boolean beginNativeBankResidentReads(Vec3 feet,float width,float height,float eyes,
+            BlockPos support,Vec3 anchor){
+        discardNativeResidentReads();
+        if(!headlessFrameAudienceFree()||!shapes.pinnedStock()||!(residentFluids instanceof LiveFluidCurrents)
+                ||grazingEdits==null||!grazingEdits.stablePassiveSupport()||support==null||anchor==null
+                ||feet.y()!=support.y()+1d||!LiveItemEntities.boundedDryCarry(new Vec3(feet.x()-anchor.x(),0,feet.z()-anchor.z())))return false;
+        var at=new ChunkPos(support.x()>>4,support.z()>>4);
+        if(!residentSearchAccessible(at)||level.fullResidencyOrder(at)==0)return false;
+        int st=level.block(support).orElse(-1);
+        if(!inertEscapeCube(st)||!shapes.factors(registry.blockType(st)).equals(MovementShapeCatalog.BlockFactors.DEFAULT))return false;
+        double half=width/2F;
+        if(!bankSupportOverlap(feet,half,support)&&!bankSupportOverlap(anchor,half,support))return false;
+        var plan=residentReadPlan();
+        if(!baseBodyReads(plan,feet,width,height,eyes,true))return false;
+        // The prior support's actual column must already be a positive
+        // FULL hit of the base phase at this boundary. This is not a
+        // second source read or a guessed friction lookup.
+        if(!level.allNativeResidentFullAfter(plan,new long[]{at.pack()}))return false;
+        plan.load(StockLanding.onBlock(level,feet,support,.500001F));
+        plan.load(readBlock(feet,0));
+        captureResidentReads=true;readAlive=true;readEntryGround=true;readTravel=true;baseResidentReads=plan;
+        return true;
+    }
+    private static boolean bankSupportOverlap(Vec3 feet,double half,BlockPos support){
+        return feet.x()-half<support.x()+1d&&feet.x()+half>support.x()
+                &&feet.z()-half<support.z()+1d&&feet.z()+half>support.z();
+    }
     private ColliderBounds nativeLivingEdgeCover(Vec3 feet,float width,float height,Vec3 wanted){
         if(!headlessFrameAudienceFree()||nativeRainActive.getAsBoolean()||!(residentFluids instanceof LiveFluidCurrents)
                 ||wanted.x()*wanted.x()+wanted.y()*wanted.y()+wanted.z()*wanted.z()>=1)return null;

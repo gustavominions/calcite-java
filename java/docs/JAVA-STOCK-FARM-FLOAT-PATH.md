@@ -123,25 +123,22 @@ motion, Air and fall checked by a fresh body constructor. Transient
 path/RNG is never restored on cold loading. Terrain and holder sets
 remain unchanged.
 
-* 11,476 exact physical turns (8,284 wet, 3,192 dry), including
-  365 grounded frames. All 36 original raw-selector seam withdrawals
-  are closed; this adds 4,672 exact turns to the former 6,804.
-* 6,525 path ID/node/cursor frames (6,061 wet, 464 dry),
+* 11,520/11,520 exact observed physical states (8,284 wet, 3,236
+  dry), including 409 grounded samples. All 36 original raw-selector
+  seams and both subsequent retained bank-footprint boundaries close.
+* 6,569 path ID/node/cursor frames (6,061 wet, 508 dry),
   45 actual observed path starts, 118 cursor advances after starts,
-  6,521 exact previous/next node pairs and 11 actual path releases.
+  6,565 exact previous/next node pairs and 11 actual path releases.
 * 36 native swim sounds/receipts, 14 actual .3f32 bank leaps,
   532 signed-zero restitution frames, 23 STEP and 10 safe
   HIT_GROUND receipts.
-* Nine actual dry-owner transfers and 106 exact post-transfer
-  native states in the existing grounded owner.
-* 72 exact cold body endpoints. Two distinct later body-support
-  footprint withdrawals remain at turn 139 of the gravity-enabled
-  pig routes with the elevated banks (seed 5219). Their current
-  grounded feet span the neighboring column before the native
-  center-owner transfer at turn 141. The existing dry body
-  one-foot-column support/friction proof is not widened here.
-  Neither their 44 unproved suffix states nor new actor transfers
-  are counted as implemented.
+* Nine actual dry-owner transfers and 150 exact post-transfer
+  native observed states in the existing grounded owner.
+* 72 exact cold body endpoints, zero withdrawals within these
+  72 routes. The two long pig paths cross the actual held center
+  from (0,0) to (1,0) at turn 141, then park for 19 source samples
+  apiece. These 38 parked samples are unchanged body/path states,
+  not additional independently executed entity ticks.
 
 Two separate real Anvil-backed direct air->stone edits on the
 transferred paths exercise the existing passive shape dispatcher.
@@ -151,7 +148,7 @@ and cursor remain, the actual changed holder's version is rebound,
 no speculative request is added, and all 320 turns of these two
 independent routes remain source-equivalent to the unchanged native
 traces (not a new native edited-fixture claim). These duplicate
-routes are separate from the 11,476 unique accepted source states.
+routes are separate from the 11,520 unique accepted source states.
 The existing `StockFarmCohortOwnerTest repath` native comparison
 also passes 2,816 physical frames, 28 actual shape edits, 8 immediate
 replans, 12 delayed queue entries, 10 delayed retries, 4 exact
@@ -256,3 +253,68 @@ contact also now consumes the exact native raw displacement when
 the tiny horizontal difference is below its collision flag epsilon.
 The prior whole-cube, no vertical collision/unsupported contact
 proof remains.
+
+
+## retained dry bank support and actual same-region rehome
+
+The continued source is the same proven already-admitted dry
+Float-to-Stroll bank body, not a new mover or a generic boundary
+permission. Its actual accepted dry movement retains the previous
+support block and horizontal fallback anchor. When the next entry
+feet span a column edge, the stock neutral support state, current
+or previous actual footprint, existing entity-accessible FULL
+column and positive native base-read cache slot must all agree.
+The source then reads the real supporting block for friction,
+rather than guessing that the feet's center column supplied it.
+The ordinary one-column entry proof is unchanged for other actors
+and for the retained bank's ordinary interior moves.
+
+Native `Entities.give_back_mob_box` returns the same live row
+and `move_section` indexes its actual new center. It does not
+grant the destination a tick-list position. The Java bank rehome
+requires the actual consumed PreparedResidents active source cut,
+same physical Anvil region, unchanged current native path holder
+fence covering both source and destination, and the same local
+actor over the complete physical shell when a region layout is
+published. Both columns must already have entity-accessible FULL
+terrain and real admitted entity sidecars. There must be one
+retained quiet bank body, one matching source row, an empty
+destination, no other body/opaque row in the actual proved shell,
+no players or unproved event/receiver, and no earlier unsettled
+checkpoint/transfer. There is no call to activate, acquire or
+list the target. The existing listed-only slime transfer gate is
+not changed.
+
+The private transfer receipt keeps both original live sidecar
+and saved snapshot identities while the actual body is moved
+to its existing destination. Only that owner can consume the
+receipt. The established same-region resident writer marks both
+source and destination dirty and sets its pending transfer flag;
+the normal physical CAS/staged publication writes the current
+rows together. The existing home barrier retains the actor where
+its actual layout still owns the new section. No new body, UUID,
+path, replacement controls, saved transient support or ticking
+authority is manufactured.
+
+Both previously incomplete 5219 pig routes now compare all 44
+remaining source samples, including the real two support-footprint
+turns at 139–140 and the actual center change at 141 in each
+route. The test publishes the same real actor layout derived
+from the current held ticket anchors; actual actor home remains
+identical across the existing home barrier. The destination is
+unlisted/non-ticking throughout, actual listing and every FULL
+residency order remain unchanged, both physical source rows
+become empty, and each destination contains the same UUID with
+identical raw position and motion. The following 19 samples
+per route are truly parked: no movement or new transfer, no
+chunk reads, unchanged actual saved destination digest. A fresh
+cold reader sees the empty source/destination body exactly.
+
+A separate control follows the real original route for its first
+138 exact physical turns, then withdraws only the existing empty
+destination entity sidecar while keeping its terrain FULL. The
+next exact source continuation refuses; the old body remains in
+its own column, the target sidecar is not reactivated and no
+target row or listing is invented. Mixed owners, cross-region
+transfers, unresolved or occupied destination sidecars, additional
+actors, and arbitrary event-bearing transfer remain fenced.

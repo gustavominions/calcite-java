@@ -281,6 +281,7 @@ final class LiveResidentMobs {
         boolean floatWet,floatBoundary;
         BlockPos floatSupport;
         Vec3 floatSupportAnchor;
+        FarmBankSupport farmBank;
         StockDryStroll.State dryStroll;
         StockSheepEat.State sheepEat;
         StockSheepTravel sheepTravel;
@@ -297,7 +298,7 @@ final class LiveResidentMobs {
             floatGoal=null;floatWet=false;floatBoundary=false;floatSupport=null;floatSupportAnchor=null;
         }
         void retireSavedAmbient(){
-            retireFloat();dryStroll=null;
+            retireFloat();dryStroll=null;farmBank=null;
             if(groundZombie!=null){
                 attackDelay=Math.max(attackDelay,groundZombie.untilAttack()+1);groundZombie=null;
                 ambientUnproved=true;path.clear();pathTarget=null;nativeGroundEntityPath=false;stockEntityPath=false;
@@ -2289,9 +2290,10 @@ final class LiveResidentMobs {
         }
         if(m.pigStroll!=null){
             if(tickNativeFarmStroll(m,from,owner,gameTime)){
-                tickAnimal(m,owner,activate);turn.complete(BodyPost.GROUND,from);return;
+                tickAnimal(m,owner,activate);
+                var destination=m.column();turn.complete(from.equals(destination)?BodyPost.GROUND:BodyPost.GROUND_MOVED,destination);return;
             }
-            m.pigStroll=null;m.farmStrollJump=StockGroundMotion.Jump.REST;m.farmTempt=false;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
+            m.pigStroll=null;m.farmBank=null;m.farmStrollJump=StockGroundMotion.Jump.REST;m.farmTempt=false;m.ambientUnproved=true;m.path.clear();m.pathTarget=null;
             m.nativeGroundEntityPath=false;m.stockEntityPath=false;
         }
         if(m.sheepTravel!=null){
@@ -3919,6 +3921,16 @@ final class LiveResidentMobs {
         }
         return true;
     }
+    /** The previous accepted native support of the same body after an
+     * exact Float-to-dry handoff. No saved OnGround projection can make
+     * this receipt. A first dry turn is needed before seam transfer. */
+    private record FarmBankSupport(BlockPos support,Vec3 anchor,boolean dryWitness){}
+    boolean ownsRetainedFarmBank(UUID uuid,int entity,ChunkPos from,long home){
+        var m=mobs.get(uuid);
+        return m!=null&&m.id==entity&&m.column().equals(from)&&byId.owner(entity)==home&&mobs.size()==1
+                &&m.farmBank!=null&&m.farmBank.dryWitness()&&m.farmBank.support()!=null&&m.ground
+                &&m.pigStroll!=null&&!m.pigStroll.nav().done()&&m.pigStroll.running()&&!m.farmTempt;
+    }
     private record FarmTerraceCarry(LiveItemEntities.Move move,Vec3 resolved,Vec3 carried){}
     private FarmTerraceCarry nativeFarmTerraceCarry(Mob m,StockGroundMotion.Move control,boolean sheep){
         var wanted=control.wanted();
@@ -4152,6 +4164,12 @@ final class LiveResidentMobs {
             lookInput=new StockPigStroll.LookInput(observer.who(),player.entity(),player.position(),player.eyes(),()->world.stockSlimeSight(eye,eyes));
         }
         if(before.fence()!=null&&!world.nativeGroundFollowCurrent(before.fence()))return false;
+        var bank=!sheep&&noPlayers&&terrace&&!m.farmTempt&&before.fence()!=null&&before.fence().farmNeutral()
+                &&!before.nav().done()&&before.running()?m.farmBank:null;
+        boolean bankSupport=bank!=null&&bank.dryWitness()&&bank.support()!=null&&bank.anchor()!=null&&m.ground;
+        double bankHalf=(float)m.width()/2F;
+        boolean bankSeamReads=bankSupport&&(!ChunkPos.containing(m.pos.x()-bankHalf,m.pos.z()-bankHalf)
+                .equals(ChunkPos.containing(m.pos.x()+bankHalf,m.pos.z()+bankHalf)));
         ResidentTemptGoal temptCandidate=null;StockPigStroll.Priority temptPriority=null;
         boolean temptTick=false;
         if(m.farmTempt){
@@ -4177,6 +4195,8 @@ final class LiveResidentMobs {
                 &&owner.missingReadResidents(m.box(),edgeAsk)&&isolatedDryCarry(m,edgeAsk);
         if(edge){
             if(!world.beginNativeLivingEdgeReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),edgeAsk))return false;
+        }else if(bankSeamReads){
+            if(!world.beginNativeBankResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),bank.support(),bank.anchor()))return false;
         }else world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,m.ground,true);
         try{
             var upper=sheep?StockSheepTravel.step(sheepBefore,m.id,m.age+1,m.noAction+1,voice,m.pos,m.presentation.silent(),
@@ -4268,7 +4288,18 @@ final class LiveResidentMobs {
             }
             var at=move.position();
             if(!terrace&&m.farmTempt&&(!move.onGround()||at.y()!=m.pos.y()))return false;
-            if(!from.equals(ChunkPos.containing(at.x(),at.z())))return false;
+            var destination=ChunkPos.containing(at.x(),at.z());
+            LiveItemEntities.FarmBankTransfer transfer=null;
+            if(!from.equals(destination)){
+                // Only the continuous known dry bank on its existing
+                // unfinished native route. The existing same-region
+                // listed FULL/resident owner must already hold both
+                // physical columns; no activation or new admission.
+                if(!bankSupport||turn.started()||!turn.running()||nav.done()||nav.waiting()
+                        ||!move.onGround()||!move.supportKnown()||move.support()==null||at.y()!=m.pos.y())return false;
+                transfer=owner.prepareFarmBankTransfer(m.uuid,m.id,from,destination,byId.owner(m.id),m.box(),wanted,fence);
+                if(transfer==null)return false;
+            }
             var actual=new Vec3(at.x()-m.pos.x(),at.y()-m.pos.y(),at.z()-m.pos.z());
             var fall=calcite.game.BodyKinematics.fall(m.fallDistance,actual.y(),false,false,move.onGround());
             // The ordinary non-damaging native fall is owned here; no
@@ -4277,6 +4308,9 @@ final class LiveResidentMobs {
             float distance=m.moveEmissionDistance+(float)(Math.sqrt(resolved.x()*resolved.x()+resolved.z()*resolved.z())*(double).6F);
             boolean step=move.onGround()&&distance>m.nextEmissionStep;
             var sound=step?neutralAdultStep(m,at):null;
+            // A cross-column rehome here owns the quiet already-held
+            // body move only. Keep the original event/receiver proof.
+            if(transfer!=null&&(step||fall.landedDistance().isPresent()||turn.ambient()!=null))return false;
             if(step||fall.landedDistance().isPresent()){
                 if(step&&sound==null||!owner.noSlimeReceivers(at)||!world.acceptNativeNeutralMovementEvents(m.uuid,move,m.pos,
                         (float)m.width(),(float)m.height(),wanted,step,fall.landedDistance().isPresent()))return false;
@@ -4315,12 +4349,16 @@ final class LiveResidentMobs {
             m.fallDistance=fall.pendingDistance();
             // The authoritative self-move alone continues this private
             // history. Generic/foreign relocation still retires it.
+            var anchor=m.pos;
             m.pigStroll=null;m.sheepTravel=null;relocate(m,at);m.ground=move.onGround();
             var next=new StockPigStroll.State(turn.voice(),look,turn.running(),turn.target(),nav,fence,turn.playerLook());
             m.farmLookRoster=observer;
             if(temptCandidate!=null)m.tempt.restore(temptCandidate);
             if(sheep)m.sheepTravel=new StockSheepTravel(next,upper.remaining(),upper.running());
             else m.pigStroll=next;
+            if(bank!=null&&!nav.done()&&turn.running())
+                m.farmBank=new FarmBankSupport(move.onGround()&&move.supportKnown()?move.support():null,anchor,true);
+            if(transfer!=null)owner.commitFarmBankTransfer(transfer);
             if(m.nativeBodyRandom)m.aiRandom.restore(next.voice().random());
             finishOrdinaryBodyRain(m,true);return true;
         }finally{world.discardNativeResidentReads();}
@@ -4455,6 +4493,7 @@ final class LiveResidentMobs {
         if(fence==null)return false;
         float oldDistance=m.moveEmissionDistance;var oldJump=m.farmStrollJump;var oldSupport=m.floatSupport;var oldAnchor=m.floatSupportAnchor;
         m.floatGoal=null;m.floatWet=false;m.floatBoundary=false;m.floatSupport=null;m.floatSupportAnchor=null;
+        m.farmBank=new FarmBankSupport(oldSupport,oldAnchor,false);
         m.moveEmissionDistance=m.shallowWaterDistance;m.farmStrollJump=nav.jump();
         m.pigStroll=new StockPigStroll.State(new StockGroundMotion.Voice(old.random(),old.ambientTime()),old.look(),
                 nav.strolling(),nav.target(),nav.follow(),fence);
@@ -4462,7 +4501,7 @@ final class LiveResidentMobs {
         // All regular pig/cow candidate effects occur only after the
         // accepted read/collision receipt; failure leaves these values
         // as the old source, not a partially started dry selector.
-        m.pigStroll=null;m.moveEmissionDistance=oldDistance;m.farmStrollJump=oldJump;
+        m.pigStroll=null;m.farmBank=null;m.moveEmissionDistance=oldDistance;m.farmStrollJump=oldJump;
         m.floatGoal=old;m.floatBoundary=true;m.floatSupport=oldSupport;m.floatSupportAnchor=oldAnchor;
         return false;
     }

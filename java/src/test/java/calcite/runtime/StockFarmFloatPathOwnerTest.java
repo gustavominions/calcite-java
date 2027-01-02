@@ -96,18 +96,17 @@ public final class StockFarmFloatPathOwnerTest {
         var pending=List.of(Arrays.copyOfRange(p,first+5,p.length));eq(pending.size(),Integer.parseInt(p[first+4]),"reference count");
         eq(level.pendingResidentReadRows().stream().map(x->x.key()+":"+x.level()).toList(),pending,why+" native UNKNOWN order");
     }
-    private static int stop(Cut cut){
-        // The original 36 selector raw-cache refusals are closed.
-        // Only the separate dry grounded body-support footprint gate
-        // remains on the two long pig routes nearing the next owner.
-        return cut.kind==2&&cut.seed==5219&&!cut.noGravity&&cut.scenario>0?139:161;
-    }
+    private static int stop(Cut cut){return 161;}
     private static double positiveZero(double v){return v==0?0:v;}
     private static int[] route(Path path,StockAnimalStepOwnerTest.Store store,Cut cut,List<Expected> rows,boolean remoteEdit)throws Exception{
+        return route(path,store,cut,rows,remoteEdit,false);
+    }
+    private static int[] route(Path path,StockAnimalStepOwnerTest.Store store,Cut cut,List<Expected> rows,boolean remoteEdit,boolean withdrawDestination)throws Exception{
         boolean repath=rows.getFirst().nav!=null;
+        boolean bankSeam=!repath&&!remoteEdit&&cut.kind==2&&cut.seed==5219&&!cut.noGravity&&cut.scenario>0;
         var readBefore=new TreeMap<Long,byte[]>();var changedCells=new HashMap<BlockPos,Integer>();
         var disk=new ItemEntityAnvil(path);disk.initializeIfAbsent(C,List.of(row(cut)),0,()->{});
-        int hits=0,immediate=0,queued=0,retried=0,detours=0,airborneQueued=0;
+        int hits=0,immediate=0,queued=0,retried=0,detours=0,airborneQueued=0,crossings=0,parked=0;
         int turns=0,wet=0,dry=0,splash=0,swim=0,breaths=0,current=0,refill=0,cold=0,refused=0,pathFrames=0,pathStarts=0,strolling=0,wetPath=0,dryPath=0,aboutFrames=0,advances=0,jumpOut=0,signedZero=0,grounded=0,landings=0,steps=0,releases=0,handoffs=0,handedFrames=0,edits=0;
         var sounds=new ArrayList<ResidentIdleAmbient.Sound>();var events=new ArrayList<LiveItemPhysics.GroundLanding>();
         var clock=new java.util.concurrent.atomic.AtomicLong();
@@ -115,33 +114,52 @@ public final class StockFarmFloatPathOwnerTest {
             level.restoreTickets(ALL.stream().map(p->new TicketSavedData.Restored(p,new ChunkTickets.Ticket(ChunkTickets.Type.ENDER_PEARL,31))).toList());
             for(var p:ALL)StockLocalBlockCommandOwnerTest.load(level,p);
             level.promoteWaitingBodies();level.settleBetweenTicks();for(var p:ALL)readBefore.put(p.pack(),store.read(p).orElseThrow().bytes());
+            var residency=new HashMap<ChunkPos,Long>();
+            for(var at:ALL)residency.put(at,level.fullResidencyOrder(at));
+            var actualListing=level.entityListing();
             var owner=open(level,disk,cut,cut.first,sounds,events,ALL);var held=owner.loadedColumns();
+            RegionLayout.Snapshot bankRegion=null;
+            long bankHome=ResidentOwnerStore.UNPARTITIONED;
+            if(bankSeam){
+                // The actual owner layout comes from the current
+                // existing ticket anchors, not from a new claim.
+                var placed=level.regionPlacement(0);var topology=new RegionLayout();
+                topology.update(placed.players(),placed.tickets());bankRegion=topology.snapshot();
+                eq(bankRegion.regionsIn(0).size(),1,"actual sole region");
+                bankHome=bankRegion.owner(0,C.x(),C.z());
+                eq(bankRegion.owner(0,1,0),bankHome,"same actual region source and destination");
+                owner.publishSpawnRegionCut(bankRegion,0);
+                eq(((LiveResidentMobs)field(owner,"mobs")).homeOf(cut.first),bankHome,"initial actual actor home");
+            }
             eq(held.size(),9,"already held physical bodies");eq(owner.mobViews().size(),1,"existing admitted resident");
             var repathEditor=repath?new LivePlayWorld(level,true,e->{}):null;
             if(repath)repathEditor.bindPassiveFarmShapes(owner::passiveFarmShapeChanged);
             int oldAir=300,lastCursor=0;long lastPath=-1;boolean oldGround=false,handed=false;double oldFall=0;
+            ChunkPos bodyColumn=C;Object parkedDigest=null;
             for(var expected:rows){
                 var p=expected.p;int t=Integer.parseInt(p[7]);String why=cut+" turn "+t;
                 var prior=state(owner);
                 if(prior==null)throw new AssertionError(why+" no Float initial state");
                 var beforeNav=prior.navigation()==null?null:prior.navigation().follow();
                 clock.set(t);level.clearResidentReadSlots();sounds.clear();events.clear();owner.tick(List.of(C),t,2);
+                if(bankRegion!=null){
+                    owner.residentHomeBarrier(bankRegion,0);
+                    eq(((LiveResidentMobs)field(owner,"mobs")).homeOf(cut.first),bankHome,why+" unchanged real actor home");
+                }
                 var v=owner.mobViews().getFirst();var s=state(owner);
-                if(s==null){
-                    if(repath)throw new AssertionError(why+" unexpected edited route withdrawal, prior nav "+(beforeNav==null?null:beforeNav.snapshotForTest()));
-                    eq(t,stop(cut),why+" exact separate body-support boundary");
-                    eq(b(p,18),true,why+" native grounded route");
-                    if(!handed||beforeNav==null||beforeNav.done())throw new AssertionError(why+" missing continuous handed route");
-                    var previous=rows.get(t-2).p;
-                    double x=Double.longBitsToDouble(n(previous,9)),z=Double.longBitsToDouble(n(previous,11));
-                    double half=.9F/2F;
-                    if(((int)Math.floor(x-half)>>4)==((int)Math.floor(x+half)>>4)
-                            &&((int)Math.floor(z-half)>>4)==((int)Math.floor(z+half)>>4))throw new AssertionError(why+" missing actual prior feet seam");
-                    eq(owner.nativeGroundEntityPath(ID),null,why+" withdrawn unproved body path");
-                    eq(cold,1,why+" last accepted endpoint cold");
-                    owner.flush(t,()->{});eq(disk.read(C).entities().size(),1,why+" retained ordinary body");
+                if(withdrawDestination&&t==139){
+                    eq(s,null,why+" unavailable destination sidecar declines the exact bank route");
+                    eq(owner.nativeGroundEntityPath(ID),null,why+" no invented route continuation");
+                    eq(ChunkPos.containing(v.position().x(),v.position().z()),C,why+" original body owner");
+                    var target=new ChunkPos(1,0);var expectedHeld=new HashSet<>(held);expectedHeld.remove(target);
+                    eq(owner.loadedColumns(),expectedHeld,why+" destination not reactivated");
+                    eq(level.fullResidencyOrder(target),residency.get(target),why+" existing terrain holder unchanged");
+                    eq(level.entityListing(),actualListing,why+" no tick listing grant");
+                    owner.flush(t,()->{});eq(disk.read(target).entities().size(),0,why+" destination not written");
+                    eq(disk.read(C).entities().size(),1,why+" original body saved");
                     refused++;break;
                 }
+                if(s==null)throw new AssertionError(why+" unexpected owner withdrawal, prior nav "+(beforeNav==null?null:beforeNav.snapshotForTest()));
                 if(t==stop(cut))throw new AssertionError(why+" escaped strict boundary");
                 if(field(mob(owner),"pigStroll")!=null){
                     handedFrames++;
@@ -213,6 +231,7 @@ public final class StockFarmFloatPathOwnerTest {
                 eq(bits(v.health()),n(p,32),why+" no damage");if(v.velocity().x()!=0||v.velocity().z()!=0)current++;
                 eq(bits((Float)field(field(mob(owner),"look"),"body")),n(p,33),why+" body rotation");
                 reads(level,p,why);eq(owner.loadedColumns(),held,why+" no new holder or admission");
+                for(var at:ALL)eq(level.fullResidencyOrder(at),residency.get(at),why+" same actual terrain holder "+at);
                 var sr=expected.s;eq(sounds.size(),Integer.parseInt(sr[1]),why+" actual ordered sounds");
                 var expectedPosts=new ArrayList<String>();
                 for(int i=0;i<sounds.size();i++){var sound=sounds.get(i);int at=2+i*6;
@@ -225,11 +244,39 @@ public final class StockFarmFloatPathOwnerTest {
                 }
                 if(landed)expectedPosts.add("minecraft:hit_ground");
                 eq(events.stream().map(LiveItemPhysics.GroundLanding::event).toList(),expectedPosts,why+" source movement posts");
-                owner.flush(t,()->{});var f=new ItemEntityAnvil(path).read(C).entities().getFirst().children();
+                var destination=ChunkPos.containing(v.position().x(),v.position().z());
+                boolean crossing=!destination.equals(bodyColumn);
+                if(crossing){
+                    eq(t,141,why+" native actual same-region center change");
+                    eq(bodyColumn,C,why+" original physical source");
+                    eq(destination,new ChunkPos(1,0),why+" actual already-held destination");
+                    eq(owner.pendingTransfers(),true,why+" real queued two-column transfer");
+                    eq(level.entityListing(),actualListing,why+" actual listing unchanged");
+                    eq(level.entitiesListed(destination),false,why+" unlisted target not promoted");
+                    eq(level.entitiesTicking(destination),false,why+" no ticking grant");
+                    crossings++;
+                }else if(!bodyColumn.equals(C)){
+                    eq(owner.pendingTransfers(),false,why+" parked body no additional transfer");
+                    parked++;
+                }
+                owner.flush(t,()->{});
+                eq(owner.pendingTransfers(),false,why+" physical transfer consumed");
+                var physical=new ItemEntityAnvil(path);
+                bodyColumn=destination;
+                var snapshot=physical.read(bodyColumn);
+                eq(snapshot.entities().size(),1,why+" exact physical destination roster");
+                if(!bodyColumn.equals(C)){
+                    eq(physical.read(C).entities().size(),0,why+" old physical row removed without duplication");
+                    if(crossing)parkedDigest=snapshot.digest();
+                    else eq(snapshot.digest(),parkedDigest,why+" unticked body bytes unchanged");
+                }
+                var f=snapshot.entities().getFirst().children();
                 eq(f.get("Pos"),vec(v.position()),why+" physical Anvil pose");eq(f.get("Motion"),vec(v.velocity()),why+" physical Anvil velocity");
                 eq(f.get("fall_distance"),new DoubleTag(Double.longBitsToDouble(n(p,19))),why+" physical fall");
                 eq(f.get("Air"),new ShortTag(Short.parseShort(p[31])),why+" physical air");
-                eq(f.containsKey("floatGoal"),false,why+" transient selector not serialized");turns++;
+                eq(f.containsKey("floatGoal"),false,why+" transient selector not serialized");
+                eq(f.containsKey("farmBank"),false,why+" transient bank support not serialized");
+                turns++;
                 if(expected.edit!=null){
                     var e=expected.edit;
                     var cell=new BlockPos(Integer.parseInt(e[1]),Integer.parseInt(e[2]),Integer.parseInt(e[3]));
@@ -294,6 +341,13 @@ public final class StockFarmFloatPathOwnerTest {
                     eq(SavedChunkFeed.decodeStock(store.read(C).orElseThrow(),BOUNDS).world().block(cell.x(),cell.y(),cell.z()),stone,why+" physical edit");
                     eq(owner.loadedColumns(),held,why+" no new entity holders");edits++;
                 }
+                if(withdrawDestination&&t==138){
+                    var target=new ChunkPos(1,0);
+                    eq(disk.read(target).entities().size(),0,why+" actual empty sidecar before withdrawal");
+                    owner.unload(target);
+                    eq(owner.loadedColumns().contains(target),false,why+" actual entity owner withdrawn");
+                    eq(level.fullResidencyOrder(target),residency.get(target),why+" terrain still FULL");
+                }
                 if(t==stop(cut)-1){
                     // Fresh physical reader and constructor on exactly the
                     // accepted region bytes. No recreated body state,
@@ -301,16 +355,25 @@ public final class StockFarmFloatPathOwnerTest {
                     var copy=Files.createDirectories(path.resolveSibling(path.getFileName()+"-cold"));
                     Path original=path.resolve("r.0.0.mca"),target=copy.resolve("r.0.0.mca");
                     Files.copy(original,target);eq(Files.mismatch(original,target),-1L,why+" exact cold Anvil bytes");
-                    var coldDisk=new ItemEntityAnvil(copy);eq(coldDisk.read(C).entities().getFirst().children(),f,why+" cold physical root");
+                    var coldDisk=new ItemEntityAnvil(copy);eq(coldDisk.read(bodyColumn).entities().getFirst().children(),f,why+" cold physical root");
+                    if(!bodyColumn.equals(C))eq(coldDisk.read(C).entities().size(),0,why+" cold old source empty");
                     var reloaded=open(level,coldDisk,cut,cut.first+1,new ArrayList<>(),new ArrayList<>(),ALL);
                     var body=reloaded.mobViews().getFirst();
                     eq(body.uuid(),ID,why+" cold physical uuid");eq(body.position(),v.position(),why+" cold pose");
                     eq(body.velocity(),new Vec3(positiveZero(v.velocity().x()),positiveZero(v.velocity().y()),positiveZero(v.velocity().z())),why+" cold motion");
                     eq(body.air(),v.air(),why+" cold air");eq(body.ground(),v.ground(),why+" cold ground");
-                    eq(bits((Double)field(mob(reloaded),"fallDistance")),n(p,19),why+" cold fall");reloaded.unload(C);cold++;
+                    eq(bits((Double)field(mob(reloaded),"fallDistance")),n(p,19),why+" cold fall");
+                    eq(field(mob(reloaded),"farmBank"),null,why+" no invented support ownership after cold constructor");reloaded.unload(bodyColumn);if(!bodyColumn.equals(C))reloaded.unload(C);cold++;
                 }
             }
-            owner.unload(C);
+            owner.unload(bodyColumn);if(!bodyColumn.equals(C))owner.unload(C);
+            eq(crossings,bankSeam&&!withdrawDestination?1:0,"actual held center transfer inventory");
+            eq(parked,bankSeam&&!withdrawDestination?19:0,"native parked suffix inventory");
+            if(bankSeam&&!withdrawDestination)System.out.println("BANK REHOME "+cut+" crosses="+crossings+" native parked="+parked);
+            if(withdrawDestination){
+                eq(turns,138,"exact unchanged prefix before sidecar refusal");eq(refused,1,"one actual owner refusal");
+                System.out.println("BANK REHOME refused actual withdrawn destination sidecar without terrain withdrawal");
+            }
             if(repath){
                 int stone=REG.blockStates().decode(new StringTag("minecraft:stone")),water=REG.blockStates().decode(new StringTag("minecraft:water"));
                 // Direct edit also owns the ordinary relight (including
@@ -477,11 +540,13 @@ public final class StockFarmFloatPathOwnerTest {
                         var changed=route(root.resolve("edited-entities"),terrain(root.resolve("edited-region"),e.getKey().scenario),e.getKey(),e.getValue(),true);
                         for(int i=0;i<changed.length;i++)editedTotals[i]+=changed[i];
                     }
+                    if(e.getKey().kind==2&&e.getKey().seed==5219&&!e.getKey().noGravity&&e.getKey().scenario==1)
+                        route(root.resolve("withdraw-entities"),terrain(root.resolve("withdraw-region"),e.getKey().scenario),e.getKey(),e.getValue(),false,true);
                 }finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
             }
         }finally{Files.deleteIfExists(temp);}
         eq(rows.size(),72,"native complete routes");
-        eq(Arrays.toString(totals),Arrays.toString(new int[]{11476,8284,3192,0,36,0,6171,0,72,2,6525,45,6552,6061,464,6521,118,14,532,365,10,23,11,9,106,0}),"exact accepted inventory");
+        eq(Arrays.toString(totals),Arrays.toString(new int[]{11520,8284,3236,0,36,0,6215,0,72,0,6569,45,6596,6061,508,6565,118,14,532,409,10,23,11,9,150,0}),"all native states accepted");
         var control=Files.createTempDirectory("stock-farm-float-opaque");
         try{unprovedRawRosterControl(control);}
         finally{try(var walk=Files.walk(control)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}

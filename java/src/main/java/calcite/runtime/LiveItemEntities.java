@@ -256,6 +256,7 @@ public final class LiveItemEntities {
         default void finishNativeOrbReadFriction(calcite.game.ExperienceOrb orb){}
 
         default void beginNativeResidentReads(Vec3 feet,float width,float height,float eyes,boolean alive,boolean grounded,boolean travel){}
+        default boolean beginNativeBankResidentReads(Vec3 feet,float width,float height,float eyes,BlockPos support,Vec3 anchor){return false;}
         /** Already selected ordinary farm travel at a missing neighbor;
          * this private source prefix must precede its actual goal pass. */
         default boolean beginNativeLivingEdgeReads(Vec3 feet,float width,float height,float eyes,Vec3 wanted){return false;}
@@ -4979,13 +4980,78 @@ public final class LiveItemEntities {
     boolean isolatedSavedSlime(Aabb body){
         return simpleCarryResidents(body,SavedBodyMotion.REST)&&(slimeDeathLoot!=null||items.isEmpty()&&orbs.views().isEmpty())&&mobs.fireballViews().isEmpty()&&fireworks.views().isEmpty()&&snowballs.views().isEmpty()&&arrows.count()==0;
     }
+    /** A private loan of the two actual existing entity sidecars and
+     * the original live body's current held native fence. This is the
+     * same scalar transfer writer used by the ordinary resident seam;
+     * no new holder or body admission is performed. */
+    static final class FarmBankTransfer {
+        private final LiveItemEntities owner;
+        private final PreparedResidents cut;
+        private final ChunkPos from,to;
+        private final Column source,target;
+        private final ItemEntityAnvil.Snapshot beforeSource,beforeTarget;
+        private final int entity;
+        private final UUID uuid;
+        private final StockGroundFollow.Fence fence;
+        private boolean used;
+        private FarmBankTransfer(LiveItemEntities owner,ChunkPos from,ChunkPos to,Column source,Column target,
+                int entity,UUID uuid,StockGroundFollow.Fence fence){
+            this.owner=owner;this.cut=owner.preparedResidents;this.from=from;this.to=to;this.source=source;this.target=target;
+            beforeSource=source.saved;beforeTarget=target.saved;this.entity=entity;this.uuid=uuid;this.fence=fence;
+        }
+    }
+    FarmBankTransfer prepareFarmBankTransfer(UUID uuid,int entity,ChunkPos from,ChunkPos to,long home,
+            Aabb body,Vec3 wanted,StockGroundFollow.Fence fence){
+        check();
+        if(from.equals(to)||from.regionX()!=to.regionX()||from.regionZ()!=to.regionZ()
+                ||Math.abs(from.x()-to.x())+Math.abs(from.z()-to.z())!=1
+                ||pendingTransfers||hasEntityCheckpoint()||!world.headlessFrameAudienceFree()
+                ||!projectilePlayers.empty()||mobs.count()!=1||!items.isEmpty()||orbs.hasResidents()
+                ||!fireworks.residents().isEmpty()||!snowballs.residents().isEmpty()||arrows.count()!=0
+                ||!mobs.fireballViews().isEmpty()
+                // Native give_back_mob_box / move_section does not
+                // require the destination to be ticking or listed.
+                // The actual scheduled source is lent in this cut;
+                // both existing entity-accessible FULL sidecars must
+                // remain published, and a non-ticking target parks.
+                ||preparedResidents==null||!preparedResidents.consumed||!preparedResidents.active.contains(from)
+                ||!world.residentSearchAccessible(from)||!world.residentSearchAccessible(to)
+                ||!simpleCarryResidents(body,wanted)||!localStillRead(home,dryCarryShell(body.sweep(wanted.x(),wanted.y(),wanted.z())))
+                ||fence==null||!fence.farmNeutral()||!world.nativeGroundFollowCurrent(fence)
+                ||!mobs.ownsRetainedFarmBank(uuid,entity,from,home))return null;
+        boolean heldSource=false,heldTarget=false;
+        for(var row:fence.columns())if(row.residency()!=0){
+            heldSource|=row.pos().equals(from);heldTarget|=row.pos().equals(to);
+        }
+        if(!heldSource||!heldTarget)return null;
+        var source=columns.get(from);var target=columns.get(to);
+        if(source==null||target==null||!source.untouched.isEmpty()||!completeMoveColumn(target)
+                ||!source.headlessFrames.isEmpty()||!source.headlessPaintings.isEmpty()||source.frameIndex!=null
+                ||!source.fixedMaps.isEmpty()||!source.belowWorldCushions.isEmpty()||!source.headlessCushions.isEmpty()
+                ||!source.creakingRoots.isEmpty()||!source.keptLocal.isEmpty()
+                ||source.saved.entities().size()!=1||!uuid.equals(uuid(source.saved.entities().getFirst().children().get("UUID")))
+                ||mobs.target(entity).isEmpty())return null;
+        return new FarmBankTransfer(this,from,to,source,target,entity,uuid,fence);
+    }
+    void commitFarmBankTransfer(FarmBankTransfer loan){
+        check();var actor=mobs.target(loan.entity).orElse(null);
+        if(loan.owner!=this||loan.used||pendingTransfers||hasEntityCheckpoint()
+                ||preparedResidents!=loan.cut||!loan.cut.active.contains(loan.from)
+                ||columns.get(loan.from)!=loan.source||columns.get(loan.to)!=loan.target
+                ||loan.source.saved!=loan.beforeSource||loan.target.saved!=loan.beforeTarget
+                ||actor==null||!actor.uuid().equals(loan.uuid)||!loan.to.equals(ChunkPos.containing(actor.position().x(),actor.position().z()))
+                ||!world.residentSearchAccessible(loan.from)||!world.residentSearchAccessible(loan.to)
+                ||!world.nativeGroundFollowCurrent(loan.fence))throw new IllegalStateException("lost previously checked farm bank owner");
+        loan.used=true;commitHeldResidentSeam(loan.from,loan.to);
+    }
     /** Both owners were checked while the source turn was still speculative.
      * The same body is now indexed at its new location. Queue the ordinary
      * atomic entity-row transfer; never construct or read another column. */
-    void commitSlimeSeam(ChunkPos source,ChunkPos destination){
+    void commitSlimeSeam(ChunkPos source,ChunkPos destination){commitHeldResidentSeam(source,destination);}
+    private void commitHeldResidentSeam(ChunkPos source,ChunkPos destination){
         check();
         if(source.equals(destination)||!columns.containsKey(source)||!columns.containsKey(destination))
-            throw new IllegalStateException("stock slime transfer owner changed");
+            throw new IllegalStateException("stock resident transfer owner changed");
         dirty.add(source);dirty.add(destination);pendingTransfers=true;
     }
     boolean isolatedSavedRabbit(Aabb body){
