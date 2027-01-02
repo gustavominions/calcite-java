@@ -84,6 +84,22 @@ public final class PlayerHurt {
         return settle(amount,portion,decision,maxAbsorption,exhaustion,reduction,true);
     }
 
+    /** Pinned ordinary player drowning: no armor/effect reduction,
+     * no exhaustion, native absorption expression. The tick owner has
+     * already aged the old HurtTime, so a newly full base hit must age
+     * its newly assigned ten once, as Network.player_base_hurts does. */
+    public Result applyStockBaseDrowning(){
+        return applyStockDirect(2F,0F,0F,value->value);
+    }
+    /** The native whole-hit presentation still sees ten; the body turn
+     * starts after the base tick's one newly assigned HurtTime decrement. */
+    public void finishStockBaseDrowning(Result hit){
+        if(hit.full()){
+            if(hurtTime!=10)throw new IllegalStateException("stale base drowning hurt time");
+            hurtTime--;
+        }
+    }
+
     private Result settle(float amount,float portion,CombatRules.HitResult decision,float maxAbsorption,float exhaustion,
                           Reduction reduction,boolean nativeAbsorption){
         float reduced = reduction.apply(portion);

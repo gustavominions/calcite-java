@@ -124,6 +124,11 @@ final class LivePlayerEnvironment {
     // The wet base can continue only after an actual completed dry/wet
     // body + inside source. No first-tick or NBT water history is guessed.
     private boolean travelBaseKnown,travelWasWet,travelDryAfterWater;
+    boolean stockDrownCandidate(AuthoritativeMovement.Snapshot motion){
+        return ordinaryServerBody&&travelBaseKnown&&!travelReadUnproved&&!insideInvalid&&fire<=0
+                &&motion.loaded()&&!motion.awaitingTeleport()&&motion.profile().body().alive()
+                &&(enteredWater==null||!enteredWater.watches());
+    }
     private static boolean ordinaryInside(AuthoritativeMovement.Snapshot motion){return ordinaryInside(motion,false);}
     private static boolean ordinaryInside(AuthoritativeMovement.Snapshot motion,boolean ownedSwim){
         var p=motion.profile();var b=p.body();var posture=p.posture();
@@ -550,6 +555,7 @@ final class LivePlayerEnvironment {
         StockPlayerWaterTravel.Wet wet=null;
         StockPlayerTravel.DrySprint drySprint=null;
         boolean dryAirOwned=false;
+        StockPlayerDrowning drowning=null;
         boolean dryExitSource=travelBaseKnown&&(travelWasWet||travelDryAfterWater);
         if(travel!=null&&ordinaryServerBody&&!travelReadUnproved&&initialFire<=1&&fire<=0&&!lava&&!flame&&!climbing
                 &&contacts==null&&vitals.status().frozen()==0&&vitals.effects().chain().effects().isEmpty()
@@ -559,7 +565,8 @@ final class LivePlayerEnvironment {
                 &&(previousLevel==null||previousLevel==level&&previousPosition.equals(motion.position()))
                 &&StockPlayerTravel.empty(inventory)){
             if(water&&travelBaseKnown&&!waterObserver&&initialFire<=0){
-                wet=travel.beginWater(entity,motion,level,travelWasWet,vitals.status().air(),vitals.status()::setAir);
+                if(vitals.status().air()==-19)drowning=StockPlayerDrowning.prepare(travel,entity,motion,vitals,inventory,rules,tracked,packets);
+                wet=travel.beginWater(entity,motion,level,travelWasWet,vitals.status().air(),vitals.status()::setAir,drowning);
                 if(wet!=null)carried=wet.body();
             }else if(!water&&(!touchedWater||travelBaseKnown&&travelWasWet)){
                 int air=vitals.status().air();
@@ -629,6 +636,9 @@ final class LivePlayerEnvironment {
         var feet=motion.position();
         var status=vitals.status();
         if(wet==null&&!dryAirOwned){
+            // An unsupported boundary stays with the preexisting fallback;
+            // settle its deferred ordinary food before fallback hurts.
+            vitals.finishDeferredDrownFood().ifPresent(packets::add);
             int ex=floor(feet.x()),ez=floor(feet.z());
             double eye=feet.y()+(float)motion.profile().body().pose().eyeHeight(motion.profile().body().scale());
             int ey=floor(eye);var eyeCell=at(level,ex,ey,ez);
@@ -670,6 +680,9 @@ final class LivePlayerEnvironment {
         // the end of player_inside. The next accepted fall still sees it.
         touchedWater=touchedInside;
         if(fall>0&&fallStart==null)fallStart=feet;
+        // Exact stock base drowning precedes travel and the native food
+        // step; health synchronization sees the settled net final state.
+        vitals.finishDeferredDrownFood().ifPresent(packets::add);
         if(hurt)inventory.broadcastCommandInventory(packets::add);
         if(full)packets.add(new PlayCombatPackets.HurtAnimation(entity,0).encode());
         if(hurt)packets.add(vitals.healthPacket());
@@ -680,12 +693,15 @@ final class LivePlayerEnvironment {
         boolean frozenDirty=freezeShown&&sentFrozen!=status.frozen();
         boolean motionFlagsDirty=priorSprintFlags!=stockSprintFlagRevision||priorSprint!=stockSprint||priorSwim!=stockSwim;
         boolean poseDirty=priorPose!=motion.profile().body().pose()||priorSwim&&!stockSwim;
-        if(status.air()!=sentAir||burning!=sentBurning||frozenDirty||motionFlagsDirty||poseDirty) {
+        boolean drownHealth=drowning!=null&&drowning.healthDirty(),drownAbsorption=drowning!=null&&drowning.absorptionDirty();
+        if(status.air()!=sentAir||burning!=sentBurning||frozenDirty||motionFlagsDirty||poseDirty||drownHealth||drownAbsorption) {
             var fields=new ArrayList<PlayEntityMetadata.Field>();
             if(burning!=sentBurning||motionFlagsDirty)fields.add(new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny(flags(motion))));
             if(status.air()!=sentAir)fields.add(new PlayEntityMetadata.Field(1,new PlayEntityMetadata.IntegerField(1,status.air())));
             if(poseDirty)fields.add(new PlayEntityMetadata.Field(6,new PlayEntityMetadata.IntegerField(20,motion.profile().body().pose().wireId())));
             if(frozenDirty)fields.add(new PlayEntityMetadata.Field(7,new PlayEntityMetadata.IntegerField(1,status.frozen())));
+            if(drownHealth)fields.add(new PlayEntityMetadata.Field(9,new PlayEntityMetadata.Decimal(status.health())));
+            if(drownAbsorption)fields.add(new PlayEntityMetadata.Field(17,new PlayEntityMetadata.Decimal(status.absorption())));
             packets.add(PlayEntityMetadata.write(new PlayEntityMetadata.Update(entity,fields)));
             sentAir=status.air();sentBurning=burning;if(frozenDirty)sentFrozen=status.frozen();
         }

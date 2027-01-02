@@ -49,7 +49,11 @@ final class StockPlayerTravel {
     static boolean drawnFloor(int state){return Floor.of(state)!=null||StockPlayerStaticTravel.neutralStone(state);}
     record DrySprint(Turn body,boolean sprint,long sprintRevision,long sprintFlagRevision,boolean wetExit){}
     record Source(AuthoritativeMovement motion,TicketedStockLevel level,LiveItemEntities items,
-                  BlockRaycast.Border border,Consumer<AuthoritativeMovement.Snapshot> localView,Consumer<Step> step,StockPlayerRandom random,LiveFluidCurrents fluids){
+                  BlockRaycast.Border border,Consumer<AuthoritativeMovement.Snapshot> localView,Consumer<Step> step,StockPlayerRandom random,LiveFluidCurrents fluids,int drowningType){
+        Source(AuthoritativeMovement motion,TicketedStockLevel level,LiveItemEntities items,BlockRaycast.Border border,
+               Consumer<AuthoritativeMovement.Snapshot> localView,Consumer<Step> step,StockPlayerRandom random,LiveFluidCurrents fluids){
+            this(motion,level,items,border,localView,step,random,fluids,-1);
+        }
         Source(AuthoritativeMovement motion,TicketedStockLevel level,LiveItemEntities items,
                BlockRaycast.Border border,Consumer<AuthoritativeMovement.Snapshot> localView){
             this(motion,level,items,border,localView,null,null,null);
@@ -63,8 +67,8 @@ final class StockPlayerTravel {
             this(motion,level,items,border,localView,step,random,null);
         }
         StockPlayerWaterTravel.Wet beginWater(int entity,AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel actual,
-                                             boolean priorWet,int air,java.util.function.IntConsumer baseAir)throws java.io.IOException{
-            return StockPlayerWaterTravel.begin(this,entity,snapshot,actual,priorWet,air,baseAir);
+                                             boolean priorWet,int air,java.util.function.IntConsumer baseAir,StockPlayerDrowning drowning)throws java.io.IOException{
+            return StockPlayerWaterTravel.begin(this,entity,snapshot,actual,priorWet,air,baseAir,drowning);
         }
         Source{Objects.requireNonNull(motion);Objects.requireNonNull(level);Objects.requireNonNull(items);
             Objects.requireNonNull(border);Objects.requireNonNull(localView);}

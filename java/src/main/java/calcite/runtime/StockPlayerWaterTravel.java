@@ -27,12 +27,12 @@ final class StockPlayerWaterTravel {
         return (float)Math.sqrt(v.x()*v.x()*(double).2F+v.y()*v.y()+v.z()*v.z()*(double).2F);
     }
     static Wet begin(StockPlayerTravel.Source source,int entity,AuthoritativeMovement.Snapshot snapshot,
-            TicketedStockLevel level,boolean priorWet,int air,IntConsumer baseAir)throws IOException{
-        var ordinary=begin(source,entity,snapshot,level,priorWet,air,baseAir,false);
-        return ordinary!=null?ordinary:begin(source,entity,snapshot,level,priorWet,air,baseAir,true);
+            TicketedStockLevel level,boolean priorWet,int air,IntConsumer baseAir,StockPlayerDrowning drowning)throws IOException{
+        var ordinary=begin(source,entity,snapshot,level,priorWet,air,baseAir,drowning,false);
+        return ordinary!=null?ordinary:begin(source,entity,snapshot,level,priorWet,air,baseAir,drowning,true);
     }
     private static Wet begin(StockPlayerTravel.Source source,int entity,AuthoritativeMovement.Snapshot snapshot,
-            TicketedStockLevel level,boolean priorWet,int air,IntConsumer baseAir,boolean shaped)throws IOException{
+            TicketedStockLevel level,boolean priorWet,int air,IntConsumer baseAir,StockPlayerDrowning drowning,boolean shaped)throws IOException{
         var motion=source.motion();var random=source.random();var delegate=source.fluids();
         if(source.level()!=level||!motion.snapshot().equals(snapshot)||!level.stockDryPlayerTravelReady(entity,snapshot)
                 ||random==null||!random.precise()||delegate==null||!delegate.ownedBy(level)
@@ -53,7 +53,9 @@ final class StockPlayerWaterTravel {
         double eye=feet.y()+pose.eyeHeight(snapshot.profile().body().scale());
         var fluid=FluidCurrents.at(reads,box,false,new FluidCurrents.Eyes(floor(feet.x()),eye,floor(feet.z())));
         if(!reads.valid||!(fluid.waterDepth()>0)||fluid.lavaDepth()>0||fluid.lavaEyes()||!fluid.swimmable()
-                ||fluid.waterEyes()&&air<=-19||fluid.waterEyes()!=fluid.swimmableEyes())return null;
+                ||fluid.waterEyes()!=fluid.swimmableEyes())return null;
+        boolean boundary=fluid.waterEyes()&&air==-19;
+        if(boundary&&drowning==null)return null;
         // Flag onset uses the entering eye/body, retention uses
         // in_swimmable at the current actual cut.
         boolean sprint=motion.stockSprintRequested();
@@ -113,7 +115,7 @@ final class StockPlayerWaterTravel {
         }
         if(body==null)return null;
         boolean splash=!priorWet,swim=body.stepped(),audible=partial==null?swim:partial.audible();
-        if(splash&&(source.step()==null||!source.items().stockPlayerStepEmpty(feet))||
+        if(boundary&&!drowning.ready()||splash&&(source.step()==null||!source.items().stockPlayerStepEmpty(feet))||
                 swim&&(source.step()==null||!source.items().stockPlayerStepEmpty(body.end()))){
             body.close();return null;
         }
@@ -121,6 +123,7 @@ final class StockPlayerWaterTravel {
         // player_base_hurts in_wall/actual eye, then travel's collider,
         // standing and optional SWIM post, slow_by_block and inside.
         var at=new BlockPos(floor(feet.x()),floor(eye),floor(feet.z()));plan.load(at);
+        if(boundary&&drowning.postsDamage()){eventReads(plan,feet);plan.load(at);}
         if(swim){eventReads(plan,body.end());plan.load(at);}
         if(level.fullResidencyOrder(column)!=publication||!level.acceptResidentReads(plan)){body.close();return null;}
 
@@ -135,7 +138,7 @@ final class StockPlayerWaterTravel {
                 source.step().accept(new StockPlayerTravel.Step(feet,entity,
                         volume<.25F?"minecraft:entity.player.splash":"minecraft:entity.player.splash.high_speed",volume,pitch));
             }
-            baseAir.accept(fluid.waterEyes()?air-1:Math.min(300,air+4));
+            if(boundary)drowning.apply();else baseAir.accept(fluid.waterEyes()?air-1:Math.min(300,air+4));
             StockPlayerTravel.Step sound=null;
             try(var bodyRandom=random.lendBody()){
                 if(audible){

@@ -1585,7 +1585,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     applyAdvancementRewards(advancementLedger.inventory(stockInventory.inventory(),advancementTime));
             }
             boolean regenerates=ticketWorld==null?naturalRegeneration:ticketWorld.stockNaturalRegeneration(naturalRegeneration);
-            vitals.tick(difficulty,regenerates).ifPresent(packet->play.emitPreparedPeer(List.of(packet)));
+            int drowningType=ticketLevel!=null&&entry!=null&&stockInventory!=null&&ticketRegistries!=null&&ticketRegistries.pristineVerifiedExport()
+                    &&world.dataPacks().enabled().equals(List.of("vanilla"))&&!world.dataPacks().hasWorldChanges()
+                    &&cohortMovement==null&&cohortHeal==null&&replayRandom==null&&stockViewAudit==null
+                    ?ticketRegistries.networkId("minecraft:damage_type","minecraft:drown").orElse(-1):-1;
+            boolean deferDrowning=drowningType>=0&&vitals.canDeferStockDrownFood(difficulty,regenerates,stockInventory,entry.motion().snapshot());
+            vitals.tick(difficulty,regenerates,deferDrowning).ifPresent(packet->play.emitPreparedPeer(List.of(packet)));
             var pluginExperience=vitals.takePluginExperience(entry.join().entityId());
             if(!pluginExperience.isEmpty())play.emitPreparedPeer(pluginExperience);
             if(ticketLevel!=null&&entry!=null&&stockInventory!=null){
@@ -1599,7 +1604,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     var hooks=ticketWorld.liveHooks(dimension).orElse(null);
                     if(items!=null&&hooks!=null)travel=new StockPlayerTravel.Source(entry.motion(),ticketLevel,items,
                             world.liveBorder(dimension).bounds(),p->{publishOrbBody(items,p);followResidents(items,p);},
-                            hooks.stockPlayerStep(),stockPlayerRandom,hooks.stockPlayerCurrents());
+                            hooks.stockPlayerStep(),stockPlayerRandom,hooks.stockPlayerCurrents(),drowningType);
                 }}catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
                 if(travel==null){
                     entry.motion().retireStockWaterPose();
