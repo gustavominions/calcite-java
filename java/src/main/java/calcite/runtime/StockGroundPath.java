@@ -24,6 +24,7 @@ final class StockGroundPath {
         try{return VanillaPathTerrain.States.builtin();}
         catch(IOException invalid){throw new ExceptionInInitializerError(invalid);}
     }
+    static WalkNodeEvaluator.Type rawType(int state){return STATES.type(state);}
     static MobPathSearch.Path find(Vec3 feet,BlockPos goal,float width,float height,int minY,
                                    MovementShapeCatalog shapes,VanillaPathTerrain.Level held){
         return find(feet,goal,width,height,minY,shapes,held,16,1,true,3);

@@ -28,6 +28,9 @@ final class StockGroundMotion {
     record Jump(boolean moving,int delay){static final Jump REST=new Jump(false,0);}
     record Move(float yaw,Vec3 wanted,Jump jump,boolean lifted){}
     static Move control(Vec3 feet,Vec3 velocity,float yaw,boolean ground,Vec3 nav,float speed,Jump previous){
+        return control(feet,velocity,yaw,ground,nav,speed,previous,false);
+    }
+    static Move control(Vec3 feet,Vec3 velocity,float yaw,boolean ground,Vec3 nav,float speed,Jump previous,boolean jumpInsideShape){
         // Navigation updates the destination and speed, but cannot
         // replace a retained MOVE_JUMPING before ground contact.
         float forward=0F;
@@ -41,9 +44,10 @@ final class StockGroundMotion {
             if(x*x+y*y+z*z>=(double)2.5000003e-7F){
                 float want=(float)(TableAtan2.angle(z,x)*57.2957763671875)-90F;
                 yaw=turn(yaw,want);forward=speed;
-                jumping=y>(double).6F&&x*x+z*z<1.0;
-                // The held full-cube sweep rejects initial deep overlap,
-                // so no jump from standing inside a block is inferred.
+                jumping=y>(double).6F&&x*x+z*z<1.0||jumpInsideShape;
+                // The exact stock static shape's highest collision Y
+                // may also be above the feet on a stair's low tread.
+                // A full-cube lane never guesses an inside-block jump.
                 moving=jumping;
             }
         }

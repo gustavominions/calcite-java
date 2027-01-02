@@ -411,7 +411,31 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return searchDryStroll(attempts,land,cachedSeam,species,light,false);
     }
     private boolean terraceCell(int state){
-        return climbExitAir(state)||state==STROLL_GRASS||state==STROLL_DIRT||state==EMBEDDED_STONE;
+        return climbExitAir(state)||state==STROLL_GRASS||state==STROLL_DIRT||state==EMBEDDED_STONE||farmStaticShape(state);
+    }
+    // Lazy per-owner stock state decisions. Neutral cube/air hot paths
+    // never allocate this lookup; only the actual static slab/stair
+    // states that a held shaped search encounters are cached.
+    private byte[] farmShapeStates;
+    private boolean farmStaticShape(int state){
+        if(state==0||state==STROLL_GRASS||state==STROLL_DIRT||state==EMBEDDED_STONE
+                ||!shapes.pinnedStock()||state<0||state>=shapes.stateCount())return false;
+        if(farmShapeStates!=null&&farmShapeStates[state]!=0)return farmShapeStates[state]==2;
+        var name=registry.blockName(registry.blockType(state));
+        if(!name.endsWith("_slab")&&!name.endsWith("_stairs"))return false;
+        if(farmShapeStates==null)farmShapeStates=new byte[shapes.stateCount()];
+        boolean yes=StockGenerationFarm.CellShapes.shape(state)>0
+                &&StockGroundPath.rawType(state)==calcite.game.WalkNodeEvaluator.Type.BLOCKED
+                &&ResidentGroundNavigation.legacySolid(state)
+                &&shapes.factors(registry.blockType(state)).equals(MovementShapeCatalog.BlockFactors.DEFAULT)
+                &&staticDryCushionOutline(shapes,registry,state)!=null;
+        if(yes){
+            var boxes=shapes.byState(state).boxes();
+            yes=!boxes.isEmpty()&&boxes.size()<=8;
+            for(var box:boxes)if(!halfGrid(box.minX())||!halfGrid(box.minY())||!halfGrid(box.minZ())
+                    ||!halfGrid(box.maxX())||!halfGrid(box.maxY())||!halfGrid(box.maxZ())){yes=false;break;}
+        }
+        farmShapeStates[state]=(byte)(yes?2:1);return yes;
     }
     private StockDryStroll.Selection searchDryStroll(List<BlockPos> attempts,boolean land,boolean cachedSeam,String species,
             java.util.function.ToDoubleFunction<BlockPos> light,boolean terrace){
@@ -438,10 +462,13 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 if(climbExitAir(s))continue;
                 if(terrace){
                     if(!terraceCell(s))return null;
-                    // LandRandomPos first establishes stable support, then
-                    // moves up out of solid. DefaultRandomPos does not.
-                    // These three pinned full cubes are solid-render and
-                    // legacy solid; the only other admitted state is air.
+                    // Solid-render stability is not physical collision:
+                    // partial slab/stair support rejects here even
+                    // though Navigation may later walk over its shape.
+                    if(!StockOreStep.solidRender(s))continue;
+                    // All admitted non-air cells have actual native
+                    // legacy-solid and BLOCKED facts; land moves up out
+                    // of those cells, default does not.
                     int cell=reads.state(p).orElse(-1);
                     if(!terraceCell(cell))return null;
                     if(land){
@@ -2640,6 +2667,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     private boolean captureResidentReads,frozenResidentReads,readAlive,readEntryGround,readTravel,readMissingBlocks;
     private NativeResidentChunkReads.Plan baseResidentReads,tracedResidentReads;
     private LiveItemEntities.Move tracedResidentMove;
+    private boolean tracedFarmShapeCarry;
     @Override public void beginNativeResidentReads(Vec3 feet,float width,float height,float eyes,boolean alive,boolean grounded,boolean travel){
         discardNativeResidentReads();
         if(!shapes.pinnedStock()||!(residentFluids instanceof LiveFluidCurrents)||grazingEdits==null
@@ -2707,10 +2735,10 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         captureResidentReads=false;
     }
     @Override public void discardNativeResidentReads(){
-        frozenResidentReads=false;captureResidentReads=false;readMissingBlocks=false;baseResidentReads=null;tracedResidentReads=null;tracedResidentMove=null;
+        frozenResidentReads=false;captureResidentReads=false;readMissingBlocks=false;baseResidentReads=null;tracedResidentReads=null;tracedResidentMove=null;tracedFarmShapeCarry=false;
     }
     private LiveItemEntities.Move tracedMove(LiveItemEntities.Move move,NativeResidentChunkReads.Plan plan){
-        if(captureResidentReads){tracedResidentMove=move;tracedResidentReads=plan;}
+        if(captureResidentReads){tracedResidentMove=move;tracedResidentReads=plan;tracedFarmShapeCarry=false;}
         return move;
     }
     private static BlockPos readBlock(Vec3 feet,float offset){
@@ -2814,7 +2842,8 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(!captureResidentReads||move!=tracedResidentMove)return null;
         var standing=StockLanding.onBlock(level,move.position(),move.supportKnown()?move.support():null,1.0e-5F);
         int state=level.block(standing).orElse(-1);
-        return state<0?null:climbExitAir(state)?Boolean.TRUE:inertEscapeCube(state)?Boolean.FALSE:null;
+        return state<0?null:climbExitAir(state)?Boolean.TRUE:
+                (inertEscapeCube(state)||tracedFarmShapeCarry&&farmStaticShape(state))?Boolean.FALSE:null;
     }
     @Override public boolean acceptNativeChickenMovement(java.util.UUID source,LiveItemEntities.Move move,Vec3 feet,float width,float height,Vec3 wanted,
                                                           boolean step,boolean landed,boolean flap){
@@ -2824,7 +2853,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         var support=move.supportKnown()?move.support():null;
         var effect=StockLanding.onBlock(level,end,support);
         int state=level.block(effect).orElse(-1);
-        if((step||landed)&&!inertEscapeCube(state)||step&&!effect.equals(StockLanding.onBlock(level,end,support,1.0e-5F)))return false;
+        if((step||landed)&&!inertEscapeCube(state)&&!(tracedFarmShapeCarry&&farmStaticShape(state))||step&&!effect.equals(StockLanding.onBlock(level,end,support,1.0e-5F)))return false;
         var plan=baseResidentReads;var geometry=move==tracedResidentMove?tracedResidentReads:null;
         if(!captureResidentReads||plan==null||geometry==null||!readAlive||!readTravel)return false;
         var actual=new Vec3(end.x()-feet.x(),end.y()-feet.y(),end.z()-feet.z());
@@ -2855,9 +2884,11 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         var effect=StockLanding.onBlock(level,end,support);
         var standing=StockLanding.onBlock(level,end,support,1.0e-5F);
         int state=level.block(effect).orElse(-1);
-        // The existing neutral stock locomotion admits only a neutral full cube;
-        // require identical actual standing/effect before its one STEP.
-        if(!inertEscapeCube(state)||step&&!effect.equals(standing))return false;
+        // Only the actual typed farm sweep can identify a neutral
+        // static slab/stair here. The original standing/effect equality
+        // and real event audience/source proof are never relaxed.
+        if(!inertEscapeCube(state)&&!(alive&&move==tracedResidentMove&&tracedFarmShapeCarry&&farmStaticShape(state))
+                ||step&&!effect.equals(standing))return false;
         if(!alive&&support!=null&&!support.equals(effect))return false;
         var plan=baseResidentReads;var geometry=move==tracedResidentMove?tracedResidentReads:null;
         if(!(captureResidentReads||frozenResidentReads)||plan==null||geometry==null||readAlive!=alive||!readTravel)return false;
@@ -3712,6 +3743,10 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             Vec3 wanted,boolean entryGround,boolean lifted){
         return nativeGroundAnimalCarry(feet,width,height,wanted,entryGround,lifted,false);
     }
+    @Override public LiveItemEntities.NativeGroundCarry nativeFarmShapeCarry(Vec3 feet,double width,double height,
+            Vec3 wanted,boolean entryGround,boolean lifted){
+        return nativeGroundAnimalCarry(feet,width,height,wanted,entryGround,lifted,false,true);
+    }
     @Override public LiveItemEntities.NativeGroundCarry nativeSheepStill(Vec3 feet,double width,double height,Vec3 wanted,
             StockSheepEat.Food food,StockSheepEat.Turn turn){
         if(wanted.x()!=0||wanted.z()!=0||wanted.y()>=0||!captureResidentReads||nativeSheepFood(feet)!=food)return null;
@@ -3731,14 +3766,20 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     }
     private LiveItemEntities.NativeGroundCarry nativeGroundAnimalCarry(Vec3 feet,double width,double height,
             Vec3 wanted,boolean entryGround,boolean lifted,boolean sheep){
+        return nativeGroundAnimalCarry(feet,width,height,wanted,entryGround,lifted,sheep,false);
+    }
+    private LiveItemEntities.NativeGroundCarry nativeGroundAnimalCarry(Vec3 feet,double width,double height,
+            Vec3 wanted,boolean entryGround,boolean lifted,boolean sheep,boolean staticForms){
         var b=simpleDryCover(feet,width,height,wanted);
         if(b==null)return null;
         var body=new Aabb(feet.x()-width/2,feet.y(),feet.z()-width/2,
                 feet.x()+width/2,feet.y()+height,feet.z()+width/2);
-        // Entire existing held dry motion shell, not just the path's
-        // waypoint. Every solid is a neutral, static, full collision cube.
-        // No partial shapes, hazards, fluids, alternate jump factor,
-        // initial overlap or unsupported loaded-body authority.
+        // Entire existing held dry motion shell, not just the waypoint.
+        // The dedicated farm caller additionally proves every cell of
+        // each dry native static slab/stair collider. Other callers
+        // retain their full-cube gate.
+        boolean shaped=false;
+        var inside=body.deflate(ShapeCollision.EPSILON);
         try(var reads=new HeldCollisionReads(level)){
             for(int z=b.z0;z<=b.z1;z++)for(int y=b.y0;y<=b.y1;y++)for(int x=b.x0;x<=b.x1;x++){
                 int state=reads.state(new BlockPos(x,y,z)).orElse(-1);
@@ -3747,11 +3788,16 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 // Stock short grass is an ordinary noncolliding food,
                 // only witnessed in this stationary sheep's feet cell.
                 if(sheep&&x==floor(feet.x())&&y==floor(feet.y())&&z==floor(feet.z())&&shortSheepGrass(state))continue;
+                if(staticForms&&farmStaticShape(state)){
+                    if(residentFluids.fluid(state).id()!=residentFluids.emptyFluid())return null;
+                    for(var box:shapes.byState(state).boxes())if(inside.intersects(box.move(x,y,z)))return null;
+                    shaped=true;continue;
+                }
                 if(!inertEscapeCube(state)||residentFluids.fluid(state).id()!=residentFluids.emptyFluid()
                         ||!shapes.factors(registry.blockType(state)).equals(MovementShapeCatalog.BlockFactors.DEFAULT)
                         ||!shapes.byState(state).boxes().equals(java.util.List.of(NEUTRAL_FULL)))return null;
                 var cube=new Aabb(x,y,z,x+1.0,y+1.0,z+1.0);
-                if(body.deflate(ShapeCollision.EPSILON).intersects(cube))return null;
+                if(inside.intersects(cube))return null;
             }
         }
         // A native jump reads the feet and retained supporting block
@@ -3774,6 +3820,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             vy=(0.0-wanted.y())*1.0*0.0;
         var move=tracedMove(new LiveItemEntities.Move(at,new Vec3(vx,vy,vz),moved.onGround(),moved.support(),true,
                 moved.hitX()||moved.hitZ()),plan);
+        if(captureResidentReads)tracedFarmShapeCarry=shaped;
         return new LiveItemEntities.NativeGroundCarry(move,d);
     }
     private static final Aabb NEUTRAL_FULL=new Aabb(0,0,0,1,1,1),
@@ -4341,15 +4388,18 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     // farm search borrows it here; hostile and other search owners remain.
     private calcite.game.MobPathSearch.FarmScratch farmPathScratch;
     @Override public calcite.game.MobPathSearch.Path nativeGroundAnimalPath(Vec3 feet,BlockPos goal,float width,float height){
-        return neutralGroundPath(feet,goal,width,height,16,1,true,3,true);
+        return neutralGroundPath(feet,goal,width,height,16,1,true,3,true,false);
+    }
+    @Override public calcite.game.MobPathSearch.Path nativeFarmShapePath(Vec3 feet,BlockPos goal,float width,float height){
+        return neutralGroundPath(feet,goal,width,height,16,1,true,3,true,true);
     }
     @Override public calcite.game.MobPathSearch.Path nativeGroundBlazePath(Vec3 feet,BlockPos goal,float width,float height){
-        return neutralGroundPath(feet,goal,width,height,48,1,false,3,false);
+        return neutralGroundPath(feet,goal,width,height,48,1,false,3,false,false);
     }
     @Override public calcite.game.MobPathSearch.Path nativeGroundZombiePath(Vec3 feet,BlockPos goal,float width,float height,int maxFall){
-        return neutralGroundPath(feet,goal,width,height,35,0,false,maxFall,false);
+        return neutralGroundPath(feet,goal,width,height,35,0,false,maxFall,false,false);
     }
-    private calcite.game.MobPathSearch.Path neutralGroundPath(Vec3 feet,BlockPos goal,float width,float height,int range,int reach,boolean floats,int maxFall,boolean reuseFarmScratch){
+    private calcite.game.MobPathSearch.Path neutralGroundPath(Vec3 feet,BlockPos goal,float width,float height,int range,int reach,boolean floats,int maxFall,boolean reuseFarmScratch,boolean staticForms){
         if(!stockGroundNavigation()||width<=0||width>=1||height<=0||height>2
                 ||feet.y()<minY+4||feet.y()>=maxY-4||goal.y()<minY+4||goal.y()>=maxY-4
                 ||!residentSearchAccessible(ChunkPos.containing(feet.x(),feet.z()))
@@ -4361,7 +4411,8 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             if(reuseFarmScratch&&farmPathScratch==null)farmPathScratch=new calcite.game.MobPathSearch.FarmScratch();
             return StockGroundPath.find(feet,goal,width,height,minY,shapes,at->{
                 int state=reads.state(at).orElse(-1);
-                if(state!=EMBEDDED_STONE&&state!=GROUND_PATH_GRASS&&state!=GROUND_PATH_DIRT&&!climbExitAir(state))throw StockGroundPath.Unproved.INSTANCE;
+                if(state!=EMBEDDED_STONE&&state!=GROUND_PATH_GRASS&&state!=GROUND_PATH_DIRT&&!climbExitAir(state)
+                        &&!(staticForms&&farmStaticShape(state)))throw StockGroundPath.Unproved.INSTANCE;
                 return state;
             },range,reach,floats,maxFall,reuseFarmScratch?farmPathScratch:null);
         }catch(StockGroundPath.Unproved unproved){return null;}
@@ -4531,17 +4582,49 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return at;
     }
     @Override public Double nativeGroundFollowY(Vec3 wanted,float height){
+        return groundFollowY(wanted,height,false);
+    }
+    @Override public Double nativeFarmShapeY(Vec3 wanted,float height){
+        return groundFollowY(wanted,height,true);
+    }
+    private Double groundFollowY(Vec3 wanted,float height,boolean staticForms){
         int x=floor(wanted.x()),y=floor(wanted.y()),z=floor(wanted.z());
         if(!stockGroundNavigation()||!residentSearchAccessible(new ChunkPos(x>>4,z>>4)))return null;
         try(var reads=new HeldCollisionReads(level)){
-            // This retained neutral path must still have a known next
-            // node at the actual held position. No air by absence.
-            for(int at=y;at<y+(int)Math.ceil(height);at++)
-                if(!climbExitAir(reads.state(new BlockPos(x,at,z)).orElse(-1)))return null;
-            int under=reads.state(new BlockPos(x,y-1,z)).orElse(-1);
-            return under==EMBEDDED_STONE||under==GROUND_PATH_GRASS||under==GROUND_PATH_DIRT||climbExitAir(under)
-                    ?wanted.y():null;
+            boolean air=true;
+            // A retained ordinary path must still have actual known
+            // headroom and supporting geometry in the current holder.
+            for(int at=y;at<y+(int)Math.ceil(height);at++){
+                int state=reads.state(new BlockPos(x,at,z)).orElse(-1);
+                if(climbExitAir(state))continue;
+                if(!staticForms||!terraceCell(state))return null;
+                air=false;
+            }
+            var below=new BlockPos(x,y-1,z);
+            int state=reads.state(below).orElse(-1);
+            if(air&&(state==EMBEDDED_STONE||state==GROUND_PATH_GRASS||state==GROUND_PATH_DIRT||climbExitAir(state)))return wanted.y();
+            if(!staticForms||!captureResidentReads||!farmStaticShape(state))return null;
+            // Native getGroundY uses the actual highest collision Y,
+            // not the block's integer height or its center footprint.
+            double top=0;
+            for(var box:shapes.byState(state).boxes())top=Math.max(top,box.maxY());
+            baseResidentReads.load(below);
+            return y-1.0+top;
         }
+    }
+    @Override public Boolean nativeFarmShapeJump(Vec3 feet,Vec3 wanted,boolean jumping){
+        if(wanted==null||jumping)return false;
+        double dx=wanted.x()-feet.x(),dy=wanted.y()-feet.y(),dz=wanted.z()-feet.z();
+        if(dx*dx+dy*dy+dz*dz<(double)2.5000003e-7F)return false;
+        if(!captureResidentReads)return null;
+        var cell=readBlock(feet,0);int state=level.block(cell).orElse(-1);
+        if(climbExitAir(state)||state==STROLL_GRASS||state==STROLL_DIRT||state==EMBEDDED_STONE)return false;
+        if(!farmStaticShape(state))return null;
+        baseResidentReads.load(cell);
+        if(dy>(double).6F&&dx*dx+dz*dz<1.0)return false; // primary height jump already owned
+        double top=0;
+        for(var box:shapes.byState(state).boxes())top=Math.max(top,box.maxY());
+        return feet.y()<cell.y()+top;
     }
     @Override public boolean stockGroundNavigation(){return shapes.pinnedStock();}
     @Override public BlockPos groundNavigationTarget(BlockPos at){
@@ -4652,7 +4735,10 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 }
             }
         }
-        return nativeGroundAnimalCarry(feet,width,height,SavedBodyMotion.REST,ground,false)!=null;
+        // The original grass/dirt feet cut is unchanged. A static
+        // slab/stair in its surrounding already-held shell can now be
+        // proved by the exact same native collider as this travel lane.
+        return nativeFarmShapeCarry(feet,width,height,SavedBodyMotion.REST,ground,false)!=null;
     }
     @Override public StockSheepEat.Food nativeSheepTravelFood(Vec3 feet,boolean meal){
         if(!captureResidentReads||!headlessFrameAudienceFree())return null;

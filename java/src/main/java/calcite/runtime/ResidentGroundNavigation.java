@@ -23,6 +23,10 @@ final class ResidentGroundNavigation {
             return bytes;
         }catch(IOException|java.security.NoSuchAlgorithmException e){throw new ExceptionInInitializerError(e);}
     }
+    static boolean legacySolid(int state){
+        if(state<0||state>=COUNT)throw new IllegalArgumentException("unknown stock navigation state");
+        return (FACTS[state]&1)!=0;
+    }
     private static int facts(IntUnaryOperator stateAt,int y){
         int state=stateAt.applyAsInt(y);
         return state<0||state>=COUNT?-1:FACTS[state];

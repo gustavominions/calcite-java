@@ -320,6 +320,9 @@ public final class LiveItemEntities {
 
         /** Actual native neutral full-cube path body sweep with resolved travel for emissions. */
         default NativeGroundCarry nativeGroundAnimalCarry(Vec3 feet,double width,double height,Vec3 wanted,boolean entryGround,boolean lifted){return null;}
+        default NativeGroundCarry nativeFarmShapeCarry(Vec3 feet,double width,double height,Vec3 wanted,boolean entryGround,boolean lifted){
+            return nativeGroundAnimalCarry(feet,width,height,wanted,entryGround,lifted);
+        }
 
         /** Ordinary stationary sheep's actual known food cell and neutral support. */
         default StockSheepEat.Food nativeSheepFood(Vec3 feet){return null;}
@@ -402,6 +405,9 @@ public final class LiveItemEntities {
          * Detached or unproved terrain adapters retain their previous navigation lane. */
         default boolean stockGroundNavigation(){return false;}
         default calcite.game.MobPathSearch.Path nativeGroundAnimalPath(Vec3 feet,calcite.game.BlockPos goal,float width,float height){return null;}
+        default calcite.game.MobPathSearch.Path nativeFarmShapePath(Vec3 feet,BlockPos goal,float width,float height){
+            return nativeGroundAnimalPath(feet,goal,width,height);
+        }
         default calcite.game.MobPathSearch.Path nativeGroundBlazePath(Vec3 feet,calcite.game.BlockPos goal,float width,float height){return null;}
         default calcite.game.MobPathSearch.Path nativeGroundZombiePath(Vec3 feet,calcite.game.BlockPos goal,float width,float height,int maxFall){return null;}
         default StockGroundFollow.Fence nativeGroundZombieFence(Vec3 feet){return null;}
@@ -433,6 +439,10 @@ public final class LiveItemEntities {
         default StockGroundFollow.Fence nativeGroundBlazeFence(Vec3 feet){return null;}
         default boolean nativeGroundFollowCurrent(StockGroundFollow.Fence fence){return false;}
         default Double nativeGroundFollowY(Vec3 wanted,float height){return null;}
+        default Double nativeFarmShapeY(Vec3 wanted,float height){return nativeGroundFollowY(wanted,height);}
+        /** Exact MoveControl current-cell shape top, only an active move
+         * in the current accepted ordinary static farm geometry. */
+        default Boolean nativeFarmShapeJump(Vec3 feet,Vec3 wanted,boolean jumping){return false;}
         default calcite.game.BlockPos groundNavigationTarget(calcite.game.BlockPos at){return null;}
         default boolean canStand(calcite.game.BlockPos at,double width,double height){return false;}
         default boolean canSpawnBody(calcite.game.BlockPos at,double width,double height){return canStand(at,width,height);}

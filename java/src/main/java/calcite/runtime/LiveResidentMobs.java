@@ -1145,7 +1145,7 @@ final class LiveResidentMobs {
                 // may stand beside an uneven neutral floor. Prove its
                 // complete held static body shell with the actual native
                 // full-cube collider rather than requiring a flat plane.
-                ||!mob.baby()&&!mob.noGravity&&world.nativeGroundAnimalCarry(
+                ||!mob.baby()&&!mob.noGravity&&world.nativeFarmShapeCarry(
                     mob.pos,mob.width(),mob.height(),SavedBodyMotion.REST,mob.ground,false)!=null)){
             if(birth==null&&savedAmbientSeeds!=null){
                 var seed=savedAmbientSeeds.apply(id);
@@ -3509,7 +3509,7 @@ final class LiveResidentMobs {
             if(turn.started()&&m.ground){
                 var goal=turn.target();
                 if(goal==null||!terrace&&goal.y()!=m.pos.y())return false;
-                var path=world.nativeGroundAnimalPath(m.pos,goal,(float)m.width(),(float)m.height());
+                var path=nativeFarmTerracePath(m,goal,terrace);
                 if(path==null||!terrace&&path.nodes().stream().anyMatch(n->n.pos().y()!=m.pos.y()))return false;
                 fence=world.nativePassiveFarmFollowFence(m.pos);if(fence==null)return false;
                 nav.request(path,m.pos,1);
@@ -3525,7 +3525,7 @@ final class LiveResidentMobs {
                 if(goal==null||!terrace&&goal.y()!=m.pos.y())return false;
                 if(m.ground){
                     if(nav.needsSearch(goal)){
-                        var path=world.nativeGroundAnimalPath(m.pos,goal,(float)m.width(),(float)m.height());
+                        var path=nativeFarmTerracePath(m,goal,terrace);
                         if(path==null||!terrace&&path.nodes().stream().anyMatch(n->n.pos().y()!=m.pos.y()))return false;
                         fence=world.nativePassiveFarmFollowFence(m.pos);if(fence==null)return false;
                         nav.request(path,m.pos,parentSpeed);
@@ -3562,12 +3562,12 @@ final class LiveResidentMobs {
             }
             var waypoint=nav.tick(m.pos,width,m.ground,gameTime);
             if(waypoint!=null){
-                Double y=world.nativeGroundFollowY(waypoint,height);
+                Double y=terrace?world.nativeFarmShapeY(waypoint,height):world.nativeGroundFollowY(waypoint,height);
                 if(y==null||!terrace&&(y!=m.pos.y()||!m.ground))return false;
                 nav.groundedWanted(y);
             }
             nav.controls(m.pos,groundTemptBase(m));
-            var control=StockGroundMotion.control(m.pos,m.velocity,m.yaw,m.ground,nav.wanted(),nav.moveSpeed(),terrace?m.farmStrollJump:StockGroundMotion.Jump.REST);
+            var control=nativeFarmTerraceControl(m,nav,terrace);if(control==null)return false;
             if(!terrace&&(control.lifted()||control.jump().moving()))return false;
             var wanted=control.wanted();
             var body=m.box();
@@ -3860,10 +3860,20 @@ final class LiveResidentMobs {
             return new FarmTerraceCarry(move,new Vec3(wanted.x(),dy,wanted.z()),
                     new Vec3(wanted.x(),move.onGround()?0:wanted.y(),wanted.z()));
         }
-        // The actual native full-cube sweep owns all non-flat motion:
+        // The actual native neutral static sweep owns all non-flat motion:
         // horizontal clipping, lift, safe fall, and physical support.
-        var carried=world.nativeGroundAnimalCarry(m.pos,m.width(),m.height(),wanted,m.ground,control.lifted());
+        var carried=world.nativeFarmShapeCarry(m.pos,m.width(),m.height(),wanted,m.ground,control.lifted());
         return carried==null?null:new FarmTerraceCarry(carried.move(),carried.displacement(),carried.move().velocity());
+    }
+    private StockGroundMotion.Move nativeFarmTerraceControl(Mob m,StockGroundFollow nav,boolean terrace){
+        var jump=terrace?m.farmStrollJump:StockGroundMotion.Jump.REST;
+        Boolean inside=terrace?world.nativeFarmShapeJump(m.pos,nav.wanted(),jump.moving()):Boolean.FALSE;
+        if(inside==null)return null;
+        return StockGroundMotion.control(m.pos,m.velocity,m.yaw,m.ground,nav.wanted(),nav.moveSpeed(),jump,inside);
+    }
+    private calcite.game.MobPathSearch.Path nativeFarmTerracePath(Mob m,BlockPos goal,boolean terrace){
+        return terrace?world.nativeFarmShapePath(m.pos,goal,(float)m.width(),(float)m.height()):
+                world.nativeGroundAnimalPath(m.pos,goal,(float)m.width(),(float)m.height());
     }
     private StockDryStroll.Search nativeFarmTerraceSearch(Mob m){
         return (attempts,land)->{
@@ -3911,7 +3921,7 @@ final class LiveResidentMobs {
             var nav=turn.nav();var fence=turn.fence();
             if(turn.started()&&m.ground){
                 var goal=turn.target();if(goal==null||!terrace&&goal.y()!=m.pos.y())return false;
-                var path=world.nativeGroundAnimalPath(m.pos,goal,(float)m.width(),(float)m.height());
+                var path=nativeFarmTerracePath(m,goal,terrace);
                 if(path==null||!terrace&&path.nodes().stream().anyMatch(n->n.pos().y()!=m.pos.y()))return false;
                 fence=world.nativePassiveFarmFollowFence(m.pos);if(fence==null)return false;
                 nav.request(path,m.pos,1);
@@ -3925,7 +3935,7 @@ final class LiveResidentMobs {
                 if(m.ground){
                     if(goal.y()!=m.pos.y())return false;
                     if(nav.needsSearch(goal)){
-                        var path=world.nativeGroundAnimalPath(m.pos,goal,(float)m.width(),(float)m.height());
+                        var path=nativeFarmTerracePath(m,goal,terrace);
                         if(path==null||path.nodes().stream().anyMatch(n->n.pos().y()!=m.pos.y()))return false;
                         fence=world.nativePassiveFarmFollowFence(m.pos);if(fence==null)return false;
                         nav.request(path,m.pos,1.1);
@@ -3937,12 +3947,12 @@ final class LiveResidentMobs {
             if(nav.waiting()){fence=passiveFarmDelay(m,nav,fence,gameTime);if(fence==null)return false;}
             var waypoint=nav.tick(m.pos,(float)m.width(),m.ground,gameTime);
             if(waypoint!=null){
-                Double y=world.nativeGroundFollowY(waypoint,(float)m.height());
+                Double y=terrace?world.nativeFarmShapeY(waypoint,(float)m.height()):world.nativeGroundFollowY(waypoint,(float)m.height());
                 if(y==null||!terrace&&(y!=m.pos.y()||!m.ground))return false;
                 nav.groundedWanted(y);
             }
             nav.controls(m.pos,.25);
-            var control=StockGroundMotion.control(m.pos,m.velocity,m.yaw,m.ground,nav.wanted(),nav.moveSpeed(),terrace?m.farmStrollJump:StockGroundMotion.Jump.REST);
+            var control=nativeFarmTerraceControl(m,nav,terrace);if(control==null)return false;
             if(!terrace&&(control.lifted()||control.jump().moving()))return false;
             var wanted=control.wanted();
             if(!isolatedDryCarry(m,wanted)||!owner.simpleCarryResidents(m.box(),wanted))return false;
@@ -4109,7 +4119,7 @@ final class LiveResidentMobs {
                 // for this passive body. Normalize via the same prefix.
                 var goal=turn.target();
                 if(goal==null||!terrace&&goal.y()!=m.pos.y())return false;
-                var path=world.nativeGroundAnimalPath(m.pos,goal,(float)m.width(),(float)m.height());
+                var path=nativeFarmTerracePath(m,goal,terrace);
                 // The selected grounded place requires its actual native
                 // path, not an invented failed search or detour.
                 if(path==null||!terrace&&path.nodes().stream().anyMatch(n->n.pos().y()!=m.pos.y()))return false;
@@ -4129,7 +4139,7 @@ final class LiveResidentMobs {
                     double speed=groundTemptModifier(m);
                     if(m.ground){
                         if(nav.needsSearch(goal)){
-                            var path=world.nativeGroundAnimalPath(m.pos,goal,(float)m.width(),(float)m.height());
+                            var path=nativeFarmTerracePath(m,goal,terrace);
                             if(path==null||!terrace&&path.nodes().stream().anyMatch(n->n.pos().y()!=m.pos.y()))return false;
                             fence=world.nativeGroundFollowFence(m.pos);if(fence==null)return false;
                             nav.request(path,m.pos,speed);
@@ -4146,12 +4156,12 @@ final class LiveResidentMobs {
             }
             var waypoint=nav.tick(m.pos,(float)m.width(),m.ground,gameTime);
             if(waypoint!=null){
-                Double y=world.nativeGroundFollowY(waypoint,(float)m.height());
+                Double y=terrace?world.nativeFarmShapeY(waypoint,(float)m.height()):world.nativeGroundFollowY(waypoint,(float)m.height());
                 if(y==null||!terrace&&(y!=m.pos.y()||!m.ground))return false;
                 nav.groundedWanted(y);
             }
             nav.controls(m.pos,sheep?(double).23F:m.name.equals("minecraft:pig")?.25:(double).2F);
-            var control=StockGroundMotion.control(m.pos,m.velocity,m.yaw,m.ground,nav.wanted(),nav.moveSpeed(),terrace?m.farmStrollJump:StockGroundMotion.Jump.REST);
+            var control=nativeFarmTerraceControl(m,nav,terrace);if(control==null)return false;
             if(!terrace&&(control.lifted()||control.jump().moving()||m.farmTempt&&!m.ground))return false;
             var wanted=control.wanted();
             if(!isolatedDryCarry(m,wanted))return false;
