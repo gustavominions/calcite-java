@@ -65,7 +65,7 @@ final class LiveConsumableEffects implements PlayerEffects.State {
         return switch (kind) {
             case REGENERATION, ABSORPTION, HUNGER, POISON, WITHER, INSTANT_HEALTH, INSTANT_DAMAGE, SATURATION,
                     RESISTANCE, FIRE_RESISTANCE, WATER_BREATHING, NAUSEA, HASTE, MINING_FATIGUE, CONDUIT_POWER,
-                    NIGHT_VISION, DARKNESS, STRENGTH, WEAKNESS, BLINDNESS -> true;
+                    NIGHT_VISION, DARKNESS, STRENGTH, WEAKNESS, BLINDNESS, DOLPHINS_GRACE -> true;
             default -> false;
         };
     }
@@ -82,15 +82,33 @@ final class LiveConsumableEffects implements PlayerEffects.State {
     }
 
     PlayerEffects<Stack> chain() { return effects; }
-    /** Ordinary potion effects with no tick action, attribute modifier,
+    /** Ordinary aquatic effects with no tick action, attribute modifier,
      * or external removal observer. Read the actual pre-countdown chain. */
-    boolean stockBreathingOnly(){
-        if(!effects.has(MobEffects.Kind.WATER_BREATHING)&&!effects.has(MobEffects.Kind.CONDUIT_POWER))return false;
+    boolean stockPassiveAquaticOnly(){
+        if(!stockBreathesNow()&&!effects.has(MobEffects.Kind.DOLPHINS_GRACE))return false;
         if(effects.hasPendingEvents()||!sentAttributes.isEmpty()||!attributes.activeIds().isEmpty()
                 ||listensRemoval!=null&&listensRemoval.getAsBoolean())return false;
         var active=effects.effects();
         return !active.isEmpty()&&active.stream().allMatch(e->
-                e.kind()==MobEffects.Kind.WATER_BREATHING||e.kind()==MobEffects.Kind.CONDUIT_POWER);
+                e.kind()==MobEffects.Kind.WATER_BREATHING||e.kind()==MobEffects.Kind.CONDUIT_POWER||
+                        e.kind()==MobEffects.Kind.DOLPHINS_GRACE);
+    }
+    /** Native base air reads the preceding chain; this must not be
+     * conflated with whether the passive effects owner is deferred. */
+    boolean stockBreathesNow(){
+        return effects.has(MobEffects.Kind.WATER_BREATHING)||effects.has(MobEffects.Kind.CONDUIT_POWER);
+    }
+    /** Preflight on a detached copy of the exact active effect, using the
+     * same countdown/promotion as PlayerEffects.end. The real owner still
+     * ticks once after base air and must agree before body_back. */
+    boolean stockGraceAfterCountdown(){
+        for(var e:effects.effects())if(e.kind()==MobEffects.Kind.DOLPHINS_GRACE){
+            var active=new MobEffects.Active(e.kind(),e.now(),e.hidden());
+            if(!active.remaining())return false;
+            active.tickDown();
+            return active.remaining();
+        }
+        return false;
     }
     List<calcite.wire.PlayPreChunkJoin.ActiveEffect> initialEffects() {
         return effects.effects().stream().map(e -> new calcite.wire.PlayPreChunkJoin.ActiveEffect(

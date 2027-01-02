@@ -163,11 +163,12 @@ public final class StockPlayVitals {
     private record DeferredBaseFood(int difficulty,boolean regenerates){}
     private DeferredBaseFood deferredBaseFood;
     private boolean deferredBreathing,breathingPresentation;
+    /** Deferred passive aquatic chain, before its native base air cut. */
     boolean canDeferStockBreathing(int difficulty,boolean regenerates,StockPlayInventoryOwner inventory,
             calcite.game.AuthoritativeMovement.Snapshot motion){
         check();return status.air()>=-19&&status.air()<=300&&status.health()>0&&status.food()>=2&&status.food()<=20
                 &&(difficulty!=0||!regenerates)&&!invulnerable()&&status.frozen()==0
-                &&environment.stockDrownCandidate(motion)&&effects.stockBreathingOnly()
+                &&environment.stockDrownCandidate(motion)&&effects.stockPassiveAquaticOnly()
                 &&(listensForHeal==null||!listensForHeal.getAsBoolean())&&environment.stockRespirationEligible(inventory);
     }
     boolean stockBreathingPending(){check();return deferredBreathing;}
@@ -200,7 +201,7 @@ public final class StockPlayVitals {
         check();if(deferredBaseFood!=null||deferredBreathing||breathingPresentation)throw new IllegalStateException("unsettled stock base tick");
         if(status.health()<=0)return java.util.Optional.empty();hurt.tick();
         if(deferBreathing){
-            if(deferDrowning||(difficulty==0&&regenerates)||!effects.stockBreathingOnly())throw new IllegalStateException("unproved breathing base order");
+            if(deferDrowning||(difficulty==0&&regenerates)||!effects.stockPassiveAquaticOnly())throw new IllegalStateException("unproved aquatic effect base order");
             deferredBreathing=true;ticks++;
             deferredBaseFood=new DeferredBaseFood(difficulty,regenerates);
             return java.util.Optional.empty();

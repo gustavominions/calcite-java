@@ -421,9 +421,9 @@ public final class AuthoritativeMovement {
      * and actual swim exit clearance. */
     public StaticWaterTravel prepareHeldStaticWaterTravel(Vec3 pushed,boolean swimming,boolean fluidAbove,
             java.util.function.Function<BlockPos,WaterStanding> material,HeldFluidExit exit){
-        return prepareHeldStaticWaterTravel(pushed,swimming,fluidAbove,0F,material,exit);
+        return prepareHeldStaticWaterTravel(pushed,swimming,fluidAbove,0F,false,material,exit);
     }
-    public StaticWaterTravel prepareHeldStaticWaterTravel(Vec3 pushed,boolean swimming,boolean fluidAbove,float waterEfficiency,
+    public StaticWaterTravel prepareHeldStaticWaterTravel(Vec3 pushed,boolean swimming,boolean fluidAbove,float waterEfficiency,boolean dolphinGrace,
             java.util.function.Function<BlockPos,WaterStanding> material,HeldFluidExit exit){
         if(!(waterEfficiency>=0F&&waterEfficiency<=1F))return null;
         var wanted=heldWaterServerVector(pushed,swimming,fluidAbove);if(wanted==null)return null;
@@ -446,7 +446,7 @@ public final class AuthoritativeMovement {
         // of this body leaves move_relative's acceleration zero.
         double y=vy*(double).8F,gravity=s.profile().body().gravity();
         if(!stockSprintRequested&&gravity!=0)y=wanted.y()<=0&&Math.abs(y-.005)>=.003&&Math.abs(y-gravity/16)<.003?-.003:y-gravity/16;
-        double across=heldWaterDrag(waterEfficiency,prior.onGround());
+        double across=heldWaterDrag(waterEfficiency,prior.onGround(),dolphinGrace);
         var velocity=new Vec3(vx*across,y,vz*across);
         var carried=new Physics(at,velocity,move.onGround(),h,move.verticalCollision(),move.verticalBelow(),move.support(),false);
         float distance=dryMoveDistance+(float)(Math.sqrt(d.x()*d.x()+d.z()*d.z())*(double).6F);
@@ -492,9 +492,9 @@ public final class AuthoritativeMovement {
      * collision is accepted by this source. */
     public DryServerTravel prepareHeldWaterServerTravel(Vec3 pushed,boolean swimming,boolean fluidAbove,
             Integer floorTop,java.util.function.Function<BlockPos,WaterStanding> material){
-        return prepareHeldWaterServerTravel(pushed,swimming,fluidAbove,0F,floorTop,material);
+        return prepareHeldWaterServerTravel(pushed,swimming,fluidAbove,0F,false,floorTop,material);
     }
-    public DryServerTravel prepareHeldWaterServerTravel(Vec3 pushed,boolean swimming,boolean fluidAbove,float waterEfficiency,
+    public DryServerTravel prepareHeldWaterServerTravel(Vec3 pushed,boolean swimming,boolean fluidAbove,float waterEfficiency,boolean dolphinGrace,
             Integer floorTop,java.util.function.Function<BlockPos,WaterStanding> material){
         if(!(waterEfficiency>=0F&&waterEfficiency<=1F))return null;
         var wanted=heldWaterServerVector(pushed,swimming,fluidAbove);if(wanted==null)return null;
@@ -524,7 +524,7 @@ public final class AuthoritativeMovement {
         var emitted=new Vec3(wanted.x(),bounceY,wanted.z());
         double y=bounceY*(double).8F,gravity=b.gravity();
         if(!stockSprintRequested&&gravity!=0)y=wanted.y()<=0&&Math.abs(y-.005)>=.003&&Math.abs(y-gravity/16)<.003?-.003:y-gravity/16;
-        double across=heldWaterDrag(waterEfficiency,prior.onGround());
+        double across=heldWaterDrag(waterEfficiency,prior.onGround(),dolphinGrace);
         var velocity=new Vec3(wanted.x()*across,y,wanted.z()*across);
         var carried=new Physics(at,velocity,move.onGround(),false,move.verticalCollision(),move.verticalBelow(),move.support(),false);
         float distance=dryMoveDistance+(float)(Math.sqrt(d.x()*d.x()+d.z()*d.z())*(double).6F);
@@ -546,10 +546,13 @@ public final class AuthoritativeMovement {
         return new DryServerTravel(prior,carried,distance,fly,next,emit,swimming,wetStep,emitted);
     }
 
-    private double heldWaterDrag(float efficiency,boolean enteringGround){
+    private double heldWaterDrag(float efficiency,boolean enteringGround,boolean dolphinGrace){
         float slow=stockSprintRequested?.9F:.8F;
         float walker=enteringGround?efficiency:efficiency*.5F;
         if(walker>0F)slow=slow+(.54600006F-slow)*walker;
+        // Native Living.travel_in_water applies this after Depth Strider;
+        // it overrides horizontal drag, not the vertical/gravity term.
+        if(dolphinGrace)slow=.96F;
         return (double)slow;
     }
 

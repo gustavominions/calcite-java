@@ -33,7 +33,7 @@ final class StockPlayerWetGeometry {
     }
     static AuthoritativeMovement.StaticWaterTravel prepare(AuthoritativeMovement motion,LiveFluidCurrents fluids,
             WorldChunk world,ChunkPos column,Aabb shell,Aabb box,Vec3 wanted,Vec3 pushed,
-            boolean swimming,boolean fluidAbove,float waterEfficiency){
+            boolean swimming,boolean fluidAbove,float waterEfficiency,boolean dolphinGrace){
         int x0=floor(shell.minX()),x1=floor(shell.maxX()),y0=floor(shell.minY()),y1=floor(shell.maxY()),z0=floor(shell.minZ()),z1=floor(shell.maxZ());
         if(y0<world.minY()||y1>=world.maxYExclusive())return null;
         var inner=box.deflate(ShapeCollision.EPSILON);boolean partial=false;
@@ -43,7 +43,7 @@ final class StockPlayerWetGeometry {
             partial|=wetStone(fluids,state);
         }
         if(!partial)return null; // no replacement of the established free-water owner
-        var result=motion.prepareHeldStaticWaterTravel(pushed,swimming,fluidAbove,waterEfficiency,p->{
+        var result=motion.prepareHeldStaticWaterTravel(pushed,swimming,fluidAbove,waterEfficiency,dolphinGrace,p->{
             if(p.chunk().pack()!=column.pack()||p.x()<x0||p.x()>x1||p.y()<y0||p.y()>y1||p.z()<z0||p.z()>z1)
                 return AuthoritativeMovement.WaterStanding.UNPROVED;
             return material(fluids,world.block(p.x()&15,p.y(),p.z()&15));

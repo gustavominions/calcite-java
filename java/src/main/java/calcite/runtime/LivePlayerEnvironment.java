@@ -563,14 +563,18 @@ final class LivePlayerEnvironment {
         boolean dryAirOwned=false;
         StockPlayerDrowning drowning=null;
         boolean dryExitSource=travelBaseKnown&&(travelWasWet||travelDryAfterWater);
+        // Native player_base_hurts reads the pre-countdown chain, while
+        // Living.travel uses the chain after player_tick_effects.
         boolean breathing=vitals.stockBreathingPending();
+        boolean baseBreathes=breathing&&vitals.effects().stockBreathesNow();
+        boolean dolphinGrace=breathing&&vitals.effects().stockGraceAfterCountdown();
         var equipmentCut=travel!=null&&travel.drowningType()>=0?respiration.cut(inventory):null;
         boolean stockEquipment=equipmentCut!=null||respiration.bareEligible(inventory);
         var gearUpdates=new ArrayList<PlayAttributePackets.Attribute>();
         Runnable equipmentBase=()->gearUpdates.addAll(respiration.settle(equipmentCut,inventory));
         // A first already supported dry full-air body may carry a passive
-        // breathing-only effect; it supplies no unobserved prior wet history.
-        boolean dryAnchorBreathing=travel!=null&&travel.drowningType()>=0&&!travelBaseKnown&&!water&&vitals.effects().stockBreathingOnly();
+        // aquatic effect; it supplies no unobserved prior wet history.
+        boolean dryAnchorBreathing=travel!=null&&travel.drowningType()>=0&&!travelBaseKnown&&!water&&vitals.effects().stockPassiveAquaticOnly();
         if(travel!=null&&ordinaryServerBody&&!travelReadUnproved&&initialFire<=1&&fire<=0&&!lava&&!flame&&!climbing
                 &&contacts==null&&vitals.status().frozen()==0&&(vitals.effects().chain().effects().isEmpty()||breathing||dryAnchorBreathing)
                 &&!insideInvalid&&(insideLevel==null||insideLevel==level)
@@ -580,9 +584,12 @@ final class LivePlayerEnvironment {
                 &&stockEquipment){
             if(water&&travelBaseKnown&&!waterObserver&&initialFire<=0){
                 if(!breathing&&vitals.status().air()==-19)drowning=StockPlayerDrowning.prepare(travel,entity,motion,vitals,inventory,rules,tracked,packets,equipmentCut);
-                wet=travel.beginWater(entity,motion,level,travelWasWet,vitals.status().air(),breathing,
-                        equipmentCut==null?0:equipmentCut.bonus(),equipmentCut==null?0F:equipmentCut.waterEfficiency(),vitals.status()::setAir,()->{
-                    vitals.finishStockBreathingBase();equipmentBase.run();
+                wet=travel.beginWater(entity,motion,level,travelWasWet,vitals.status().air(),baseBreathes,
+                        equipmentCut==null?0:equipmentCut.bonus(),equipmentCut==null?0F:equipmentCut.waterEfficiency(),dolphinGrace,vitals.status()::setAir,()->{
+                    vitals.finishStockBreathingBase();
+                    if(vitals.effects().chain().has(calcite.game.MobEffects.Kind.DOLPHINS_GRACE)!=dolphinGrace)
+                        throw new IllegalStateException("stale stock water effect cut");
+                    equipmentBase.run();
                 },drowning);
                 if(wet!=null)carried=wet.body();
             }else if(!water&&(!touchedWater||travelBaseKnown&&travelWasWet)){
