@@ -1589,6 +1589,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     &&world.dataPacks().enabled().equals(List.of("vanilla"))&&!world.dataPacks().hasWorldChanges()
                     &&cohortMovement==null&&cohortHeal==null&&replayRandom==null&&stockViewAudit==null
                     ?ticketRegistries.networkId("minecraft:damage_type","minecraft:drown").orElse(-1):-1;
+            try{if(drowningType>=0)vitals.bindStockRespiration(ticketRegistries);}
+            catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
             boolean deferDrowning=drowningType>=0&&vitals.canDeferStockDrownFood(difficulty,regenerates,stockInventory,entry.motion().snapshot());
             boolean deferBreathing=drowningType>=0&&vitals.canDeferStockBreathing(difficulty,regenerates,stockInventory,entry.motion().snapshot());
             vitals.tick(difficulty,regenerates,deferDrowning,deferBreathing).ifPresent(packet->play.emitPreparedPeer(List.of(packet)));

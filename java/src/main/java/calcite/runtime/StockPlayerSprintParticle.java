@@ -36,7 +36,8 @@ record StockPlayerSprintParticle(boolean drawn) {
         return new StockPlayerSprintParticle(StockPlayerTravel.drawnFloor(value));
     }
 
-    void consume(StockPlayerRandom random){
+    void consume(StockPlayerRandom random){consume((java.util.random.RandomGenerator)random);}
+    void consume(java.util.random.RandomGenerator random){
         if(drawn){random.nextDouble();random.nextDouble();}
     }
 }

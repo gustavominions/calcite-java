@@ -159,6 +159,13 @@ public final class PinnedVanillaRegistrySnapshot {
         return pristineVerifiedExport()?completeCompoundRegistry("minecraft:instrument"):Map.of();
     }
 
+    /** Actual pristine stock entry used by the narrow ordinary equipped
+     * respiration owner; custom/modified registry data stay passive. */
+    public java.util.Optional<NbtCodec.CompoundTag> stockRespirationData()throws IOException{
+        if(!pristineVerifiedExport())return java.util.Optional.empty();
+        return java.util.Optional.ofNullable(completeCompoundRegistry("minecraft:enchantment").get("minecraft:respiration"));
+    }
+
     /** Exact effective dimensions for the final stock holder freeze. */
     public Map<String,NbtCodec.CompoundTag> dimensionTypeData()throws IOException{
         return completeCompoundRegistry("minecraft:dimension_type");

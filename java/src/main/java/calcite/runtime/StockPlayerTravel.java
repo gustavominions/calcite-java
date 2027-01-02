@@ -67,14 +67,17 @@ final class StockPlayerTravel {
             this(motion,level,items,border,localView,step,random,null);
         }
         StockPlayerWaterTravel.Wet beginWater(int entity,AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel actual,
-                                             boolean priorWet,int air,boolean breathes,java.util.function.IntConsumer baseAir,StockPlayerDrowning drowning)throws java.io.IOException{
-            return StockPlayerWaterTravel.begin(this,entity,snapshot,actual,priorWet,air,breathes,baseAir,drowning);
+                                             boolean priorWet,int air,boolean breathes,int oxygenBonus,java.util.function.IntConsumer baseAir,Runnable afterBase,StockPlayerDrowning drowning)throws java.io.IOException{
+            return StockPlayerWaterTravel.begin(this,entity,snapshot,actual,priorWet,air,breathes,oxygenBonus,baseAir,afterBase,drowning);
         }
         Source{Objects.requireNonNull(motion);Objects.requireNonNull(level);Objects.requireNonNull(items);
             Objects.requireNonNull(border);Objects.requireNonNull(localView);}
         Turn begin(int entity,AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel actual)throws java.io.IOException{
-            var flat=begin(entity,snapshot,actual,()->{},null,false,false);
-            return flat!=null?flat:StockPlayerStaticTravel.begin(this,entity,snapshot,actual);
+            return beginInitial(entity,snapshot,actual,()->{});
+        }
+        Turn beginInitial(int entity,AuthoritativeMovement.Snapshot snapshot,TicketedStockLevel actual,Runnable base)throws java.io.IOException{
+            var flat=begin(entity,snapshot,actual,base,null,false,false);
+            return flat!=null?flat:StockPlayerStaticTravel.begin(this,entity,snapshot,actual,base,null,false,false);
         }
         /** Exact base air recovery of a previously witnessed wet body
          * leaving into this proved dry shell; commit it before body_back

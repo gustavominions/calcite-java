@@ -157,6 +157,9 @@ public final class StockPlayVitals {
         status.heal(amount,cap);
     }
 
+    void bindStockRespiration(calcite.wire.PinnedVanillaRegistrySnapshot registry)throws java.io.IOException{
+        check();environment.bindStockRespiration(registry);
+    }
     private record DeferredBaseFood(int difficulty,boolean regenerates){}
     private DeferredBaseFood deferredBaseFood;
     private boolean deferredBreathing,breathingPresentation;
@@ -165,7 +168,7 @@ public final class StockPlayVitals {
         check();return status.air()>=-19&&status.air()<=300&&status.health()>0&&status.food()>=2&&status.food()<=20
                 &&(difficulty!=0||!regenerates)&&!invulnerable()&&status.frozen()==0
                 &&environment.stockDrownCandidate(motion)&&effects.stockBreathingOnly()
-                &&(listensForHeal==null||!listensForHeal.getAsBoolean())&&StockPlayerTravel.empty(inventory);
+                &&(listensForHeal==null||!listensForHeal.getAsBoolean())&&environment.stockRespirationEligible(inventory);
     }
     boolean stockBreathingPending(){check();return deferredBreathing;}
     /** Called at the actual base-air cut, before borrowing the body. */
@@ -186,7 +189,7 @@ public final class StockPlayVitals {
             calcite.game.AuthoritativeMovement.Snapshot motion){
         check();return status.air()==-19&&status.health()>0&&status.food()>=2&&status.food()<=20
                 &&(difficulty!=0||!regenerates)&&!invulnerable()&&effects.chain().effects().isEmpty()
-                &&(listensForHeal==null||!listensForHeal.getAsBoolean())&&StockPlayerTravel.empty(inventory)
+                &&(listensForHeal==null||!listensForHeal.getAsBoolean())&&environment.stockRespirationEligible(inventory)
                 &&environment.stockDrownCandidate(motion);
     }
     public java.util.Optional<byte[]> tick(int difficulty,boolean regenerates){return tick(difficulty,regenerates,false);}

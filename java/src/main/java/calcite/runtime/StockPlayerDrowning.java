@@ -29,8 +29,8 @@ final class StockPlayerDrowning {
         this.source=source;this.entity=entity;this.before=before;this.vitals=vitals;this.inventory=inventory;this.offer=offer;this.tracked=tracked;this.packets=packets;
     }
     static StockPlayerDrowning prepare(StockPlayerTravel.Source source,int entity,AuthoritativeMovement.Snapshot before,
-            StockPlayVitals vitals,StockPlayInventoryOwner inventory,LivePlayerEnvironment.Rules rules,Consumer<byte[]> tracked,List<byte[]> packets){
-        if(source.drowningType()<0||source.items().listensForPlayerDamage()||!StockPlayerTravel.empty(inventory))return null;
+            StockPlayVitals vitals,StockPlayInventoryOwner inventory,LivePlayerEnvironment.Rules rules,Consumer<byte[]> tracked,List<byte[]> packets,StockPlayerRespiration.Cut respirationGear){
+        if(source.drowningType()<0||source.items().listensForPlayerDamage()||respirationGear==null&&!StockPlayerTravel.empty(inventory))return null;
         var offer=vitals.stockDrownOffer(rules.drowning());if(offer==null)return null;
         return new StockPlayerDrowning(source,entity,before,vitals,inventory,offer,tracked,packets);
     }

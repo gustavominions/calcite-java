@@ -27,12 +27,12 @@ final class StockPlayerWaterTravel {
         return (float)Math.sqrt(v.x()*v.x()*(double).2F+v.y()*v.y()+v.z()*v.z()*(double).2F);
     }
     static Wet begin(StockPlayerTravel.Source source,int entity,AuthoritativeMovement.Snapshot snapshot,
-            TicketedStockLevel level,boolean priorWet,int air,boolean breathes,IntConsumer baseAir,StockPlayerDrowning drowning)throws IOException{
-        var ordinary=begin(source,entity,snapshot,level,priorWet,air,breathes,baseAir,drowning,false);
-        return ordinary!=null?ordinary:begin(source,entity,snapshot,level,priorWet,air,breathes,baseAir,drowning,true);
+            TicketedStockLevel level,boolean priorWet,int air,boolean breathes,int oxygenBonus,IntConsumer baseAir,Runnable afterBase,StockPlayerDrowning drowning)throws IOException{
+        var ordinary=begin(source,entity,snapshot,level,priorWet,air,breathes,oxygenBonus,baseAir,afterBase,drowning,false);
+        return ordinary!=null?ordinary:begin(source,entity,snapshot,level,priorWet,air,breathes,oxygenBonus,baseAir,afterBase,drowning,true);
     }
     private static Wet begin(StockPlayerTravel.Source source,int entity,AuthoritativeMovement.Snapshot snapshot,
-            TicketedStockLevel level,boolean priorWet,int air,boolean breathes,IntConsumer baseAir,StockPlayerDrowning drowning,boolean shaped)throws IOException{
+            TicketedStockLevel level,boolean priorWet,int air,boolean breathes,int oxygenBonus,IntConsumer baseAir,Runnable afterBase,StockPlayerDrowning drowning,boolean shaped)throws IOException{
         var motion=source.motion();var random=source.random();var delegate=source.fluids();
         if(source.level()!=level||!motion.snapshot().equals(snapshot)||!level.stockDryPlayerTravelReady(entity,snapshot)
                 ||random==null||!random.precise()||delegate==null||!delegate.ownedBy(level)
@@ -54,7 +54,17 @@ final class StockPlayerWaterTravel {
         var fluid=FluidCurrents.at(reads,box,false,new FluidCurrents.Eyes(floor(feet.x()),eye,floor(feet.z())));
         if(!reads.valid||!(fluid.waterDepth()>0)||fluid.lavaDepth()>0||fluid.lavaEyes()||!fluid.swimmable()
                 ||fluid.waterEyes()!=fluid.swimmableEyes())return null;
+        boolean oxygenDraw=fluid.waterEyes()&&!breathes&&oxygenBonus>0;
+        // Only the possible boundary needs a nonmutating look ahead.
+        // It must see precisely the sprint particle and splash prefix
+        // of the real private cursor; no draw from the live player yet.
         boolean boundary=fluid.waterEyes()&&!breathes&&air==-19;
+        if(boundary&&oxygenDraw){
+            var probe=calcite.world.WorldgenRandom.Legacy.fromState(random.snapshot());
+            particle.consume(probe);
+            if(!priorWet){probe.nextFloat();probe.nextFloat();int n=(int)Math.ceil(1F+pose.width(1F)*20F);for(int i=0;i<n*5;i++)probe.nextDouble();}
+            boundary=probe.nextDouble()<1.0/(oxygenBonus+1.0);
+        }
         if(boundary&&drowning==null)return null;
         // Flag onset uses the entering eye/body, retention uses
         // in_swimmable at the current actual cut.
@@ -138,7 +148,11 @@ final class StockPlayerWaterTravel {
                 source.step().accept(new StockPlayerTravel.Step(feet,entity,
                         volume<.25F?"minecraft:entity.player.splash":"minecraft:entity.player.splash.high_speed",volume,pitch));
             }
-            if(boundary)drowning.apply();else baseAir.accept(fluid.waterEyes()&&!breathes?air-1:Math.min(300,air+4));
+            int nextAir=fluid.waterEyes()&&!breathes?air-1:Math.min(300,air+4);
+            if(oxygenDraw&&random.nextDouble()>=1.0/(oxygenBonus+1.0))nextAir=air;
+            if(boundary!=(nextAir<=-20))throw new IllegalStateException("stale stock respiration chance");
+            if(boundary)drowning.apply();else baseAir.accept(nextAir);
+            afterBase.run();
             StockPlayerTravel.Step sound=null;
             try(var bodyRandom=random.lendBody()){
                 if(audible){

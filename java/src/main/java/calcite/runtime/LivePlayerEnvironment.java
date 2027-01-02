@@ -47,6 +47,9 @@ final class LivePlayerEnvironment {
     private long stockSprintRevision,stockSprintFlagRevision;
     private static final String SPRINT_SPEED="minecraft:sprinting";
     private final boolean ordinarySpeedBase,ordinaryServerBody;
+    private final StockPlayerRespiration respiration=new StockPlayerRespiration();
+    void bindStockRespiration(calcite.wire.PinnedVanillaRegistrySnapshot registry)throws IOException{respiration.bind(registry);}
+    boolean stockRespirationEligible(StockPlayInventoryOwner inv){return respiration.eligible(inv);}
     private static boolean ordinaryServerBody(CompoundTag saved){
         if(saved==null)return true;
         var fields=saved.children();var attrs=fields.get("attributes");
@@ -393,7 +396,7 @@ final class LivePlayerEnvironment {
                 new PlayEntityMetadata.Field(0,new PlayEntityMetadata.Tiny(flags(motion))),
                 new PlayEntityMetadata.Field(6,new PlayEntityMetadata.IntegerField(20,motion.profile().body().pose().wireId())))));
     }
-    void reset() { fire=-20;forgetMovement();travelReadUnproved=false;sentAir=300;sentBurning=false;sentFrozen=0;frostSpeedTicks=0;frostOwnerSeen=false;stockSprint=stockSwim=stockSprintSpeedOwner=false;stockSprintRevision=stockSprintFlagRevision=0;inWater=false;inLava=false;climbing=false; }
+    void reset() { respiration.reset();fire=-20;forgetMovement();travelReadUnproved=false;sentAir=300;sentBurning=false;sentFrozen=0;frostSpeedTicks=0;frostOwnerSeen=false;stockSprint=stockSwim=stockSprintSpeedOwner=false;stockSprintRevision=stockSprintFlagRevision=0;inWater=false;inLava=false;climbing=false; }
     double fallDistance(){return fall;}
     void resetFall(){fall=0;fallStart=null;}
     void clampGlidingFall(double vy){if(vy>-.5&&fall>1)fall=1;}
@@ -487,6 +490,7 @@ final class LivePlayerEnvironment {
             }
             if(stockSprint)frostSpeedRevision++;
             stockSprint=stockSwim=stockSprintSpeedOwner=false;
+            respiration.failed(respiration.cut(inventory),inventory);
             forgetMovement();return List.of();
         }
         boolean waterObserver=enteredWater!=null&&enteredWater.watches();
@@ -560,6 +564,10 @@ final class LivePlayerEnvironment {
         StockPlayerDrowning drowning=null;
         boolean dryExitSource=travelBaseKnown&&(travelWasWet||travelDryAfterWater);
         boolean breathing=vitals.stockBreathingPending();
+        var equipmentCut=travel!=null&&travel.drowningType()>=0?respiration.cut(inventory):null;
+        boolean stockEquipment=equipmentCut!=null||respiration.bareEligible(inventory);
+        var gearUpdates=new ArrayList<PlayAttributePackets.Attribute>();
+        Runnable equipmentBase=()->gearUpdates.addAll(respiration.settle(equipmentCut,inventory));
         // A first already supported dry full-air body may carry a passive
         // breathing-only effect; it supplies no unobserved prior wet history.
         boolean dryAnchorBreathing=travel!=null&&travel.drowningType()>=0&&!travelBaseKnown&&!water&&vitals.effects().stockBreathingOnly();
@@ -569,12 +577,12 @@ final class LivePlayerEnvironment {
                 &&(insideTickFeet==null||insideTickFeet.equals(motion.position()))
                 &&(insideFrom==null||insideFrom.equals(motion.position())&&insideTo.equals(motion.position()))
                 &&(previousLevel==null||previousLevel==level&&previousPosition.equals(motion.position()))
-                &&StockPlayerTravel.empty(inventory)){
+                &&stockEquipment){
             if(water&&travelBaseKnown&&!waterObserver&&initialFire<=0){
-                if(!breathing&&vitals.status().air()==-19)drowning=StockPlayerDrowning.prepare(travel,entity,motion,vitals,inventory,rules,tracked,packets);
-                wet=travel.beginWater(entity,motion,level,travelWasWet,vitals.status().air(),breathing,air->{
-                    vitals.status().setAir(air);
-                    vitals.finishStockBreathingBase();
+                if(!breathing&&vitals.status().air()==-19)drowning=StockPlayerDrowning.prepare(travel,entity,motion,vitals,inventory,rules,tracked,packets,equipmentCut);
+                wet=travel.beginWater(entity,motion,level,travelWasWet,vitals.status().air(),breathing,
+                        equipmentCut==null?0:equipmentCut.bonus(),vitals.status()::setAir,()->{
+                    vitals.finishStockBreathingBase();equipmentBase.run();
                 },drowning);
                 if(wet!=null)carried=wet.body();
             }else if(!water&&(!touchedWater||travelBaseKnown&&travelWasWet)){
@@ -584,7 +592,7 @@ final class LivePlayerEnvironment {
                     // dry/wet base before current fluids. On a wet exit
                     // the old short dimensions remain through travel.
                     drySprint=travel.beginDrySprint(entity,motion,level,()->{
-                        vitals.status().setAir(Math.min(300,air+4));vitals.finishStockBreathingBase();
+                        vitals.status().setAir(Math.min(300,air+4));vitals.finishStockBreathingBase();equipmentBase.run();
                     },travelWasWet);
                     if(drySprint!=null){carried=drySprint.body();dryAirOwned=true;}
                 }else if((dryExitSource||breathing)&&!waterObserver&&air>=-19&&air<=300){
@@ -595,13 +603,15 @@ final class LivePlayerEnvironment {
                     var reads=StockPlayerWaterTravel.dryExitReads(travel,motion,level);
                     if(reads!=null){
                         carried=travel.begin(entity,motion,level,()->{
-                            vitals.status().setAir(Math.min(300,air+4));vitals.finishStockBreathingBase();
+                            vitals.status().setAir(Math.min(300,air+4));vitals.finishStockBreathingBase();equipmentBase.run();
                         },reads);
                         dryAirOwned=carried!=null;
                     }
-                }else if(!dryExitSource&&!travel.motion().stockSprintSeen()&&air==300)carried=travel.begin(entity,motion,level);
+                }else if(!dryExitSource&&!travel.motion().stockSprintSeen()&&air==300)
+                    carried=travel.beginInitial(entity,motion,level,equipmentBase);
             }
         }
+        if(carried==null)respiration.failed(equipmentCut,inventory);
         if(travel!=null&&carried==null)travel.motion().retireDryServerEmission();
         travelBaseKnown=false;
         try{
@@ -721,6 +731,10 @@ final class LivePlayerEnvironment {
         // Network.send_living_changes orders dirty metadata before attributes.
         if(priorFrostSpeed!=frostSpeedRevision)packets.add(PlayAttributePackets.write(
                 new PlayAttributePackets.Update(entity,List.of(frostAttribute(inventory.equipment())))));
+        if(!gearUpdates.isEmpty()){
+            var update=PlayAttributePackets.write(new PlayAttributePackets.Update(entity,gearUpdates));
+            tracked.accept(update);packets.add(update);
+        }
         return packets;
     }
 }
